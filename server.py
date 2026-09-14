@@ -356,6 +356,9 @@ class Handler(BaseHTTPRequestHandler):
             b=baby.get_baby()
             self._json({"ok":True,"reasoning":b.reason_from_experience(
                 data.get("situation",{}), min_cases=data.get("min_cases",2))})
+        elif self.path=="/action-schema":
+            b=baby.get_baby()
+            self._json({"ok":True,"schema":b.action_schema(data.get("action"))})
         elif self.path=="/corrections":
             # 결론이 바뀌었지만 아직 대화에서 알리지 않은 과거 답변 정정.
             word=(data.get("word") or "").strip() or None

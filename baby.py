@@ -565,7 +565,7 @@ class Baby(ActionSelectionMixin, AbductiveReasoningMixin,
         self.beliefs={}; self.belief_revisions=[]; self.answer_history=[]
         self.verification_tasks={}; self.verification_runs=[]
         self.contextual_conclusions={}
-        self.events=[]; self.event_seq=0; self.transition_model={}
+        self.events=[]; self.event_seq=0; self.transition_model={}; self.action_schemas={}
         self.action_decisions=[]
         self.plans=[]
         self.plan_runs=[]
@@ -2363,7 +2363,7 @@ class Baby(ActionSelectionMixin, AbductiveReasoningMixin,
         "beliefs", "belief_revisions", "answer_history", "verification_tasks",
         "verification_runs",
         "contextual_conclusions",
-        "events", "event_seq", "transition_model",
+        "events", "event_seq", "transition_model", "action_schemas",
         "drive_weights",
         "action_decisions",
         "plans",
