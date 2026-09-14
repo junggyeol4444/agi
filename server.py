@@ -352,6 +352,10 @@ class Handler(BaseHTTPRequestHandler):
             b=baby.get_baby()
             self._json({"ok":True,"inquiry":b.compare_explanations(
                 data.get("observations",{}), data.get("hypotheses",[]))})
+        elif self.path=="/reason-from-experience":
+            b=baby.get_baby()
+            self._json({"ok":True,"reasoning":b.reason_from_experience(
+                data.get("situation",{}), min_cases=data.get("min_cases",2))})
         elif self.path=="/corrections":
             # 결론이 바뀌었지만 아직 대화에서 알리지 않은 과거 답변 정정.
             word=(data.get("word") or "").strip() or None

@@ -8,6 +8,7 @@ from counterfactual_reasoning import CounterfactualReasoningMixin
 from cognitive_cycle import CognitiveCycleMixin
 from event_language import EventLanguageMixin
 from experience import ExperienceMemoryMixin
+from experiential_reasoning import ExperientialReasoningMixin
 from goal_discovery import GoalDiscoveryMixin
 from goal_executor import GoalExecutionMixin
 from grammar_induction import GrammarInductionMixin
@@ -544,7 +545,7 @@ class Baby(ActionSelectionMixin, AbductiveReasoningMixin,
            EvidenceBeliefMixin, ConceptLearningMixin,
            CounterfactualReasoningMixin,
            CognitiveCycleMixin,
-           EventLanguageMixin, ExperienceMemoryMixin,
+           EventLanguageMixin, ExperienceMemoryMixin, ExperientialReasoningMixin,
            GoalDiscoveryMixin, GoalExecutionMixin, GrammarInductionMixin,
            IntentionModelMixin, InterventionLearningMixin,
            MemoryConsolidationMixin, MetacognitionMixin, IntrinsicMotivationMixin,
@@ -588,6 +589,7 @@ class Baby(ActionSelectionMixin, AbductiveReasoningMixin,
         self.temporal_events={}; self.active_intervals={}; self.activity_durations={}
         self.counterfactual_queries=[]; self.counterfactual_seq=0
         self.abductive_inquiries=[]; self.abductive_seq=0
+        self.reasoning_traces=[]; self.reasoning_seq=0
         self.drive_weights=dict(self.DEFAULT_DRIVE_WEIGHTS)
         self.mem_len=mem_len
         self.memory=defaultdict(lambda:defaultdict(int))   # 0단계: 패턴
@@ -2385,6 +2387,7 @@ class Baby(ActionSelectionMixin, AbductiveReasoningMixin,
         "temporal_events", "active_intervals", "activity_durations",
         "counterfactual_queries", "counterfactual_seq",
         "abductive_inquiries", "abductive_seq",
+        "reasoning_traces", "reasoning_seq",
     ]
 
     def save(self):
