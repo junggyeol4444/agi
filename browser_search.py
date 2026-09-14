@@ -269,7 +269,7 @@ def _make_browser():
     pw = sync_playwright().start()
     # 사람처럼 '진짜 창'을 띄운다(SHOW_BROWSER=True). 창을 못 띄우는 환경이면
     # 화면(스크린샷)만이라도 나오게 headless로 자동 전환한다.
-    _args = ["--no-sandbox", "--disable-blink-features=AutomationControlled",
+    _args = ["--disable-blink-features=AutomationControlled",
              "--start-maximized"]
     try:
         browser = pw.chromium.launch(headless=not SHOW_BROWSER, args=_args)
@@ -281,6 +281,8 @@ def _make_browser():
                     "Chrome/120.0 Safari/537.36"),
         viewport={"width": 1280, "height": 900},
         locale="ko-KR",
+        accept_downloads=False,
+        service_workers="block",
     )
     return pw, browser, ctx
 
@@ -402,9 +404,10 @@ def _search_one(engine, query, max_results, ctx):
             if href.startswith("http") and title and not any(s in href for s in skip):
                 if href not in seen:
                     seen.add(href)
-                    # 열기 전에 안전 검사 — 위험/유튜브는 결과에 담지 않는다
+                    # 검색 결과 수집 단계에서는 네트워크 없는 정적 검사만 한다.
+                    # 전체 위협정보 검사는 실제로 열기 직전에 한 번 수행한다.
                     if safety is not None:
-                        _ok,_why = safety.is_safe(href, ctx=ctx)
+                        _ok,_why = safety.static_check(href)
                         if not _ok:
                             continue
                     results.append({"title": title[:120], "url": href})
@@ -561,14 +564,22 @@ def _read_page_in(url, ctx):
        브라우저를 새로 켜지 않으므로, 사람이 창 하나로 탭을 오가며 보는 것과 같다."""
     # 안전벽 — 위험/유튜브면 열지 않는다
     if safety is not None:
+        _now(doing=f"🛡 접속 전 안전검사 — {url[:55]}", url=url, title=None,
+             safety="checking")
         _ok, _why = safety.is_safe(url, ctx=ctx)
         if not _ok:
+            _now(doing=f"⛔ 위험 사이트 차단 — {_why}", url=url, title=None,
+                 safety="blocked", safety_reason=_why)
             return {"url": url, "title": None, "text": None, "links": [], "images": [], "blocked": _why}
-    out = {"url": url, "title": None, "text": None, "links": [], "images": []}
+        _now(doing=f"✅ 안전검사 통과 — 실제 사이트 접속 중", url=url,
+             title=None, safety="passed", safety_reason=_why)
+    out = {"url": url, "title": None, "text": None, "links": [], "images": [],
+           "safety": {"status": "passed", "reason": _why if safety is not None else "검사기 없음"}}
     page = None
     try:
         _try_login(ctx, url)   # 로그인 필요한 곳이면 계정으로
         page = ctx.new_page()
+        page.on("download", lambda download: download.cancel())
         # 사람처럼: 페이지를 열고 '본문 글이 나오는지 보고 판단'한다.
         #  시간 세고 넘어가지 않는다 — 인터넷없음/2분/오류가 아니면 계속 지켜본다.
         try:
@@ -576,6 +587,19 @@ def _read_page_in(url, ctx):
         except Exception as e:
             _now(doing=f"⚠️ 사이트 안 열림(오류) — {type(e).__name__}", url=url, title=None)
             return out
+        # 리다이렉트 목적지가 바뀌면 새 주소도 검사한다. 안전하지 않으면 본문을
+        # 읽거나 링크를 따라가지 않고 즉시 탭을 닫는다.
+        final_url = page.url
+        if final_url and final_url != url and safety is not None:
+            redirect_ok, redirect_why = safety.is_safe(final_url, ctx=ctx)
+            if not redirect_ok:
+                out["blocked"] = f"리다이렉트 차단: {redirect_why}"
+                out["safety"] = {"status": "blocked", "reason": redirect_why,
+                                 "redirected_to": final_url}
+                _now(doing=f"⛔ 위험한 리다이렉트 차단 — {redirect_why}",
+                     url=final_url, title=None, safety="blocked",
+                     safety_reason=redirect_why)
+                return out
         if resp is not None and resp.status >= 400:   # (3) 오류: 404/500 등
             _now(doing=f"⚠️ 사이트 오류({resp.status}) — 안 나옴", url=url, title=None)
             return out
@@ -638,7 +662,7 @@ def read_page(url):
     """(하위호환 래퍼) 브라우저를 스스로 켜서 한 페이지를 읽는다.
        ※ research()는 이걸 쓰지 않고 브라우저를 한 번만 켜서 재사용한다."""
     if safety is not None:
-        _ok, _why = safety.is_safe(url)
+        _ok, _why = safety.static_check(url)
         if not _ok:
             return {"url": url, "title": None, "text": None, "links": [], "images": [], "blocked": _why}
     pw, browser, ctx = _make_browser()
@@ -677,24 +701,21 @@ def research(query, max_sites=20):
     try:
         # 1) 모든 엔진 결과 합치기 — 엔진마다 max_sites개씩 받아 합친 뒤 상한만큼
         found = _search_all_engines(query, per_engine=max_sites, ctx=ctx)[:max_sites]
-        # 2) 열기 전 안전 검사 — 안전한 곳만
-        safe_found = []
+        # 2) 각 결과를 검사한 직후 통과한 사이트에 바로 접속한다. 예전처럼
+        # 모든 후보를 먼저 검사하느라 실제 사이트 접속이 늦어지지 않는다.
         blocked = []
-        for r in found:
-            if safety is not None:
-                _ok, _why = safety.is_safe(r["url"], ctx=ctx)
-                if not _ok:
-                    blocked.append((r["url"], _why)); continue
-            safe_found.append(r)
-        if blocked:
-            _now(doing=f"🛡 안전검사: {len(blocked)}곳 걸러냄 (예: {blocked[0][1]})")
-        # 3) 사람처럼 '한 개씩 순서대로' 읽기(브라우저 재사용, 탭만 교체)
-        for idx, r in enumerate(safe_found, 1):
-            _now(doing=f"📖 '{query}' — {idx}/{len(safe_found)}곳째 읽는 중")
+        for idx, r in enumerate(found, 1):
+            _now(doing=f"🛡 '{query}' — {idx}/{len(found)}곳 검사 후 접속")
             try:
-                pages.append(_read_page_in(r["url"], ctx))
+                page_result = _read_page_in(r["url"], ctx)
+                if page_result.get("blocked"):
+                    blocked.append((r["url"], page_result["blocked"]))
+                elif page_result.get("text"):
+                    pages.append(page_result)
             except Exception:
                 continue
+        if blocked and not pages:
+            _now(doing=f"🛡 안전검사에서 {len(blocked)}곳 차단 — 읽은 사이트 없음")
     finally:
         try: browser.close(); pw.stop()
         except Exception: pass

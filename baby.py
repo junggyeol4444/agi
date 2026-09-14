@@ -2562,7 +2562,8 @@ class AutoGrow:
                     break
                 self.loops+=1
                 # ② 탐험/보고: 몇 덩어리마다. 에러는 절대 조용히 삼키지 않는다
-                if self.curious_auto and self.loops % self.curious_every == 0:
+                if self.curious_auto and (self.loops == 1 or
+                                          self.loops % self.curious_every == 0):
                     try:
                         with b.lock:
                             curious_now = b.what_im_curious(5) if hasattr(b,"what_im_curious") else []

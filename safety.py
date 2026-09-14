@@ -161,10 +161,8 @@ def _load_urlhaus():
     _urlhaus_hosts = hosts or None
 
 
-def is_safe(url, ctx=None):
-    """(안전한가, 이유) 반환. 이유는 사람이 읽는 짧은 설명.
-       ctx를 넘겨받으면 VirusTotal 브라우저 검사가 그 브라우저를 재사용한다
-       (사이트마다 새 브라우저를 안 켜기 위함)."""
+def static_check(url):
+    """네트워크 접속 없이 명백히 위험한 주소를 먼저 거른다."""
     if not url or not isinstance(url, str):
         return False, "빈 주소"
     u = url.strip()
@@ -200,6 +198,17 @@ def is_safe(url, ctx=None):
     # 6) 의심 TLD
     if host.endswith(SUSPICIOUS_TLD):
         return False, "의심 도메인(악용 잦은 TLD)"
+
+    return True, "정적 주소 검사 통과"
+
+
+def is_safe(url, ctx=None):
+    """정적 검사와 위협정보 검사를 거친 최종 접속 결정을 반환한다."""
+    static_ok, static_why = static_check(url)
+    if not static_ok:
+        return static_ok, static_why
+    u = url.strip()
+    host = _host_of(u)
 
     # 7) 악성 URL 목록(URLhaus) 대조 — 네 컴퓨터에서 목록을 받았을 때
     _load_urlhaus()
