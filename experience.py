@@ -23,7 +23,7 @@ class ExperienceMemoryMixin:
         self.events.append(event)
         self.events = self.events[-5000:]
         # 각 학습기는 새 사건과 관련된 항목만 국소 갱신한다.
-        for hook_name in ("absorb_episode", "absorb_abstraction"):
+        for hook_name in ("absorb_episode", "absorb_abstraction", "absorb_temporal_event"):
             hook = getattr(self, hook_name, None)
             if callable(hook):
                 hook(event)

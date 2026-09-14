@@ -23,6 +23,7 @@ from skills import SkillLearningMixin
 from spatial_model import SpatialModelMixin
 from symbol_grounding import SymbolGroundingMixin
 from theory_of_mind import TheoryOfMindMixin
+from temporal_model import TemporalModelMixin
 from world_model import WorldModelMixin
 try:
     import vision
@@ -546,7 +547,7 @@ class Baby(ActionSelectionMixin, EvidenceBeliefMixin, ConceptLearningMixin,
            ObjectTrackingMixin, PerspectiveModelMixin,
            PlannerMixin, PlanExecutionMixin, RuleInductionMixin,
            SkillLearningMixin, SpatialModelMixin, SymbolGroundingMixin,
-           TheoryOfMindMixin, WorldModelMixin):
+           TemporalModelMixin, TheoryOfMindMixin, WorldModelMixin):
     def __init__(self, mem_len=2):
         import threading as _th
         self.lock = _th.RLock()   # 자동 스레드와 메인이 동시에 안 건드리게
@@ -580,6 +581,7 @@ class Baby(ActionSelectionMixin, EvidenceBeliefMixin, ConceptLearningMixin,
         self.perspective_models={}
         self.situational_facts={}; self.perspective_states={}
         self.intention_models={}; self.stated_intentions=[]
+        self.temporal_events={}; self.active_intervals={}; self.activity_durations={}
         self.drive_weights=dict(self.DEFAULT_DRIVE_WEIGHTS)
         self.mem_len=mem_len
         self.memory=defaultdict(lambda:defaultdict(int))   # 0단계: 패턴
@@ -2374,6 +2376,7 @@ class Baby(ActionSelectionMixin, EvidenceBeliefMixin, ConceptLearningMixin,
         "perspective_models",
         "situational_facts", "perspective_states",
         "intention_models", "stated_intentions",
+        "temporal_events", "active_intervals", "activity_durations",
     ]
 
     def save(self):

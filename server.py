@@ -322,6 +322,24 @@ class Handler(BaseHTTPRequestHandler):
             b=baby.get_baby()
             self._json({"ok":True,"comparison":b.compare_stated_and_inferred_intention(
                 data.get("agent"))})
+        elif self.path=="/temporal-relation":
+            b=baby.get_baby()
+            self._json({"ok":True,"relation":b.temporal_relation(
+                data.get("first_event_id"), data.get("second_event_id"))})
+        elif self.path=="/activity-start":
+            b=baby.get_baby()
+            self._json({"ok":True,"result":b.start_activity(
+                data.get("activity"), actor=data.get("actor","self"),
+                at=data.get("at"), context=data.get("context"))})
+        elif self.path=="/activity-finish":
+            b=baby.get_baby()
+            self._json({"ok":True,"result":b.finish_activity(
+                data.get("activity"), actor=data.get("actor","self"), at=data.get("at"))})
+        elif self.path=="/activity-duration":
+            b=baby.get_baby()
+            self._json({"ok":True,"duration":b.activity_duration(
+                data.get("activity"), actor=data.get("actor","self"),
+                min_examples=data.get("min_examples",3))})
         elif self.path=="/corrections":
             # 결론이 바뀌었지만 아직 대화에서 알리지 않은 과거 답변 정정.
             word=(data.get("word") or "").strip() or None
