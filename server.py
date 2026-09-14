@@ -340,6 +340,14 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok":True,"duration":b.activity_duration(
                 data.get("activity"), actor=data.get("actor","self"),
                 min_examples=data.get("min_examples",3))})
+        elif self.path=="/counterfactual":
+            b=baby.get_baby()
+            self._json({"ok":True,"counterfactual":b.counterfactual(
+                data.get("state",{}), data.get("actual_action"),
+                data.get("actual_outcome"), data.get("alternative_action"),
+                min_observations=data.get("min_observations",2),
+                confidence_threshold=data.get("confidence_threshold",0.75),
+                actual_event_id=data.get("actual_event_id"))})
         elif self.path=="/corrections":
             # 결론이 바뀌었지만 아직 대화에서 알리지 않은 과거 답변 정정.
             word=(data.get("word") or "").strip() or None
