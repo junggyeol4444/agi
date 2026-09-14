@@ -348,6 +348,10 @@ class Handler(BaseHTTPRequestHandler):
                 min_observations=data.get("min_observations",2),
                 confidence_threshold=data.get("confidence_threshold",0.75),
                 actual_event_id=data.get("actual_event_id"))})
+        elif self.path=="/compare-explanations":
+            b=baby.get_baby()
+            self._json({"ok":True,"inquiry":b.compare_explanations(
+                data.get("observations",{}), data.get("hypotheses",[]))})
         elif self.path=="/corrections":
             # 결론이 바뀌었지만 아직 대화에서 알리지 않은 과거 답변 정정.
             word=(data.get("word") or "").strip() or None

@@ -1,6 +1,7 @@
 import random, json, os, time, threading
 from collections import defaultdict, deque
 from action_selection import ActionSelectionMixin
+from abductive_reasoning import AbductiveReasoningMixin
 from belief_system import EvidenceBeliefMixin
 from concept_learning import ConceptLearningMixin
 from counterfactual_reasoning import CounterfactualReasoningMixin
@@ -539,7 +540,8 @@ def link_translations_into(world, eng_words, want_langs=None):
     return n
 
 
-class Baby(ActionSelectionMixin, EvidenceBeliefMixin, ConceptLearningMixin,
+class Baby(ActionSelectionMixin, AbductiveReasoningMixin,
+           EvidenceBeliefMixin, ConceptLearningMixin,
            CounterfactualReasoningMixin,
            CognitiveCycleMixin,
            EventLanguageMixin, ExperienceMemoryMixin,
@@ -585,6 +587,7 @@ class Baby(ActionSelectionMixin, EvidenceBeliefMixin, ConceptLearningMixin,
         self.intention_models={}; self.stated_intentions=[]
         self.temporal_events={}; self.active_intervals={}; self.activity_durations={}
         self.counterfactual_queries=[]; self.counterfactual_seq=0
+        self.abductive_inquiries=[]; self.abductive_seq=0
         self.drive_weights=dict(self.DEFAULT_DRIVE_WEIGHTS)
         self.mem_len=mem_len
         self.memory=defaultdict(lambda:defaultdict(int))   # 0단계: 패턴
@@ -2381,6 +2384,7 @@ class Baby(ActionSelectionMixin, EvidenceBeliefMixin, ConceptLearningMixin,
         "intention_models", "stated_intentions",
         "temporal_events", "active_intervals", "activity_durations",
         "counterfactual_queries", "counterfactual_seq",
+        "abductive_inquiries", "abductive_seq",
     ]
 
     def save(self):
