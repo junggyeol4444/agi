@@ -113,7 +113,7 @@ async function refreshStatus(){
     }
     if(cur===9 && s.auto){
       const b=document.getElementById("btn_auto_main");
-      if(b){ _auto=!!s.auto.running; b.textContent=_auto?"⏸ 자동 멈추기":"▶ 자동 성장 시작"; b.classList.toggle("go",_auto); }
+      if(b){ _auto=!!s.auto.running; b.textContent=_auto?"⏸ 자율 학습 멈추기":"▶ 자율 학습 시작"; b.classList.toggle("go",_auto); }
     }
   }catch(e){
     document.getElementById("status").innerHTML = "서버에 연결 못 함 — python server.py 가 켜져 있나요?";
@@ -192,7 +192,7 @@ async function syncAuto(){
     const running = s.auto && s.auto.running;
     _auto = !!running;
     const b=document.getElementById("btn_auto");
-    if(b){ b.textContent=_auto?"⏸ 자동 멈추기":"▶ 자동 성장 시작 (알아서 살고 배움)"; b.classList.toggle("go",_auto); }
+    if(b){ b.textContent=_auto?"⏸ 자율 학습 멈추기":"▶ 자율 학습 시작 (안전검사 후 인터넷 조사)"; b.classList.toggle("go",_auto); }
   }catch(e){}
 }
 async function syncToggles(){
@@ -212,7 +212,7 @@ async function toggleAutoMain(){
   _auto=!_auto;
   await post("/auto",{on:_auto, rate:600, curious_auto:true});
   const b=document.getElementById("btn_auto_main");
-  if(b){ b.textContent=_auto?"⏸ 자동 멈추기":"▶ 자동 성장 시작"; b.classList.toggle("go",_auto);}
+  if(b){ b.textContent=_auto?"⏸ 자율 학습 멈추기":"▶ 자율 학습 시작"; b.classList.toggle("go",_auto);}
   refreshStatus();
 }
 
@@ -335,7 +335,7 @@ async function toggleAuto(){
   _auto=!_auto;
   await post("/auto",{on:_auto, rate:600, curious_auto:true});
   const b=document.getElementById("btn_auto");
-  if(b){ b.textContent=_auto?"⏸ 자동 멈추기":"▶ 자동 성장 시작 (알아서 살고 배움)"; b.classList.toggle("go",_auto);}
+  if(b){ b.textContent=_auto?"⏸ 자율 학습 멈추기":"▶ 자율 학습 시작 (안전검사 후 인터넷 조사)"; b.classList.toggle("go",_auto);}
   show("o_auto", _auto?"자동으로 살아가며 스스로 궁금한 걸 찾아 배우는 중… (다른 탭 봐도 계속됨)":"자동 멈춤.");
 }
 async function doLiveLoop(){
@@ -441,7 +441,7 @@ const CONTENT = {
       <div class="label">자동 성장 — 알아서 살고 배워요</div>
       <div class="hint">켜면 스스로 살아가며 모르는 걸 찾아 배우고, 추론하고, 의심해요.<br>
         ※ 검색은 기본 켜짐 — 아이가 사람처럼 브라우저로 검색해 읽어요. 실황은 오른쪽 🌐 패널. (⚙설정에서 끌 수 있어요)</div>
-      <button class="go" id="btn_auto_main" onclick="toggleAutoMain()" style="font-size:15px;padding:12px 22px">▶ 자동 성장 시작</button>
+      <button class="go" id="btn_auto_main" onclick="toggleAutoMain()" style="font-size:15px;padding:12px 22px">▶ 자율 학습 시작</button>
     </div>
     <div class="card">
       <div class="label">실황은 오른쪽 패널에서</div>
@@ -480,7 +480,7 @@ const CONTENT = {
       <div class="label">또는 — 알아서 자라게 (자동)</div>
       <div class="hint">켜면 스스로 살아가며, 모르는 걸 알아서 찾아 배워요(호기심 자동). 다른 탭을 봐도 계속돼요.<br>
         ※ 진짜 검색은 ⚙ 설정에서 검색을 켜야 작동해요.</div>
-      <button id="btn_auto" onclick="toggleAuto()">▶ 자동 성장 시작 (알아서 살고 배움)</button>
+      <button id="btn_auto" onclick="toggleAuto()">▶ 자율 학습 시작 (안전검사 후 인터넷 조사)</button>
       <div class="out" id="o_auto"></div>
       <div class="out" id="o_live"></div>
     </div>
