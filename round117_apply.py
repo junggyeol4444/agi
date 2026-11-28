@@ -23,33 +23,40 @@ NEW = '''            old = p.get("full_path", [])
             candidate = steps
             if not old or not candidate:
                 continue
+            n = p.get("executed_steps")
+            # Legacy records: infer only an unambiguous executed prefix.
+            if n is None:
+                if p.get("origin") in ("formed", "repaired"):
+                    n = 1
+                elif p.get("origin") == "continued":
+                    possible = [i + 1 for i, step in enumerate(old)
+                                if i > 0 and
+                                step["action"] == e.get("executed_action")
+                                and set(step["before"]) == set(e.get("before") or ())
+                                and set(step["after"]) == set(p.get("expected") or ())]
+                    if len(possible) != 1:
+                        continue
+                    n = possible[0]
+            if type(n) is not int or not 1 <= n <= len(old) or len(candidate) < n:
+                continue
+            terminal = old[n - 1]
+            if (e.get("before") is None or e.get("after") is None
+                    or terminal["action"] != e.get("executed_action")
+                    or set(terminal["before"]) != set(e["before"])
+                    or set(terminal["after"]) != set(p.get("expected") or ())):
+                continue
+            matched = set(terminal["after"]) == set(e["after"])
             if p["outcome"] == "failed":
-                n = p.get("executed_steps")
-                # Legacy records: infer only an unambiguous executed prefix.
-                if n is None:
-                    if p.get("origin") in ("formed", "repaired"):
-                        n = 1
-                    elif p.get("origin") == "continued":
-                        possible = [i + 1 for i, s in enumerate(old)
-                                    if i > 0 and
-                                    s["action"] == e.get("executed_action")
-                                    and set(s["before"]) == set(e.get("before") or ())
-                                    and set(s["after"]) == set(p.get("expected") or ())]
-                        if len(possible) != 1:
-                            continue
-                        n = possible[0]
-                if type(n) is not int or not 1 <= n <= len(old) or len(candidate) < n:
+                if matched:
                     continue
-                terminal = old[n - 1]
-                if (e.get("before") is None or e.get("after") is None
-                        or terminal["action"] != e.get("executed_action")
-                        or set(terminal["before"]) != set(e["before"])
-                        or set(terminal["after"]) != set(p.get("expected") or ())
-                        or set(terminal["after"]) == set(e["after"])):
+            else:
+                # A matched intermediate step is evidence only for its
+                # observed prefix, never for an unexecuted continuation.
+                if not matched or len(candidate) != n:
                     continue
-                old, candidate = old[:n], candidate[:n]
-            if len(old) != len(candidate):
-                continue'''
+                if (p["outcome"] == "completed") != (n == len(old)):
+                    continue
+            old, candidate = old[:n], candidate[:n]'''
 ANCHOR = '                "full_path": full_path, "outcome": outcome,'
 INSERT = ANCHOR + '\n' + '''                "executed_steps": (len(full_path) - len(planned_steps) + 1)
                     if planned_steps and not reference_media else None,'''
@@ -105,6 +112,26 @@ with tempfile.TemporaryDirectory() as td:
         if checked >= 2:
             break
     assert checked, "no qualifying autonomous prefix failure observed"
+    if "--patched" in sys.argv:
+        # Evaluate actual pending steps from autonomous history, keeping
+        # the learned sensory representation fixed on both sides.
+        history = list(b.episodes)
+        successes = 0
+        for i, e in enumerate(history):
+            p = e.get("experiential_plan") or {}
+            path = p.get("full_path", [])
+            n = p.get("executed_steps")
+            if p.get("outcome") != "pending" or type(n) is not int or not 1 <= n < len(path):
+                continue
+            before = copy.copy(b)
+            after = copy.copy(b)
+            before.episodes = deque(history[:i], maxlen=b.episodes.maxlen)
+            after.episodes = deque(history[:i+1], maxlen=b.episodes.maxlen)
+            assert after.plan_reliability(path[:n]) > before.plan_reliability(path[:n])
+            assert after.plan_reliability(path) == before.plan_reliability(path)
+            successes += 1
+        assert successes, "no observed successful intermediate prefix"
+        print("observed successful prefixes", successes, flush=True)
     score = b.plan_reliability(query)
     b.live_one(injected=["unverified-input"])
     assert b.plan_reliability(query) == score, "injected input changed plan evidence"
@@ -130,6 +157,17 @@ def patch_source(raw: bytes) -> bytes:
     if section.count(OLD) != 1 or section.count("zip(old, steps)") != 2:
         raise ValueError("round 116 plan_reliability anchors do not match")
     section = section.replace(OLD, NEW, 1).replace("zip(old, steps)", "zip(old, candidate)")
+    outcome_filter = 'if p.get("outcome") not in ("completed", "failed"):'
+    if section.count(outcome_filter) != 1:
+        raise ValueError("round 116 outcome filter does not match")
+    section = section.replace(outcome_filter,
+        'if p.get("outcome") not in ("completed", "failed", "pending"):')
+    if section.count('p["outcome"] == "completed"') != 3:
+        raise ValueError("round 117 positive evidence anchors do not match")
+    section = section.replace('local_hits += p["outcome"] == "completed"',
+                              'local_hits += matched')
+    section = section.replace('hits += weight * (p["outcome"] == "completed")',
+                              'hits += weight * matched')
     section = section.replace("Learn from completed attempts only; missing evidence stays neutral.",
                               "Learn from observed terminal attempts; unexecuted suffixes are not evidence.")
     text = text[:start] + section + text[end:]
@@ -246,7 +284,7 @@ def main():
             raise RuntimeError("patched integrated test failed; no release generated")
         report = (
             "# Round 117\n\n"
-            "- plan_reliability(): attribute observed failure to executed prefix only.\n"
+            "- plan_reliability(): attribute observed failure and success to executed prefixes only.\n"
             "- live_one(): record actual executed step count.\n"
             "- Prior failed prefixes may be recovered from unambiguous legacy evidence.\n"
             "- Baseline regression reproduced; patched autonomous test passed.\n"
