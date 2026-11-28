@@ -155,6 +155,27 @@ with tempfile.TemporaryDirectory() as td:
             successes += 1
         assert successes, "no observed successful intermediate prefix"
         print("observed successful prefixes", successes, flush=True)
+        # Remove a real preceding observation from a copied history.
+        # The terminal record alone must not provide multi-step evidence.
+        chains = 0
+        for i, e in enumerate(history):
+            p = e.get("experiential_plan") or {}
+            n = p.get("executed_steps")
+            path = p.get("full_path", [])
+            if p.get("outcome") not in ("completed", "failed", "pending"):
+                continue
+            if type(n) is not int or not 2 <= n <= len(path) or i < n - 1:
+                continue
+            prefix = path[:n]
+            missing = history[:i - 1]
+            before = copy.copy(b)
+            after = copy.copy(b)
+            before.episodes = deque(missing, maxlen=b.episodes.maxlen)
+            after.episodes = deque(missing + [e], maxlen=b.episodes.maxlen)
+            assert after.plan_reliability(prefix) == before.plan_reliability(prefix)
+            chains += 1
+        assert chains, "no continued plan with a retained earlier observation"
+        print("multi-step records with missing evidence rejected", chains, flush=True)
     score = b.plan_reliability(query)
     b.live_one(injected=["unverified-input"])
     assert b.plan_reliability(query) == score, "injected input changed plan evidence"
