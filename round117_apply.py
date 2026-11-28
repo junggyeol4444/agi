@@ -45,6 +45,29 @@ NEW = '''            old = p.get("full_path", [])
                     or set(terminal["before"]) != set(e["before"])
                     or set(terminal["after"]) != set(p.get("expected") or ())):
                 continue
+            # Validate the earlier executed steps against actual contiguous
+            # observations. A stored imagined path alone is not experience.
+            if i < n - 1 or type(e.get("tick")) is not int:
+                continue
+            verified = True
+            for j, earlier in enumerate(old[:n - 1]):
+                observed = history[i - n + 1 + j]
+                ep = observed.get("experiential_plan") or {}
+                if (observed.get("source") != "simulated_environment"
+                        or observed.get("reference_media")
+                        or observed.get("tick") != e["tick"] - n + 1 + j
+                        or observed.get("executed_action") != earlier["action"]
+                        or observed.get("before") is None
+                        or observed.get("after") is None
+                        or set(observed["before"]) != set(earlier["before"])
+                        or set(observed["after"]) != set(earlier["after"])
+                        or ep.get("outcome") != "pending"
+                        or ep.get("full_path") != old
+                        or ep.get("matched") is not True):
+                    verified = False
+                    break
+            if not verified:
+                continue
             matched = set(terminal["after"]) == set(e["after"])
             if p["outcome"] == "failed":
                 if matched:
@@ -157,6 +180,11 @@ def patch_source(raw: bytes) -> bytes:
     if section.count(OLD) != 1 or section.count("zip(old, steps)") != 2:
         raise ValueError("round 116 plan_reliability anchors do not match")
     section = section.replace(OLD, NEW, 1).replace("zip(old, steps)", "zip(old, candidate)")
+    loop = "        for e in self.episodes:"
+    if section.count(loop) != 1:
+        raise ValueError("round 116 episode iteration anchor does not match")
+    section = section.replace(loop,
+        "        history = list(self.episodes)\n        for i, e in enumerate(history):", 1)
     outcome_filter = 'if p.get("outcome") not in ("completed", "failed"):'
     if section.count(outcome_filter) != 1:
         raise ValueError("round 116 outcome filter does not match")
@@ -187,7 +215,7 @@ def safe_parts(name: str):
 
 def is_memory(name: str) -> bool:
     leaf = pathlib.PurePosixPath(name).name.lower()
-    return (leaf.startswith("memory.json") or leaf.endswith((".db", ".sqlite", ".sqlite3",
+    return (leaf.startswith(("memory.json", "baby_memory", ".baby-memory-")) or leaf.endswith((".db", ".sqlite", ".sqlite3",
             ".db-wal", ".db-shm", ".sqlite-wal", ".sqlite-shm")))
 
 
@@ -287,6 +315,7 @@ def main():
             "- plan_reliability(): attribute observed failure and success to executed prefixes only.\n"
             "- live_one(): record actual executed step count.\n"
             "- Prior failed prefixes may be recovered from unambiguous legacy evidence.\n"
+            "- Multi-step evidence requires contiguous observed intermediate episodes.\n"
             "- Baseline regression reproduced; patched autonomous test passed.\n"
             "- Tests use a simulated environment, not physical sensors.\n"
             "- Other regression tests, real Windows EXE and model settings remain unverified.\n"
