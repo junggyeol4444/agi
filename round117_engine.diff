@@ -1,0 +1,138 @@
+--- a/baby.py
++++ b/baby.py
+@@ -1169,35 +1169,94 @@
+-    def plan_reliability(self, steps):
+-        """Learn from completed attempts only; missing evidence stays neutral."""
+-        hits = misses = 0.0
+-        local_hits = local_misses = 0.0
+-        for e in self.episodes:
+-            p = e.get("experiential_plan") or {}
+-            if e.get("source") != "simulated_environment" or e.get("reference_media"):
+-                continue
+-            if p.get("outcome") not in ("completed", "failed"):
+-                continue
+-            old = p.get("full_path", [])
+-            if not steps or len(old) != len(steps):
+-                continue
+-            weight = 1.0
+-            for x, y in zip(old, steps):
+-                xb, xa = set(x["before"]), set(x["after"])
+-                yb, ya = set(y["before"]), set(y["after"])
+-                if x["action"] != y["action"] or (xa-xb, xb-xa) != (ya-yb, yb-ya):
+-                    weight = 0.0
+-                    break
+-                if xb != yb:
+-                    weight *= self.sensory_similarity(xb, yb)
+-            exact = weight > 0 and all(x["action"] == y["action"] and
+-                        set(x["before"]) == set(y["before"]) and
+-                        set(x["after"]) == set(y["after"]) for x, y in zip(old, steps))
+-            if exact:
+-                local_hits += p["outcome"] == "completed"
+-                local_misses += p["outcome"] == "failed"
+-            else:
+-                hits += weight * (p["outcome"] == "completed")
+-                misses += weight * (p["outcome"] == "failed")
+-        # Borrowed evidence is provisional and fades with direct experience.
+-        borrowed = hits + misses
+-        scale = 1.0 / ((1.0 + borrowed) * (1.0 + local_hits + local_misses))
+-        return (1 + local_hits + scale * hits) / (2 + local_hits + local_misses + scale * borrowed)
++    def plan_reliability(self, steps):
++        """Learn from observed terminal attempts; unexecuted suffixes are not evidence."""
++        hits = misses = 0.0
++        local_hits = local_misses = 0.0
++        history = list(self.episodes)
++        for i, e in enumerate(history):
++            p = e.get("experiential_plan") or {}
++            if e.get("source") != "simulated_environment" or e.get("reference_media"):
++                continue
++            if p.get("outcome") not in ("completed", "failed", "pending"):
++                continue
++            old = p.get("full_path", [])
++            candidate = steps
++            if not old or not candidate:
++                continue
++            n = p.get("executed_steps")
++            # Legacy records: infer only an unambiguous executed prefix.
++            if n is None:
++                if p.get("origin") in ("formed", "repaired"):
++                    n = 1
++                elif p.get("origin") == "continued":
++                    possible = [i + 1 for i, step in enumerate(old)
++                                if i > 0 and
++                                step["action"] == e.get("executed_action")
++                                and set(step["before"]) == set(e.get("before") or ())
++                                and set(step["after"]) == set(p.get("expected") or ())]
++                    if len(possible) != 1:
++                        continue
++                    n = possible[0]
++            if type(n) is not int or not 1 <= n <= len(old) or len(candidate) < n:
++                continue
++            terminal = old[n - 1]
++            if (e.get("before") is None or e.get("after") is None
++                    or terminal["action"] != e.get("executed_action")
++                    or set(terminal["before"]) != set(e["before"])
++                    or set(terminal["after"]) != set(p.get("expected") or ())):
++                continue
++            # Validate the earlier executed steps against actual contiguous
++            # observations. A stored imagined path alone is not experience.
++            if i < n - 1 or type(e.get("tick")) is not int:
++                continue
++            verified = True
++            for j, earlier in enumerate(old[:n - 1]):
++                observed = history[i - n + 1 + j]
++                ep = observed.get("experiential_plan") or {}
++                if (observed.get("source") != "simulated_environment"
++                        or observed.get("reference_media")
++                        or observed.get("tick") != e["tick"] - n + 1 + j
++                        or observed.get("executed_action") != earlier["action"]
++                        or observed.get("before") is None
++                        or observed.get("after") is None
++                        or set(observed["before"]) != set(earlier["before"])
++                        or set(observed["after"]) != set(earlier["after"])
++                        or ep.get("outcome") != "pending"
++                        or ep.get("full_path") != old
++                        or ep.get("matched") is not True):
++                    verified = False
++                    break
++            if not verified:
++                continue
++            matched = set(terminal["after"]) == set(e["after"])
++            if p["outcome"] == "failed":
++                if matched:
++                    continue
++            else:
++                # A matched intermediate step is evidence only for its
++                # observed prefix, never for an unexecuted continuation.
++                if not matched or len(candidate) != n:
++                    continue
++                if (p["outcome"] == "completed") != (n == len(old)):
++                    continue
++            old, candidate = old[:n], candidate[:n]
++            weight = 1.0
++            for x, y in zip(old, candidate):
++                xb, xa = set(x["before"]), set(x["after"])
++                yb, ya = set(y["before"]), set(y["after"])
++                if x["action"] != y["action"] or (xa-xb, xb-xa) != (ya-yb, yb-ya):
++                    weight = 0.0
++                    break
++                if xb != yb:
++                    weight *= self.sensory_similarity(xb, yb)
++            exact = weight > 0 and all(x["action"] == y["action"] and
++                        set(x["before"]) == set(y["before"]) and
++                        set(x["after"]) == set(y["after"]) for x, y in zip(old, candidate))
++            if exact:
++                local_hits += matched
++                local_misses += p["outcome"] == "failed"
++            else:
++                hits += weight * matched
++                misses += weight * (p["outcome"] == "failed")
++        # Borrowed evidence is provisional and fades with direct experience.
++        borrowed = hits + misses
++        scale = 1.0 / ((1.0 + borrowed) * (1.0 + local_hits + local_misses))
++        return (1 + local_hits + scale * hits) / (2 + local_hits + local_misses + scale * borrowed)
+@@ -1426,3 +1485,5 @@
+             "experiential_plan": {"source": "imagined", "origin": plan_origin,
+                 "full_path": full_path, "outcome": outcome,
++                "executed_steps": (len(full_path) - len(planned_steps) + 1)
++                    if planned_steps and not reference_media else None,
+                 "expected": planned_steps[0]["after"] if planned_steps else None,
