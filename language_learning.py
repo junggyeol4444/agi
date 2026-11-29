@@ -276,6 +276,12 @@ class SpeechLearner:
             self.bi[seq[i - 1]][seq[i]] += 1
             if i >= 2:
                 self.tri[(seq[i - 2], seq[i - 1])][seq[i]] += 1
+        self.observe_sounds(segs)
+
+    def observe_sounds(self, segs):
+        """받침 소리 뒤에 어떤 끝부분이 붙나만 배운다(어떤 말투에서 들었든 같은 소리 규칙)."""
+        seq = [self.START] + list(segs)
+        for i in range(1, len(seq)):
             if seq[i].startswith("~") and not seq[i - 1].startswith(("~", "<")):
                 self.after_sound[_has_batchim(seq[i - 1])][seq[i]] += 1
 

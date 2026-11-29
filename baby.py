@@ -1820,7 +1820,9 @@ class Baby:
         m.observe(text)
         segs = m.segments(text)
         f.observe_utterance(segs)
-        self._speech.observe(segs)
+        # 부탁·질문 말투는 말 틀로 배운다. 무엇을 설명하는 말(문장 짓기)은 읽은 글·들은 설명에서만.
+        # 받침 소리 뒤 끝부분은 어디서 들었든 같은 소리 규칙이라 사람 말에서도 배운다.
+        self._speech.observe_sounds(segs)
         word = f.content_word(segs, self._known_words())
         if word is None:
             return {"say": "…", "source": "못 알아들음", "mind": "말 조각이 없음"}

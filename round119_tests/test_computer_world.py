@@ -231,6 +231,10 @@ with tempfile.TemporaryDirectory() as td:
     # 16) speaking: sentences and questions come from what it learned
     s = b.compose_sentence(title)
     assert s is None or (isinstance(s, str) and s.strip())
+    asked_words = ("찾아줘", "보여줘", "열어줘", "어디", "실행해줘", "켜줘")   # people's request words
+    for t in sorted(b.read_pages)[:6]:
+        made = b.compose_sentence(t) or ""
+        assert not any(x in made for x in asked_words), ("request phrasing in a description", t, made)
     q, frame = b._compose_question(title)
     assert frame, "no question phrasing learned from people in 400 steps"
     assert title in q and "_" not in q and frame in b._language()[1].question_frames()
