@@ -43,9 +43,12 @@ class Morphology:
                 self.stem_suffixes[stem].add(suf)
 
     def _free(self, stem):
-        """혼자 나오거나, 서로 다른 끝부분 2개 이상과 붙어 본 앞부분 = 독립 단어."""
-        return (stem in self.prior or self.freq.get(stem, 0) > 0
-                or len(self.stem_suffixes.get(stem, ())) >= 2)
+        """혼자 나오거나, 서로 다른 끝부분과 붙어 본 앞부분 = 독립 단어.
+        끝부분들이 모두 같은 글자로 시작하면(동+물, 동+물이) 아직 한 덩어리로 본다."""
+        if stem in self.prior or self.freq.get(stem, 0) > 0:
+            return True
+        firsts = {suf[0] for suf in self.stem_suffixes.get(stem, ())}
+        return len(firsts) >= 2
 
     def productivity(self, suf):
         """이 끝부분이 서로 다른 독립 단어 몇 개에 붙어 봤나(많을수록 조사·어미 같다)."""
@@ -57,10 +60,13 @@ class Morphology:
     def split(self, tok):
         """(앞부분, 끝부분). 근거가 없으면 통째로 (tok, '')."""
         best, best_score = (tok, ""), 0.0
-        if tok in self.prior:
+        whole_known = tok in self.prior
+        if whole_known:
             best_score = 1.0
         for i in range(1, min(MAX_SUFFIX, len(tok) - 1) + 1):
             stem, suf = tok[:-i], tok[-i:]
+            if whole_known and stem not in self.prior:
+                continue          # 사전에 있는 말은 사전에 있는 말로만 쪼갠다
             if not self._free(stem):
                 continue
             p = self.productivity(suf)
@@ -286,3 +292,87 @@ class SpeechLearner:
         self.tri = defaultdict(Counter, {tuple(k.split("\x00")): Counter(v) for k, v in d.get("tri", {}).items()})
         conv = {"True": True, "False": False, "None": None}
         self.after_sound = defaultdict(Counter, {conv.get(k, None): Counter(v) for k, v in d.get("after_sound", {}).items()})
+
+
+class SemanticMemory:
+    """읽은 글에서 뜻을 겪어서 배운다(패턴으로 뽑지 않는다).
+
+    - 함께 나옴: 한 페이지 안에서 같이 읽은 단어
+    - 넓은 말: 내 설명에 나오고, 다른 많은 설명에도 나오는 말(예: '동물')
+    - 비슷한 말: 설명에 같은 말들이 많이 겹치는 단어(예: 개 ↔ 고양이)
+    모두 겪은 횟수로 세고, 숫자로 보인다. 확실하다고 단정하지 않는다."""
+
+    def __init__(self):
+        self.cooc = defaultdict(Counter)      # 제목 -> 그 설명 속 말 -> 횟수
+        self.mentions = defaultdict(set)      # 말 -> 그 말이 나온 설명(제목)들
+        self.pages = set()
+        self.texts = {}                       # 제목 -> 읽은 글 그대로(다시 나눠 볼 수 있게)
+
+    def remember_text(self, title, text):
+        self.texts[title] = text
+
+    def rebuild(self, segment):
+        """단어 나누기가 늘었으면, 예전에 읽은 글도 지금 아는 만큼 다시 나눠 본다."""
+        self.cooc = defaultdict(Counter)
+        self.mentions = defaultdict(set)
+        self.pages = set()
+        for title, text in self.texts.items():
+            self.observe_page(title, segment(text))
+
+    def observe_page(self, title, segs):
+        content = [s for s in segs if not s.startswith("~") and s != title]
+        if not content:
+            return
+        self.pages.add(title)
+        for s in content:
+            self.cooc[title][s] += 1
+            self.mentions[s].add(title)
+
+    def related(self, word, k=6):
+        out = Counter(self.cooc.get(word, {}))
+        for t in self.mentions.get(word, ()):     # 그 말이 나온 설명의 제목도 관련
+            out[t] += 1
+        return [w for w, _ in out.most_common(k)]
+
+    def broader(self, word, k=3):
+        """넓은 말 후보: 내 설명에 있고, 다른 설명에도 많이 나오는 말. (말, 점수)"""
+        own = self.cooc.get(word)
+        if not own:
+            return []
+        n = max(1, len(self.pages))
+        scored = []
+        for w, c in own.items():
+            general = len(self.mentions.get(w, ())) - 1          # 나 말고 몇 설명에 나왔나
+            if general <= 0:
+                continue
+            has_page = 1.5 if w in self.pages else 1.0          # 그 말도 설명이 있는 '것'
+            scored.append((w, round(c * general / n * has_page, 3)))
+        return sorted(scored, key=lambda x: -x[1])[:k]
+
+    def similar(self, word, k=3):
+        a = self.cooc.get(word)
+        if not a:
+            return []
+        out = []
+        for other, b in self.cooc.items():
+            if other == word:
+                continue
+            keys = set(a) | set(b)
+            inter = sum(min(a.get(x, 0), b.get(x, 0)) for x in keys)
+            union = sum(max(a.get(x, 0), b.get(x, 0)) for x in keys)
+            if inter:
+                out.append((other, round(inter / union, 3)))
+        return sorted(out, key=lambda x: -x[1])[:k]
+
+    def snapshot(self):
+        return {"cooc": {k: dict(v) for k, v in self.cooc.items()}, "texts": dict(self.texts)}
+
+    def restore(self, d):
+        if not isinstance(d, dict):
+            return
+        self.texts = dict(d.get("texts", {}))
+        for t, row in d.get("cooc", {}).items():
+            self.cooc[t] = Counter(row)
+            self.pages.add(t)
+            for s in row:
+                self.mentions[s].add(t)

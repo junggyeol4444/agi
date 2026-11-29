@@ -1506,12 +1506,9 @@ class Baby:
                 for link in sorted(env.screen.links):
                     if link not in rel:
                         rel.append(link)
-                try:
-                    self.learn_isa(title, text)
-                    self.learn_cause(title, text)
-                    self.learn_relation(title, text, source="직접 읽음")
-                except Exception as e:
-                    self._clog(f"💥 읽은 글 정리 중 문제: {type(e).__name__}")
+                # 뜻은 패턴으로 뽑지 않고, 읽은 말들이 어떻게 함께 나오는지로 배운다
+                self._semantic.remember_text(title, text)
+                self._semantic.observe_page(title, morph.segments(text))
                 self.curiosity.pop(title, None)
                 self.explored.add(title)
                 self._clog(f"📖 '{title}' 읽음 — {text[:40]}")
@@ -1574,9 +1571,11 @@ class Baby:
             import language_learning as ll
             m, f = ll.Morphology(), ll.FrameLearner(random.Random(self.lived + 17))
             sp = ll.SpeechLearner(random.Random(self.lived + 29))
+            sem = ll.SemanticMemory()
             st = getattr(self, "language_state", None) or {}
             m.restore(st.get("morph")); f.restore(st.get("frames")); sp.restore(st.get("speech"))
-            self._speech = sp
+            sem.restore(st.get("semantic"))
+            self._speech, self._semantic = sp, sem
             env = getattr(self, "_env", None)
             if env is not None:
                 m.add_prior(getattr(env.source, "vocab", ()))   # 사전 표제어 = 기본 지식
@@ -1628,7 +1627,33 @@ class Baby:
                     out[s] = out.get(s, 0.0) + 1.0
         for link in (self.relations.get(word, []) if isinstance(getattr(self, "relations", None), dict) else []):
             out[link] = out.get(link, 0.0) + 0.5
+        self._semantic_fresh()
+        for w in self._semantic.related(word):
+            out[w] = out.get(w, 0.0) + 0.5
         return out
+
+    def _semantic_fresh(self):
+        """단어 나누기가 많이 늘었으면 읽은 글로 뜻을 다시 정리한다."""
+        m, _ = self._language()
+        n = sum(m.freq.values())
+        if n - getattr(self, "_semantic_seen", -10 ** 9) >= 50:
+            self._semantic.rebuild(m.segments)
+            self._semantic_seen = n
+
+    def meaning_of(self, word):
+        """겪어서 배운 뜻: 읽은 설명, 함께 나온 말, 넓은 말 후보, 비슷한 말, 들은 말."""
+        self._language()
+        self._semantic_fresh()
+        page = self.read_pages.get(word) or {}
+        heard = [a for a in self.heard_answers.get(word, []) if a.get("text") not in (None, "몰라")]
+        return {"word": word, "읽은 설명": page.get("text"), "출처": page.get("source"),
+                "읽은 횟수": page.get("times", 0),
+                "함께 나온 말": self._semantic.related(word),
+                "넓은 말 후보": self._semantic.broader(word),
+                "비슷한 말": self._semantic.similar(word),
+                "들은 말": [a["text"] for a in heard[-3:]],
+                "들은 말이 읽은 것과 맞음": [a.get("matches_reading") for a in heard[-3:]],
+                "기억 속 순간": len(self.recall(word, limit=1000))}
 
     def _hear_utterance(self, text, source, env=None):
         """사람 말을 듣는다: 조각으로 나누고, 틀을 알아보고, 할 일을 고른다(배운 만큼)."""
@@ -4612,7 +4637,7 @@ class Baby:
         lang = getattr(self, "_lang", None)
         if lang is not None:
             self.language_state = {"morph": lang[0].snapshot(), "frames": lang[1].snapshot(),
-                                   "speech": self._speech.snapshot()}
+                                   "speech": self._speech.snapshot(), "semantic": self._semantic.snapshot()}
         for name in self._SIMPLE_STATE:
             v = getattr(self, name, {})
             data[name] = dict(v) if isinstance(v, dict) else v
@@ -4936,6 +4961,7 @@ class Baby:
         self._env = None    # 컴퓨터 세상은 저장된 상태(computer_env_state)로 다음 걸음에 다시 만든다
         self._lang = None   # 말 배운 것은 language_state에서 다시 만든다
         self._speech = None
+        self._semantic = None
         ledger_path = d.get("event_ledger_path")
         self._ledger_identity = d.get("ledger_identity")
         if ledger_path:
