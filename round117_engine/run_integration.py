@@ -68,6 +68,13 @@ def run(code, patched):
 if __name__ == "__main__":
     patched = ENGINE.read_text(encoding="utf-8")
     baseline = reverse_patch(patched)
+    # The archive application script must produce the same engine tested here.
+    import runpy
+    applier = runpy.run_path(str(ROOT / "round117_apply.py"))
+    rebuilt = applier["patch_source"](baseline.encode("utf-8")).decode("utf-8")
+    if rebuilt != patched:
+        raise ValueError("archive applier and tested engine differ")
+    print("ROUND117_APPLIER_MATCHES_ENGINE", flush=True)
     original = run(baseline, False)
     if original.returncode == 0 or "PREFIX_REGRESSION_REPRODUCED" not in original.stdout:
         raise SystemExit("baseline regression not demonstrated")
