@@ -227,6 +227,25 @@ function _appendChat(who, text, cls){
     : `<b style="color:#9ece6a">아이:</b> ${text}` + (cls?` <span class="hint">(${cls})</span>`:"");
   log.appendChild(d); log.scrollTop=log.scrollHeight;
 }
+// 사람 반응: 👍/👎 = 목소리의 좋음/아님처럼 아이가 타고난 신호로 받는다(배우는 재료)
+function _appendFeedback(mind){
+  const log=document.getElementById("chat_log"); if(!log) return;
+  const d=document.createElement("div");
+  d.style.margin="2px 0 8px 18px";
+  d.innerHTML = (mind?`<span class="hint">${mind}</span> `:"")
+    + `<button onclick="sendFeedback(true,this)" style="padding:2px 8px">👍</button> `
+    + `<button onclick="sendFeedback(false,this)" style="padding:2px 8px">👎</button>`;
+  log.appendChild(d); log.scrollTop=log.scrollHeight;
+}
+async function sendFeedback(good, el){
+  try{
+    const r=await post("/feedback",{good:good});
+    const box=el.parentElement;
+    box.innerHTML = (r.learned&&r.learned.applied)
+      ? `<span class="hint">${good?"👍":"👎"} 알려줌 — '${r.learned.about}'에 ${r.learned.option} 한 게 ${good?"맞았다":"아니었다"}고 배움</span>`
+      : `<span class="hint">(반응할 말이 없음)</span>`;
+  }catch(e){}
+}
 // 답을 통째로 읽지 않고, 문장 조각으로 나눠 '하나 끝나면 다음'으로 순차 발화(스트리밍).
 // 조각이 들어오는 대로 대기열에 넣고 순서대로 말한다. 새 답이 오면 이전 발화는 멈춤.
 let _speakQ=[], _speaking=false;
@@ -294,6 +313,7 @@ async function doChat(){
     const reply=(r.reply&&r.reply.say)||"…";
     const src=(r.reply&&r.reply.source)||"";
     _appendChat("아이", reply, src);
+    _appendFeedback(r.reply&&r.reply.mind);
     _speak(reply);
   }catch(e){
     _appendChat("아이", "(문제가 생겼어)", "");

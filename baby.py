@@ -1705,6 +1705,21 @@ class Baby:
                 self._finish_goal(good, "사람 반응")
             self.pending_utterance = {}
 
+    def feedback(self, good, text=""):
+        """사람이 누른 👍/👎: 방금 들은 말에 대해 해 본 것이 맞았는지(타고난 신호처럼).
+        같이 쓴 글이 있으면 그 글의 말이 좋음/아님과 함께 나왔다는 것도 배운다."""
+        with self.lock:
+            pend = getattr(self, "pending_utterance", None) or {}
+            if not pend:
+                if text:
+                    m, f = self._language()
+                    f.learn_tone(m.segments(text), good)
+                return {"applied": False, "why": "방금 들은 말이 없음"}
+            label = text or ("👍" if good else "👎")
+            self._hear_tone(label, good)
+            self.save()
+            return {"applied": True, "about": pend.get("text"), "option": self._OPT_KO[pend["option"]], "good": good}
+
     def _computer_chat(self, text):
         """컴퓨터 세상 채팅: 정해진 틀 없이, 배운 만큼 알아듣고 대답한다.
         (사람 글의 좋음/아님도 배운 단어로 짐작한다)"""

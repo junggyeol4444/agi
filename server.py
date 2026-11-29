@@ -125,7 +125,10 @@ class Handler(BaseHTTPRequestHandler):
             # 진짜 이해: 한 개념에 묶인 모든 갈래 + 이해 깊이
             word=(data.get("word") or "").strip()
             b=baby.get_baby()
-            self._json({"ok":True,"concept":b.concept_of(word),"understand":b.understand(word)})
+            out={"ok":True,"concept":b.concept_of(word),"understand":b.understand(word)}
+            if baby.SETTINGS.get("world")=="computer":
+                out["meaning"]=b.meaning_of(word)     # 겪어서 배운 뜻
+            self._json(out)
         elif self.path=="/hypothesis":
             # 가설 세우고 검증 (모순 풀기)
             word=(data.get("word") or "").strip()
@@ -143,6 +146,32 @@ class Handler(BaseHTTPRequestHandler):
             word=(data.get("word") or "").strip()
             b=baby.get_baby()
             self._json({"ok":True,"word":word,"why":b.why(word)})
+        elif self.path in ("/respond", "/talk", "/think", "/sentence", "/sentence3") and baby.SETTINGS.get("world") == "computer":
+            # 컴퓨터 세상: 옛 문장 틀 대신 배운 말로(알아듣기·말하기 모두 겪어서 배운 것)
+            b=baby.get_baby()
+            word=(data.get("word") or data.get("obj") or "").strip()
+            if self.path in ("/respond", "/talk"):
+                r=b.chat(word) if word else {"say":"…","source":"","mind":""}
+                st=b.stats()
+                self._json({"ok":True,"heard":word,"reply":r if self.path=="/respond" else r.get("say"),
+                            "reply_mode":"배운 말","mind":r.get("mind"),"source":r.get("source"),
+                            "age":st.get("age_label"),"words_known":len(getattr(b,"read_pages",{}))})
+            else:
+                if not word:
+                    pages=getattr(b,"read_pages",{})
+                    word=max(pages, key=lambda k: pages[k].get("times",0)) if pages else ""
+                made=b.compose_sentence(word) if word else None
+                key={"/think":"said","/sentence":"sentence","/sentence3":"sentence"}[self.path]
+                val=[made] if (self.path=="/think" and made) else ([] if self.path=="/think" else (made or word))
+                self._json({"ok":True,"word":word,key:val,
+                            "note":"배운 말로 지어냄" if made else "아직 문장을 못 만듦(더 듣고 읽어야 함)"})
+        elif self.path=="/feedback":
+            # 사람 반응(👍/👎) — 목소리의 좋음/아님처럼 타고난 신호로 받는다
+            b=baby.get_baby()
+            self._json({"ok":True,"learned":b.feedback(bool(data.get("good")), (data.get("text") or "").strip())})
+        elif self.path=="/meaning":
+            b=baby.get_baby()
+            self._json({"ok":True,"meaning":b.meaning_of((data.get("word") or "").strip())})
         elif self.path=="/respond":
             # 진짜 대화: 한 마디 받아 정직하게 응답
             word=(data.get("word") or "").strip()
