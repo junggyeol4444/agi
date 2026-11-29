@@ -63,10 +63,12 @@ with tempfile.TemporaryDirectory() as td:
     assert outcomes["failed"] and (outcomes["pending"] or outcomes["completed"])
     assert "unobserved" not in outcomes
 
-    # 5) requests become goals and get found
-    found = [g for g in b.goal_history if g["found"]]
-    assert found, "no request was ever found"
-    print("requests found", len(found), "steps each", [g["steps"] for g in found], flush=True)
+    # 5) people speak in varied ways; the baby tries something and learns from their tone
+    m, f = b._language()
+    tried = [h for h in f.history if h[2] != "ignore"]
+    assert tried, "never tried to act on what a person said"
+    assert f.tone_words, "never heard a reaction"
+    print("utterances acted on", len(tried), "good", sum(1 for h in tried if h[3]), flush=True)
 
     # 6) heard answers are kept as heard, and checked against reading when possible
     assert b.heard_answers, "never asked anyone"
@@ -88,35 +90,23 @@ with tempfile.TemporaryDirectory() as td:
     env.step("back"); b._after_computer_step(env, "back")
     assert sum(len(v) for v in b.heard_answers.values()) == after_ask == before + 1
 
-    # 8) chat
+    # 8) chat: no fixed patterns — the reply comes from what it has learned
+    env = b._active_world()
+    r = b.chat("사과 찾아줘")
+    assert "틀 '" in r["mind"] and r["say"], r
+    assert b.pending_utterance.get("source") == "human"
     title = sorted(b.read_pages)[0]
-    r = b.chat(f"{title} 뭐야?")
-    assert "직접 읽음" in r["source"] and b.read_pages[title]["text"] in r["say"], r
-    heard_only = [t for t, v in b.heard_answers.items()
-                  if t not in b.read_pages and any(a.get("text") not in (None, "몰라") for a in v)]
-    if heard_only:
-        r = b.chat(f"{heard_only[0]} 뭐야?")
-        assert "들은 것" in r["source"] and "확실하지 않아" in r["say"], r
-    candidates = [t for t in env.source.titles() if t not in b.read_pages and t not in b.heard_answers]
-    unknown = candidates[0] if candidates else next(t for t in env.source.titles() if t not in b.read_pages)
-    b.heard_answers.pop(unknown, None)
-    r = b.chat(f"{unknown} 뭐야?")
-    assert b.current_goal.get("word") == unknown and "찾아볼게" in r["say"], r
-    tick = b.lived
-    for _ in range(baby.Baby.GOAL_PATIENCE + 5):
-        b.live_one()
-        if not b.current_goal:
-            break
-    last = b.goal_history[-1]
-    assert last["word"] == unknown, last
-    print("chat request:", unknown, "found" if last["found"] else "gave up", "after", b.lived - tick, "steps", flush=True)
+    text, where = b._answer_text(title)
+    assert text == b.read_pages[title]["text"] and "직접 읽음" in where
 
     # 9) save / restore
     b.computer_request("나무")
+    lang_before = b._language()[1].snapshot()
     b.save()
     c = baby.Baby()
     assert c.load_recovering()
     assert c.read_pages == b.read_pages and c.current_goal.get("word") == "나무"
+    assert c._language()[1].snapshot()["values"] == lang_before["values"], "language learning lost on restore"
     screen = (b._env.screen.kind, b._env.screen.title)
     c_env = c._active_world()
     assert (c_env.screen.kind, c_env.screen.title) == screen

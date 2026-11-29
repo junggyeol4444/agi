@@ -186,16 +186,41 @@ class RealSource:
 
 
 # ───────────────────────── 사람 ─────────────────────────
-class SimPerson:
-    """가끔 말을 걸고, 물으면 대답한다(가끔 모름·틀림), 가끔 부탁한다."""
-    kind = "simulation"
+def _batchim(word):
+    last = (word or " ")[-1]
+    return ("가" <= last <= "힣") and (ord(last) - 0xAC00) % 28 != 0
 
-    def __init__(self, source, rng, talk_rate=0.04, wrong_rate=0.1, unknown_rate=0.1):
+
+def _josa(word, pair):
+    a, b = pair
+    return word + (a if _batchim(word) else b)
+
+
+# 사람이 쓰는 말투(세상 쪽). 아기는 이 목록을 모른다 — 들으면서 배운다.
+REQUEST_SAYINGS = [lambda x: f"{x} 찾아줘", lambda x: f"{x} 좀 보여줘",
+                   lambda x: f"{x} 어디 있어?", lambda x: f"{x} 페이지 열어줘"]
+QUESTION_SAYINGS = [lambda x: f"{_josa(x, ('이', '가'))} 뭐야?", lambda x: f"{_josa(x, ('은', '는'))} 뭐야?",
+                    lambda x: f"{x} 알아?", lambda x: f"{x}에 대해 말해줘"]
+MENTION_SAYINGS = [lambda x: f"{x} 봤어", lambda x: f"{x} 좋다", lambda x: f"{x} 얘기 들었어"]
+GOOD_SAYINGS = ["고마워", "맞아", "잘했어", "그래 그거야"]
+BAD_SAYINGS = ["아니야", "그거 말고", "됐어"]
+
+
+class SimPerson:
+    """여러 말투로 말한다. 속뜻(부탁/질문/그냥 말)은 아기에게 보이지 않는다.
+    아기가 한 것에 따라 목소리로 좋음/아님을 보인다(타고난 신호처럼)."""
+    kind = "simulation"
+    PATIENCE = 30
+
+    def __init__(self, source, rng, talk_rate=0.08, wrong_rate=0.1, unknown_rate=0.1):
         self.source, self.rng = source, rng
         self.talk_rate, self.wrong_rate, self.unknown_rate = talk_rate, wrong_rate, unknown_rate
-        self.waiting_for = None       # 부탁해 둔 단어
+        self.pending = None           # {"intent", "word", "age"} — 아기는 못 본다
+        self.waiting_for = None       # 채팅으로 진짜 사람이 부탁한 것(호환)
+        self._heard = None
 
     def answer(self, word):
+        """'묻기'(ask) 행동에 대한 대답. 가끔 모름·틀림."""
         titles = self.source.titles()
         r = self.rng.random()
         if not word or word not in self.source.vocab or r < self.unknown_rate or not titles:
@@ -208,21 +233,51 @@ class SimPerson:
         return {"type": "answer", "word": word, "text": page["text"] if page else "몰라",
                 "truth": True if page else None}
 
+    def hear(self, text):
+        """아기가 한 말을 듣는다(다음 걸음에 반응)."""
+        self._heard = text
+
+    def _tone(self, good):
+        return {"type": "tone", "good": good,
+                "text": self.rng.choice(GOOD_SAYINGS if good else BAD_SAYINGS)}
+
+    def _answer_ok(self, word, said):
+        page = self.source.page(word)
+        if not page or not said:
+            return False
+        want = set(split_words(page["text"]))
+        got = set(split_words(said))
+        return said.strip() == page["text"].strip() or len(want & got) >= max(2, len(want) // 3)
+
     def maybe_talk(self, screen):
-        if self.waiting_for and screen.kind == "page" and screen.title == self.waiting_for:
-            done = self.waiting_for
-            self.waiting_for = None
-            return {"type": "thanks", "word": done, "text": f"{done} 찾았네, 고마워"}
+        said, self._heard = self._heard, None
+        p = self.pending
+        if p is not None:
+            p["age"] += 1
+            if p["intent"] == "request":
+                if screen.kind == "page" and screen.title == p["word"]:
+                    self.pending = None
+                    return self._tone(True)
+                if said is not None:          # 찾아 달랬는데 말만 했다
+                    self.pending = None
+                    return self._tone(False)
+            elif p["intent"] == "question" and said is not None:
+                self.pending = None
+                return self._tone(self._answer_ok(p["word"], said))
+            if p["age"] >= (12 if p["intent"] == "mention" else self.PATIENCE):
+                self.pending = None
+                return None if p["intent"] == "mention" else self._tone(False)
+            return None
         if self.rng.random() >= self.talk_rate:
             return None
         titles = self.source.titles()
         if not titles:
             return None
         word = self.rng.choice(titles)
-        if self.waiting_for is None and self.rng.random() < 0.5:
-            self.waiting_for = word
-            return {"type": "request", "word": word, "text": f"{word} 찾아줘"}
-        return {"type": "mention", "word": word, "text": word}
+        intent = self.rng.choice(["request", "question", "mention"])
+        sayings = {"request": REQUEST_SAYINGS, "question": QUESTION_SAYINGS, "mention": MENTION_SAYINGS}[intent]
+        self.pending = {"intent": intent, "word": word, "age": 0}
+        return {"type": "utter", "text": self.rng.choice(sayings)(word)}
 
 
 class RealPerson:
@@ -235,6 +290,9 @@ class RealPerson:
 
     def say(self, event):
         self.inbox.append(event)
+
+    def hear(self, text):
+        self.last_heard = text          # 화면에 아기 말로 보인다
 
     def answer(self, word):
         return {"type": "answer", "word": word, "text": "몰라", "truth": None}
@@ -276,6 +334,12 @@ class ComputerWorld:
         if not p:
             return Screen("error", title, [title], (), source=None)
         return Screen("page", title, p["words"], p["links"], source=p["source"], text=p["text"])
+
+    def agent_say(self, text):
+        """아기가 사람에게 말한다(사람은 다음 걸음에 반응)."""
+        self.last_said = text
+        if hasattr(self.person, "hear"):
+            self.person.hear(text)
 
     def action_state(self):
         return {"screen": self.screen.kind, "has_link": self._has_link(),
@@ -370,7 +434,8 @@ class ComputerWorld:
         return {"screen": self.screen.snapshot(),
                 "history": [h.snapshot() for h in self.history[-20:]],
                 "focus": self.focus, "last_effect": self.last_effect,
-                "waiting_for": getattr(self.person, "waiting_for", None)}
+                "waiting_for": getattr(self.person, "waiting_for", None),
+                "person_pending": getattr(self.person, "pending", None)}
 
     def restore(self, d):
         if not isinstance(d, dict):
@@ -382,6 +447,8 @@ class ComputerWorld:
             self.last_effect = d.get("last_effect", "new")
             if hasattr(self.person, "waiting_for"):
                 self.person.waiting_for = d.get("waiting_for")
+            if hasattr(self.person, "pending"):
+                self.person.pending = d.get("person_pending")
         except Exception:
             self.screen = self._home()
             self.history = []

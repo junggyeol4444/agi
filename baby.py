@@ -653,6 +653,9 @@ class Baby:
         self.goal_history=[]      # 부탁 기록 [{word, since, done, steps, found}]
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
+        self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
+        self.pending_utterance={}   # 방금 들은 말에 대해 해 본 것(반응 기다림)
+        self._lang=None
         self._env=None
         self.mem_len=mem_len
         self.memory=defaultdict(lambda:defaultdict(int))   # 0단계: 패턴
@@ -1394,6 +1397,8 @@ class Baby:
             if goal and hasattr(env.person, "waiting_for"):
                 env.person.waiting_for = goal
             self._env = env
+            if getattr(self, "_lang", None) is not None:
+                self._lang[0].add_prior(getattr(src, "vocab", ()))
         return env
 
     def _computer_seed_words(self):
@@ -1474,10 +1479,10 @@ class Baby:
             self.curiosity = {}
         vocab = getattr(env.source, "vocab", set())
         visible = env.screen.visible() if env.last_effect in ("new", "more") else []
-        import computer_world as _cw
+        morph, _frames = self._language()
         for token in visible:
-            # 조사 붙은 글자는 아는 단어(링크·표제어) 꼴로 맞춰 본다
-            word = env.screen.resolve(token) or _cw.strip_josa(token, vocab) or token
+            # 누를 수 있는 글자면 링크 이름, 아니면 스스로 배운 단어 나누기로 앞부분
+            word = env.screen.resolve(token) or morph.split(token)[0]
             g = self.grounding.setdefault(word, {"본적": 0, "들은적": 0, "글자로만": 0, "기분합": 0.0, "기분n": 0})
             g["글자로만"] = g.get("글자로만", 0) + 1
             if (env.screen.resolve(token) or word in vocab) and word not in self.read_pages:
@@ -1490,6 +1495,7 @@ class Baby:
             rp["times"] += 1
             rp["last_tick"] = tick
             if rp["times"] == 1:
+                morph.observe(text)          # 읽은 글로 말 조각을 배운다
                 rel = self.relations.setdefault(title, []) if isinstance(getattr(self, "relations", None), dict) else None
                 if rel is None:
                     self.relations = {title: []}
@@ -1523,11 +1529,17 @@ class Baby:
         ev = env.last_event
         if ev:
             kind = ev.get("type")
-            if kind == "request" and not (self.current_goal or {}).get("word"):
-                self.current_goal = {"word": ev["word"], "since": tick, "from": getattr(env.person, "kind", None)}
-                self._clog(f"🙋 부탁 받음: '{ev['word']}' 찾아줘")
-            elif kind == "mention" and ev.get("word"):
-                self._wonder(ev["word"])
+            if kind == "utter":
+                self._hear_utterance(ev.get("text", ""), getattr(env.person, "kind", None), env)
+            elif kind == "tone":
+                self._hear_tone(ev.get("text", ""), bool(ev.get("good")))
+        pend = getattr(self, "pending_utterance", None) or {}
+        if pend and tick - pend.get("tick", tick) >= self.UTTERANCE_PATIENCE:
+            # 반응이 끝내 없었다: 해 본 것이 맞았는지 모른 채 끝 → 맞지 않았던 것으로 배운다
+            m, f = self._language()
+            f.update(pend["frame"], pend["option"], False, tick)
+            self._clog(f"⌛ '{pend['text']}' — 반응 없음 ({self._OPT_KO[pend['option']]})")
+            self.pending_utterance = {}
         goal = (self.current_goal or {}).get("word")
         if goal:
             if env.screen.kind == "page" and env.screen.title == goal:
@@ -1550,45 +1562,109 @@ class Baby:
             self.save()
             return self.current_goal
 
-    def _computer_chat(self, text):
-        """컴퓨터 세상 대화: 읽은 것은 근거와 함께, 들은 것은 확실하지 않다고, 모르면 찾아본다.
-        (말을 알아듣는 부분은 아직 단순한 틀 맞추기다 — 겪어서 배운 말 이해가 아님)"""
-        import re
-        t = (text or "").strip()
-        vocab = set(getattr(self, "read_pages", {})) | set(getattr(self, "curiosity", {}))
+    # ───────────── 말 (겪어서 배우기) ─────────────
+    UTTERANCE_PATIENCE = 40
+    _OPT_KO = {"find": "찾아보기", "answer": "대답하기", "ignore": "그냥 듣기"}
+
+    def _language(self):
+        lang = getattr(self, "_lang", None)
+        if lang is None:
+            import language_learning as ll
+            m, f = ll.Morphology(), ll.FrameLearner(random.Random(self.lived + 17))
+            st = getattr(self, "language_state", None) or {}
+            m.restore(st.get("morph")); f.restore(st.get("frames"))
+            env = getattr(self, "_env", None)
+            if env is not None:
+                m.add_prior(getattr(env.source, "vocab", ()))   # 사전 표제어 = 기본 지식
+            self._lang = lang = (m, f)
+        return lang
+
+    def _known_words(self):
         env = getattr(self, "_env", None)
+        known = set(getattr(self, "read_pages", {})) | set(getattr(self, "curiosity", {}))
         if env is not None:
-            vocab |= set(getattr(env.source, "vocab", set()))
-        def word_of(raw):
-            raw = raw.strip()
-            if raw in vocab:
-                return raw
-            for j in ("을", "를", "은", "는", "이", "가"):
-                if raw.endswith(j) and raw[:-len(j)] in vocab:
-                    return raw[:-len(j)]
-            for j in ("을", "를", "은", "는"):
-                if raw.endswith(j) and len(raw) > 1:
-                    return raw[:-len(j)]
-            return raw
-        m = re.match(r"^(.+?)\s*(?:찾아\s*줘|찾아\s*봐|검색해\s*줘|알아\s*봐\s*줘|알아봐)\s*[.!?~]*$", t)
-        if m:
-            w = word_of(m.group(1))
-            self.computer_request(w)
-            return {"say": f"알았어, '{w}' 찾아볼게.", "source": "부탁", "mind": "부탁을 목표로 삼음 — 살아가며 찾는다"}
-        m = re.match(r"^(.+?)\s*(?:뭐야|뭐지|뭐니|뭔데|뭐예요|뭐에요|무엇이야|무엇인가요)\s*[?？.!~]*$", t)
-        if m:
-            w = word_of(m.group(1))
-            page = self.read_pages.get(w)
-            if page:
-                return {"say": f"{w}: {page.get('text')}", "source": f"📖 직접 읽음 ({page.get('source')})",
-                        "mind": f"{page.get('times', 1)}번 읽은 것"}
-            heard = [a for a in self.heard_answers.get(w, []) if a.get("text") not in (None, "몰라")]
-            if heard:
-                return {"say": f"들은 말이라 확실하지 않아: {heard[-1]['text']}", "source": "👂 들은 것",
-                        "mind": "직접 읽어서 확인한 적 없음"}
-            self.computer_request(w)
-            return {"say": f"아직 몰라. '{w}' 찾아볼게.", "source": "모름 → 찾기", "mind": "모르는 걸 목표로 삼음"}
-        return None
+            known |= set(getattr(env.source, "vocab", ()))
+        return known
+
+    def _answer_text(self, word):
+        """대답: 직접 읽은 것 → 들은 것 → 남이 모를 때 하던 말을 흉내 → 그 단어를 되풀이."""
+        page = self.read_pages.get(word)
+        if page:
+            return page.get("text"), "📖 직접 읽음"
+        heard = [a for a in self.heard_answers.get(word, []) if a.get("text") not in (None, "몰라")]
+        if heard:
+            return heard[-1]["text"], "👂 들은 것(확인 안 됨)"
+        if any(a.get("text") == "몰라" for v in self.heard_answers.values() for a in v):
+            return "몰라", "👂 남이 모를 때 하던 말을 흉내"
+        return word, "되풀이"
+
+    def _hear_utterance(self, text, source, env=None):
+        """사람 말을 듣는다: 조각으로 나누고, 틀을 알아보고, 할 일을 고른다(배운 만큼)."""
+        m, f = self._language()
+        m.observe(text)
+        segs = m.segments(text)
+        f.observe_utterance(segs)
+        word = f.content_word(segs, self._known_words())
+        if word is None:
+            return {"say": "…", "source": "못 알아들음", "mind": "말 조각이 없음"}
+        frame = f.frame_of(segs, word)
+        old = getattr(self, "pending_utterance", None) or {}
+        if old:
+            f.update(old["frame"], old["option"], False, self.lived)   # 새 말이 오면 앞의 건 끝
+        option = f.choose(frame)
+        self._wonder(word)
+        self.pending_utterance = {"frame": frame, "word": word, "option": option,
+                                  "tick": self.lived, "text": text, "source": source}
+        belief = f.belief(frame)
+        mind = (f"틀 '{frame}' → {self._OPT_KO[option]} "
+                f"(지금까지 배운 것: 찾기 {belief['find']:.2f} / 대답 {belief['answer']:.2f})")
+        reply, where = "…", "그냥 들음"
+        if option == "find":
+            if (self.current_goal or {}).get("word") not in (None, word):
+                self._finish_goal(False, "새 말로 바뀜")
+            self.current_goal = {"word": word, "since": self.lived, "from": source, "frame": frame}
+            reply, where = word, "찾아볼 것으로 받아들임"
+        elif option == "answer":
+            reply, where = self._answer_text(word)
+            if env is not None:
+                env.agent_say(reply)
+        self._clog(f"🗣 '{text}' → {self._OPT_KO[option]}" + (f": {str(reply)[:30]}" if option == "answer" else ""))
+        return {"say": reply, "source": where, "mind": mind}
+
+    def _hear_tone(self, text, good):
+        """사람 목소리의 좋음/아님(타고난 신호). 같이 들린 말도 배운다."""
+        m, f = self._language()
+        m.observe(text)
+        segs = m.segments(text)
+        f.learn_tone(segs, good)
+        pend = getattr(self, "pending_utterance", None) or {}
+        if pend:
+            f.update(pend["frame"], pend["option"], good, self.lived)
+            self._clog(("😊 " if good else "😕 ") + f"'{text}' — '{pend['text']}'에 {self._OPT_KO[pend['option']]} 한 게 "
+                       + ("맞았다" if good else "아니었다"))
+            g = self.current_goal or {}
+            if pend["option"] == "find" and g.get("frame") == pend["frame"] and g.get("word") == pend["word"]:
+                self._finish_goal(good, "사람 반응")
+            self.pending_utterance = {}
+
+    def _computer_chat(self, text):
+        """컴퓨터 세상 채팅: 정해진 틀 없이, 배운 만큼 알아듣고 대답한다.
+        (사람 글의 좋음/아님도 배운 단어로 짐작한다)"""
+        m, f = self._language()
+        segs = m.segments(text)
+        pend = getattr(self, "pending_utterance", None) or {}
+        tone = f.tone_of(segs)
+        if pend and pend.get("source") == "human" and tone is not None:
+            self._hear_tone(text, tone)
+            content = [s for s in segs if not s.startswith("~") and s not in f.tone_words]
+            if not content:
+                return {"say": "…", "source": "반응으로 알아들음",
+                        "mind": ("좋다는 말로 들음" if tone else "아니라는 말로 들음")}
+        env = self._active_world() if SETTINGS.get('world') == 'computer' else None
+        with self.lock:
+            got = self._hear_utterance(text, "human", env)
+            self.save()
+        return got
 
     def live_one(self, injected=None):
         self._require_valid_learning_state()
@@ -4457,7 +4533,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "pending_utterance", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
@@ -4504,6 +4580,9 @@ class Baby:
         env = getattr(self, "_env", None)
         if env is not None:
             self.computer_env_state = {"kind": getattr(env.source, "kind", None), "state": env.snapshot()}
+        lang = getattr(self, "_lang", None)
+        if lang is not None:
+            self.language_state = {"morph": lang[0].snapshot(), "frames": lang[1].snapshot()}
         for name in self._SIMPLE_STATE:
             v = getattr(self, name, {})
             data[name] = dict(v) if isinstance(v, dict) else v
@@ -4825,6 +4904,7 @@ class Baby:
         for _nm in ("sensory_word_experiences","talk_topics","first_words","teaching_events","unlabeled_observations","labeled_observations","observed_event_ids","goal_history","computer_log"):
             if not isinstance(getattr(self,_nm,None), list): setattr(self,_nm,[])
         self._env = None    # 컴퓨터 세상은 저장된 상태(computer_env_state)로 다음 걸음에 다시 만든다
+        self._lang = None   # 말 배운 것은 language_state에서 다시 만든다
         ledger_path = d.get("event_ledger_path")
         self._ledger_identity = d.get("ledger_identity")
         if ledger_path:
