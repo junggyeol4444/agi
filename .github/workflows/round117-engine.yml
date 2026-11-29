@@ -1,0 +1,30 @@
+name: Baby AGI round 117 integration
+on:
+  push:
+    branches:
+      - baby-agi-round117-patch
+    paths:
+      - 'round117_engine/**'
+      - 'round117_tests/**'
+      - 'round117_engine.diff'
+      - '.github/workflows/round117-engine.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run baseline and patched engine
+        run: |
+          set -o pipefail
+          python3 -I round117_engine/run_integration.py | tee round117-integration.log
+      - name: Preserve integration output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: round117-integration-log
+          path: round117-integration.log
+          if-no-files-found: warn
