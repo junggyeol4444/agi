@@ -1,5 +1,5 @@
-import random, json, os, time, threading
-from collections import defaultdict, deque
+import random, json, os, time, threading, hashlib, sqlite3
+from collections import Counter, defaultdict, deque
 try:
     import vision
     HAS_VISION = True
@@ -113,6 +113,7 @@ class World:
     def __init__(self, seed=7):
         self.rng=random.Random(seed); self.i=0; self.dir=1
         self.best={}
+        self.legacy_reward_enabled=False  # old task reward is not a developmental drive
         self.pending=[]   # 3단계: 지연 보상 큐
         self.objects={o:dict(langs) for o,langs in OBJECTS.items()}  # 사물->{언어:단어}
         self.obj_attr={}  # 사물 -> 속성(의미범주). 단어와 함께 경험하는 신호.
@@ -126,14 +127,23 @@ class World:
         self.colloc_by_lang={}  # 언어 -> {동사: [어울리는 명사]} (의미 짝)
         self.vision_cache={}  # 사물 -> 시각특징(한 번 본 건 기억; 사진은 저장 안 함)
         self.sightings={}     # (33) 사물 -> 볼 때마다의 모습들(최대 3) — 일정한지 스스로 본다
+        self.vision_cache_sources={}
         self.last_vision=None
+        self.last_vision_source=None  # downloaded reference image != camera observation
         self.audio_cache={}   # 사물 -> 청각특징(한 번 들은 건 기억; 소리는 저장 안 함)
+        self.audio_cache_sources={}
         self.last_audio=None
+        self.last_audio_source=None  # generated/downloaded audio != microphone observation
         self.active_langs=["ko"]   # 환경이 들려주는 언어(기본 한국어)
         self.last_object=None
         self.last_lang=None
         self.last_attr=None
         self.last_word=None
+        # Action-dependent local environment state (not a learned answer table).
+        self.attention=0
+        self.contact=False
+        self.noise=0
+        self.focus_object=None
     def _best(self, sit):
         if sit not in self.best:
             self.best[sit]=self.rng.choice(ACTIONS)
@@ -143,20 +153,47 @@ class World:
         if years<2: return 2
         if years<4: return 3
         return 4
+    def action_state(self):
+        return {"attention": self.attention, "contact": self.contact,
+                "noise": self.noise}
+
     def step(self, action, prev_sit, years):
         self.i+=self.dir
         if self.i>=2:self.i=2;self.dir=-1
         elif self.i<=0:self.i=0;self.dir=1
-        ch=self.channels_for_age(years)
+        # Actions now cause observable consequences on the next observation.
+        # gaze increases attention; reach changes contact; cry produces sound;
+        # still lets attention and sound fade. These are world mechanics,
+        # not answers or rewards injected into the baby's learned memory.
+        if action == "gaze":
+            self.attention=min(2, self.attention+1)
+        elif action == "reach":
+            self.contact=True
+        elif action == "cry":
+            self.noise=2
+        elif action == "still":
+            self.attention=max(0, self.attention-1)
+            self.contact=False
+        ch=4  # sensory availability is not a function of elapsed age
         parts=[LIGHT[self.i]]
-        if ch>=2: parts.append(self.rng.choice(SOUND))
-        if ch>=3: parts.append(self.rng.choice(["touch","notouch"]))
-        if ch>=4: parts.append(self.rng.choice(["left","right"]))
+        if ch>=2:
+            parts.append("loud" if self.noise else self.rng.choice(SOUND))
+        if ch>=3: parts.append("touch" if self.contact else "notouch")
+        if ch>=4: parts.append("left" if self.i<2 else "right")
+        if self.noise: self.noise-=1
         # 4단계: 눈앞의 사물 하나 + 환경이 들려주는 단어(활성 언어 중 하나).
+        self.last_object = self.last_attr = self.last_word = self.last_lang = None
+        self.last_vision = self.last_audio = None
+        self.last_vision_source = self.last_audio_source = None
         if not self.objects:
             # 사물이 아직 없음(사전 로드 전/실패) — 이 턴은 사물 없이 넘어간다.
             return tuple(parts), 0.0, None, None
-        obj=self.rng.choice(list(self.objects.keys()))
+        # Attention lets the same object persist across observations.
+        if self.attention and self.focus_object in self.objects:
+            obj=self.focus_object
+        else:
+            obj=self.rng.choice(list(self.objects.keys()))
+        self.focus_object=obj
         langs=self.objects[obj]
         avail=[l for l in self.active_langs if l in langs]
         heard_word=None; heard_lang=None
@@ -169,7 +206,6 @@ class World:
                 heard_word=self.rng.choice(pool)             # 잡음(같은 언어 다른 사물)
         self.last_object=obj; self.last_lang=heard_lang; self.last_word=heard_word
         self.last_attr=self.obj_attr.get(obj)   # 이 사물의 속성도 함께
-        parts.append(obj)
         # ── 시각: 사물을 '본다'. 사진→특징(밝기·색·형태). 글자가 아니라 본 것.
         vsig = self._see(obj)
         if vsig:
@@ -182,11 +218,11 @@ class World:
         self.last_audio = asig
         sig=tuple(parts)
         # 즉시 보상: 이 상황의 좋은 행동을 했나
-        immediate = 1.0 if (prev_sit is not None and action==self._best(prev_sit)) else 0.0
+        immediate = 1.0 if (self.legacy_reward_enabled and prev_sit is not None and action==self._best(prev_sit)) else 0.0
         # 3단계(4살~): 일부 보상은 시간차로 온다.
         #   prev_sit이 "지연 상황"이고 거기서 reach를 했으면 2틱 뒤에 보상 예약.
         delayed = 0.0
-        if years >= 4.0:
+        if self.legacy_reward_enabled and years >= 4.0:
             if prev_sit is not None and self._is_delay_cue(prev_sit) and action=="reach":
                 self.pending.append([2, 1.0])
             nxt=[]
@@ -208,9 +244,11 @@ class World:
            - 처음 보는 사물: '이미지 받아줘'라고 주문만 남기고 지금은 None.
              별도 일꾼(_img_worker)이 뒤에서 받아와 채운다 → 삶(자동)이 안 멈춘다."""
         if not HAS_VISION:
+            self.last_vision_source=None
             return None
         if obj in self.vision_cache:
             v = self.vision_cache[obj]
+            self.last_vision_source=self.vision_cache_sources.get(obj, "unknown_cached_image") if v and v != "_pending" else None
             if v == "_pending":
                 return None                      # 아직 받는 중
             # (33) 가끔 같은 걸 '다시 본다' — 볼 때마다 모습이 일정한지 스스로 알기 위해
@@ -223,6 +261,7 @@ class World:
                 pass
             return v
         # 처음 보는 사물 → 주문만 남기고 넘어간다
+        self.last_vision_source=None
         self.vision_cache[obj] = "_pending"   # 중복 주문 방지 표시
         try:
             self._img_ensure_worker()
@@ -264,6 +303,7 @@ class World:
             if sig:
                 if self.vision_cache.get(obj) in (None, "_pending"):
                     self.vision_cache[obj] = sig
+                    self.vision_cache_sources[obj] = "retrieved_image" if SETTINGS["real_image"] else "synthetic_image"
                 s = self.sightings.setdefault(obj, [])
                 if len(s) < 3:
                     s.append(sig)   # (33) 이번에 본 모습 기록
@@ -274,14 +314,18 @@ class World:
     def _hear(self, obj):
         """사물의 소리를 듣는다 → 청각 특징. 한 번 들은 건 기억(소리 재다운로드/저장 안 함)."""
         if not HAS_AUDIO:
+            self.last_audio_source=None
             return None
         if obj in self.audio_cache:
+            self.last_audio_source=self.audio_cache_sources.get(obj,"unknown_cached_audio") if self.audio_cache[obj] else None
             return self.audio_cache[obj]
         try:
             sig = audio.hear(obj, use_real=SETTINGS['real_sound'])
         except Exception:
             sig = None
         self.audio_cache[obj] = sig
+        if sig: self.audio_cache_sources[obj] = "retrieved_audio" if SETTINGS["real_sound"] else "synthetic_audio"
+        self.last_audio_source=("retrieved_audio" if SETTINGS["real_sound"] else "synthetic_audio") if sig else None
         return sig
     def hear_sentence_3(self):
         """세 단어 문장을 들려준다: (주어, 목적어, 동사)와 각 역할.
@@ -518,6 +562,7 @@ class Baby:
         self.isa={}; self.causes={}; self.relations={}; self.doubts={}
         self.concept_web={}; self.metaphors={}; self.grounding={}
         self.partner_said={}; self.talk_topics=[]; self.first_words=[]
+        self.indirect_knowledge={}  # 검색/번역/샘플은 직접 관측과 별도로 보관
         self.mem_len=mem_len
         self.memory=defaultdict(lambda:defaultdict(int))   # 0단계: 패턴
         self.hist=[]
@@ -529,11 +574,15 @@ class Baby:
         self.qn=defaultdict(lambda:{a:0 for a in ACTIONS})
         self.explore=0.15
         self.trace=deque(maxlen=4)   # 3단계: 최근 (상황,행동)
+        self.explored=set()
+        self.working_memory=deque(maxlen=5)
         self.word_link=defaultdict(lambda: defaultdict(lambda: defaultdict(int)))  # 사물->언어->단어
         self.obj_attr=defaultdict(lambda: defaultdict(int))  # 사물->속성->경험횟수 (의미)
         self.syntax=defaultdict(lambda: defaultdict(lambda: defaultdict(int)))   # 5단계: 언어->단어->다음단어 빈도
         self.sentences_heard=0
         # B-2: 세 단어 역할 순서 학습. 언어->역할순서튜플 빈도 (예: ('S','O','V'))
+        self.sentence_experiences = {}
+        self.pair_experiences = []
         self.syntax3=defaultdict(lambda: defaultdict(int))
         # 역할별로 어떤 단어가 오는지(주어자리엔 사람 등) 언어->역할->단어빈도
         self.role_words=defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
@@ -544,62 +593,821 @@ class Baby:
         self._bin_sum=0.0; self._bin_n=0; self._bin_size=200
         self.last_signal=None
         self.last_action=None
+        # Bounded episodic observations: what happened, when and how it was sensed.
+        self.episodes=deque(maxlen=5000)
+        self.action_effects={}
+        self.sensory_word_experiences=[]
+        self.media_reference_keys = {}
+        self.sensory_contexts={}
+        self.reported_sensory_contexts={}
+        self.teaching_events=[]
+        self.unlabeled_observations=[]
+        self.pending_sensory_forecast = {}
+        self.pending_attention_forecasts = {}
+        self.pending_cross_forecast = {}
+        self.passive_prediction = {}  # independent sensory sequence models
+        self.labeled_observations=[]  # bounded, externally labeled sensory encounters
+        self.observed_event_ids=[]  # durable replay ledger independent of bounded observations
+        self.observed_event_fingerprints={}  # SHA256 of original sensor report and annotation
+        self._event_ledger_path = None  # optional disk-backed ledger; legacy JSON remains compatible
+        self.label_corrections=[]  # auditable corrections supported by a separate observation
+        self.reobservation_requests={}  # persistent requests; no fake sensor observations
 
     def _key(self):
         if len(self.hist)<self.mem_len: return None
         return tuple(self.hist[-self.mem_len:])
-    def predict(self):
+    def predict(self, action=None):
+        """Predict the next observation from experienced transitions.
+
+        Prefer previously experienced (observation, action) transitions.
+        A partial sensory match is permitted only when at least half of
+        the previous observation's features recur. Never use the current
+        outcome to make the prediction.
+        """
+        before=self.last_signal
+        if before is not None and action is not None:
+            before_set=set(before)
+            votes=defaultdict(float)
+            for episode in self.episodes:
+                if episode.get("source") == "injected":
+                    continue
+                if episode.get("action") != action or episode.get("before") is None:
+                    continue
+                old=set(episode["before"])
+                if not old or not before_set:
+                    continue
+                overlap=len(before_set & old)/len(before_set | old)
+                if overlap < 0.5:
+                    continue
+                after=episode.get("after")
+                if after:
+                    votes[tuple(after)] += overlap
+            if votes:
+                return max(votes, key=votes.get)
+        # Preserve the existing sequence-memory prediction as a fallback.
         k=self._key()
-        if k is None or k not in self.memory or not self.memory[k]: return None
+        if k is None or k not in self.memory or not self.memory[k]:
+            return None
         return max(self.memory[k],key=self.memory[k].get)
 
-    def choose_action(self):
-        sig=self.last_signal
-        # 학습 전(상황 모를 때)이거나 탐험이면 무작위
-        if sig is None or random.random()<self.explore:
-            return random.choice(ACTIONS)
-        qv=self.q[sig]
-        return max(qv, key=qv.get)   # 지금까지 가장 기분 좋았던 행동
+    def action_effect_prediction(self, action, before):
+        """Empirical intervention outcomes, not proof of causality."""
+        result = {}
+        for field in ("attention", "contact", "noise"):
+            key = str(before[field])
+            counts = self.action_effects.get(action, {}).get(field, {}).get(key, {})
+            total = sum(counts.values())
+            if total:
+                top = max(counts.values())
+                winners = [v for v, n in counts.items() if n == top]
+                result[field] = {"prediction": winners[0] if len(winners) == 1 and total >= 2 else None,
+                                 "support": total, "outcomes": dict(counts)}
+        return result
 
-    # 몇 번 이상 같은 이름을 들어야 그 사물을 '확실히 안다'고 친다.
-    KNOW_THRESHOLD = 3
+    def _learn_action_effect(self, action, before, after):
+        for field in ("attention", "contact", "noise"):
+            counts = self.action_effects.setdefault(action, {}).setdefault(field, {}).setdefault(str(before[field]), {})
+            value = str(after[field])
+            counts[value] = counts.get(value, 0) + 1
+
+    def _learn_sensory_context(self, features, *, stream=None):
+        """Online co-occurrence learning, isolated by reported sensor stream."""
+        contexts = self.sensory_contexts if stream is None else self.reported_sensory_contexts.setdefault(stream, {})
+        tokens = sorted(set(features))
+        for token in tokens:
+            row = contexts.setdefault(token, {})
+            for other in tokens:
+                if other != token:
+                    row[other] = row.get(other, 0) + 1
+
+    def sensory_representation(self, features, *, stream=None, contexts=None):
+        """Sparse distributional representation; no catalogue or word labels."""
+        if contexts is None:
+            contexts = self.sensory_contexts if stream is None else self.reported_sensory_contexts.get(stream, {})
+        vector = defaultdict(float)
+        for token in set(features):
+            vector[token] += 1.0
+            row = contexts.get(token, {})
+            total = sum(row.values())
+            if total:
+                for other, count in row.items():
+                    vector[other] += count / total
+        return dict(vector)
+
+    def sensory_similarity(self, left, right, *, stream=None, contexts=None):
+        a, b = self.sensory_representation(left, stream=stream, contexts=contexts), self.sensory_representation(right, stream=stream, contexts=contexts)
+        keys = a.keys() | b.keys()
+        total = sum(max(a.get(k, 0), b.get(k, 0)) for k in keys)
+        return sum(min(a.get(k, 0), b.get(k, 0)) for k in keys) / total if total else 0.0
+
+    def _freeze_sensory_forecast(self, forecast, stream):
+        # Snapshot only issued forecasts; no future observation can change this basis.
+        if forecast.get("alternatives"):
+            forecast["issued_contexts"] = {k: dict(v) for k, v in self.reported_sensory_contexts.get(stream, {}).items()}
+        return forecast
+
+    def action_forecast_reliability(self, signal=None):
+        """Estimate source-specific reliability from past issued forecasts only.
+
+        Each observed action contributes at most one trial per source. A neutral
+        Beta(1,1) prior expresses uncertainty, not an experienced outcome.
+        Legacy episodes without issued alternatives contribute nothing.
+        """
+        totals = {a: {k: [0.0, 0] for k in ("direct", "transfer")} for a in ACTIONS}
+        current = None if signal is None else set(signal)
+        borrowed = {a: {k: [0.0, 0.0] for k in ("direct", "transfer")} for a in ACTIONS}
+        for ep in self.episodes:
+            action = ep.get("executed_action")
+            if (ep.get("source") != "simulated_environment" or
+                    ep.get("observation_schema") != 3 or action not in totals or
+                    ep.get("after") is None):
+                continue
+            actual = set(ep["after"])
+            # Contextual evidence uses only the pre-action observation.
+            previous = ep.get("before")
+            weight = (1.0 if current is None or (previous is not None and current == set(previous))
+                      else self.sensory_similarity(current, set(previous or ())))
+            if not weight:
+                continue
+            target = totals if current is None or (previous is not None and current == set(previous)) else borrowed
+            for kind, pair in target[action].items():
+                candidates = ep.get("action_forecast_evidence") or []
+                mass = sum(c.get(kind + "_support", 0) for c in candidates)
+                if mass > 0:
+                    pair[0] += weight * sum(c.get(kind + "_support", 0) for c in candidates
+                                   if set(c["signal"]) == actual) / mass
+                    pair[1] += weight
+        # Similar contexts supply provisional evidence, not independent local trials.
+        for action, kinds in totals.items():
+            for kind, pair in kinds.items():
+                hits, trials = borrowed[action][kind]
+                scale = 1.0 / ((1.0 + trials) * (1.0 + pair[1]))
+                pair[0] += hits * scale
+                pair[1] += trials * scale
+        return {a: {k: {"matched_mass": v[0], "trials": v[1],
+                        "reliability": (1 + v[0]) / (2 + v[1])}
+                    for k, v in kinds.items()} for a, kinds in totals.items()}
+
+    def experiential_concept_profiles(self, with_support=False):
+        """Provisional functional representations from observed transitions.
+
+        A feature is represented by action-conditioned changes observed alongside
+        it. These are associations, not causal or semantic labels. Rebuilt from
+        retained episodes so counterexamples and restoration use the same evidence.
+        """
+        profiles = defaultdict(lambda: defaultdict(float))
+        support = defaultdict(lambda: defaultdict(int))
+        for ep in self.episodes:
+            action = ep.get("executed_action")
+            if (ep.get("source") != "simulated_environment" or
+                    ep.get("observation_schema") != 3 or action not in ACTIONS or
+                    ep.get("before") is None or ep.get("after") is None):
+                continue
+            before, after = set(ep["before"]), set(ep["after"])
+            for token in before:
+                row = profiles[token]
+                support[token][action] += 1
+                row[(action, "self", token in after)] += 1
+                for other in (before | after) - {token}:
+                    row[(action, other, other in before, other in after)] += 1
+        # Normalize within each experienced action: sampling one action more
+        # often must not by itself change the represented consequences.
+        result = {}
+        for token, row in profiles.items():
+            totals = defaultdict(float)
+            for key, count in row.items():
+                totals[key[0]] += count
+            result[token] = {key: count / totals[key[0]] for key, count in row.items()}
+        return (result, {k: dict(v) for k, v in support.items()}) if with_support else result
+
+    def experiential_context_similarity(self, left, right, profiles, mix=0.5, support=None, action=None):
+        """Combine perceptual association with learned functional evidence."""
+        left, right = set(left), set(right)
+        sensory = self.sensory_similarity(left, right)
+        if left == right:
+            return sensory
+        def vector(tokens):
+            result = defaultdict(float)
+            for token in tokens:
+                for key, value in profiles.get(token, {}).items():
+                    if action is None or key[0] == action:
+                        result[key] += value
+            return result
+        a, b = vector(left), vector(right)
+        if not a or not b:
+            return sensory
+        keys = a.keys() | b.keys()
+        overlap = sum(min(a.get(k, 0), b.get(k, 0)) for k in keys)
+        union = sum(max(a.get(k, 0), b.get(k, 0)) for k in keys)
+        # One observed transition is one trial, regardless of feature count.
+        # Shrink functional transfer toward perceptual evidence when either
+        # context has little action-specific experience.
+        if support is not None and action is not None:
+            def confidence(tokens):
+                return sum((n / (n + 2.0)) for t in tokens
+                           for n in [support.get(t, {}).get(action, 0)]) / max(1, len(tokens))
+            mix *= min(confidence(left), confidence(right))
+        return (1 - mix) * sensory + mix * overlap / union
+
+    def representation_mix(self):
+        """Learn relative predictive usefulness from issued transfer hypotheses."""
+        scores = {a: [[1.0, 2.0], [1.0, 2.0]] for a in ACTIONS}
+        for ep in self.episodes:
+            action = ep.get("executed_action")
+            if (ep.get("source") != "simulated_environment" or
+                    ep.get("observation_schema") != 3 or action not in scores or
+                    ep.get("after") is None):
+                continue
+            candidates = ep.get("action_forecast_evidence") or []
+            actual = set(ep["after"])
+            for i, key in enumerate(("perceptual_transfer", "functional_transfer")):
+                total = sum(c.get(key, 0) for c in candidates)
+                if total:
+                    scores[action][i][0] += sum(c.get(key, 0) for c in candidates
+                        if set(c["signal"]) == actual) / total
+                    scores[action][i][1] += 1.0
+        rates = {a: [hits / trials for hits, trials in v] for a, v in scores.items()}
+        return {a: v[1] / sum(v) for a, v in rates.items()}
+
+    def experiential_context_discriminators(self):
+        """Learn which observed features distinguish action consequences.
+
+        Compare change distributions with and without each feature. No semantic
+        labels or hidden environment state enter this representation.
+        """
+        totals = defaultdict(Counter)
+        present = defaultdict(lambda: defaultdict(Counter))
+        joint = defaultdict(lambda: defaultdict(Counter))
+        from itertools import combinations
+        for ep in self.episodes:
+            action = ep.get("executed_action")
+            if (ep.get("source") != "simulated_environment" or
+                    ep.get("observation_schema") != 3 or action not in ACTIONS or
+                    ep.get("before") is None or ep.get("after") is None):
+                continue
+            before, after = set(ep["before"]), set(ep["after"])
+            delta = (tuple(sorted(before - after)), tuple(sorted(after - before)))
+            totals[action][delta] += 1
+            for token in before:
+                present[action][token][delta] += 1
+            for pair in combinations(sorted(before), 2):
+                joint[action][pair][delta] += 1
+        result = {}
+        for action, rows in present.items():
+            result[action] = {}
+            for token, yes in rows.items():
+                no = totals[action] - yes
+                n, m = sum(yes.values()), sum(no.values())
+                if n and m:
+                    distance = sum(abs(yes[k]/n - no[k]/m) for k in yes.keys() | no.keys()) / 2
+                    result[action][token] = distance * min(n/(n+2), m/(m+2))
+            # Learn interactions only when all four observed configurations exist.
+            # Parity is a generic two-feature contrast, not an environment rule.
+            for pair, both in joint[action].items():
+                a, b = pair
+                only_a = rows[a] - both
+                only_b = rows[b] - both
+                neither = totals[action] - (both + only_a + only_b)
+                if not all((both, only_a, only_b, neither)):
+                    continue
+                odd, even = only_a + only_b, both + neither
+                n, m = sum(odd.values()), sum(even.values())
+                distance = sum(abs(odd[k]/n - even[k]/m) for k in odd.keys() | even.keys()) / 2
+                strength = distance * min(n/(n+2), m/(m+2))
+                extra = strength - max(result[action].get(a, 0), result[action].get(b, 0))
+                if extra > 0:
+                    result[action][pair] = extra
+        return result
+
+    def experiential_revision_weights(self):
+        """Retain episodes but reduce influence after contradictory observations.
+
+        Only executed observations in the same sensory context and action
+        can revise an earlier outcome. Unrelated contexts and injected inputs
+        do not age evidence. This is a provisional plasticity mechanism, not
+        a claim that a changed outcome proves a changed causal law.
+        """
+        # Compare stationary and recursively segmented categorical histories.
+        # Integrate unknown outcome probabilities using a symmetric Dirichlet
+        # prior; average over all possible boundaries instead of choosing one.
+        import math
+        groups = defaultdict(list)
+        weights = {}
+        for index, ep in enumerate(self.episodes):
+            action = ep.get("executed_action")
+            if (ep.get("source") != "simulated_environment" or
+                    ep.get("observation_schema") != 3 or action not in ACTIONS or
+                    ep.get("before") is None or ep.get("after") is None):
+                continue
+            groups[action, frozenset(ep["before"])].append((index, frozenset(ep["after"])))
+        for group in groups.values():
+            n = len(group)
+            total = Counter(outcome for _, outcome in group)
+            k = len(total)
+            if n < 2 or k < 2:
+                continue
+            def evidence(counts, size):
+                return math.lgamma(k) - math.lgamma(k + size) + sum(math.lgamma(v + 1) for v in counts.values())
+            # Compare a stationary model with a recursively segmented history.
+            # Each prefix can itself contain a change; retain uncertainty over
+            # the last boundary rather than discarding older episodes.
+            def logsum(values):
+                peak = max(values)
+                return peak + math.log(sum(math.exp(v-peak) for v in values))
+            # Prefix evidence uses the same symmetric categorical prior.
+            # Bound the candidate grid for long histories, not the memory itself.
+            stride = max(1, (n + 63) // 64)
+            boundaries = [0] + list(range(stride, n, stride)) + [n]
+            prefix = [0.0]
+            for end_pos, end in enumerate(boundaries[1:], 1):
+                counts = Counter(outcome for _, outcome in group[:end])
+                terms = [evidence(counts, end)]
+                for start_pos, start in enumerate(boundaries[1:end_pos], 1):
+                    segment = Counter(outcome for _, outcome in group[start:end])
+                    terms.append(prefix[start_pos] + evidence(segment, end-start)
+                                 - math.log(end_pos-1))
+                prefix.append(logsum(terms) - (math.log(2) if end_pos > 1 else 0.0))
+            peak = max(terms)
+            masses = [math.exp(v-peak) for v in terms]
+            norm = sum(masses)
+            cumulative = 0.0
+            pos = 0
+            for j, (index, _) in enumerate(group):
+                while pos < len(masses) and boundaries[pos] <= j:
+                    cumulative += masses[pos]
+                    pos += 1
+                weights[index] = cumulative / norm
+        return weights
+
+    def experience_forecasts(self, signal=None):
+        """Retrieve action-conditioned alternatives from executed experiences only.
+
+        Fractional evidence comes from shared sensory features, not the world's
+        object catalogue, hidden reward table, or a fixed similarity cutoff.
+        This is an initial episodic mechanism, not a learned semantic model.
+        """
+        observed = self.last_signal if signal is None else signal
+        current = set(observed or ())
+        votes = {a: defaultdict(float) for a in ACTIONS}
+        state_votes = {a: [] for a in ACTIONS}
+        direct_votes = {a: defaultdict(float) for a in ACTIONS}
+        transfer_votes = {a: defaultdict(float) for a in ACTIONS}
+        profiles, profile_support = self.experiential_concept_profiles(with_support=True)
+        mix = self.representation_mix()
+        discriminators = self.experiential_context_discriminators()
+        channels = {a: [defaultdict(float), defaultdict(float)] for a in ACTIONS}
+        revision = self.experiential_revision_weights()
+        for index, ep in enumerate(self.episodes):
+            action = ep.get("executed_action")
+            if ep.get("source") != "simulated_environment" or ep.get("observation_schema") != 3 or action not in votes:
+                continue
+            before, after = ep.get("before"), ep.get("after")
+            if before is None or after is None or observed is None:
+                continue
+            old = set(before)
+            perceptual = 1.0 if old == current else self.sensory_similarity(old, current)
+            functional = 1.0 if old == current else self.experiential_context_similarity(old, current, profiles, mix=1.0, support=profile_support, action=action)
+            # Discount transfer across learned consequence boundaries, while
+            # preserving uncertainty and allowing contradictory evidence.
+            if old != current:
+                relevance = discriminators.get(action, {})
+                difference = old ^ current
+                interaction = sum(w for pair, w in relevance.items()
+                                  if isinstance(pair, tuple) and len(difference.intersection(pair)) == 1)
+                discount = 1.0 / (1.0 + sum(relevance.get(t, 0.0) for t in difference) + interaction)
+                perceptual *= discount
+                functional *= discount
+            perceptual *= revision.get(index, 1.0)
+            functional *= revision.get(index, 1.0)
+            similarity = (1 - mix[action]) * perceptual + mix[action] * functional
+            if similarity:
+                # Transfer observed changes rather than copying an entire old scene.
+                # Preserve novel context provisionally; this is a hypothesis,
+                # not a new observation. Direct experiences can contradict it.
+                if current != old:
+                    removed = old - set(after)
+                    added = set(after) - old
+                    transferred = (current - removed) | added
+                    outcome = tuple(sorted(transferred))
+                else:
+                    outcome = tuple(sorted(set(after)))
+                if current != old:
+                    channels[action][0][outcome] += perceptual
+                    channels[action][1][outcome] += functional
+                votes[action][outcome] += similarity
+                evidence = direct_votes if current == old else transfer_votes
+                evidence[action][outcome] += similarity
+                if ep.get("mood_before_action") is not None:
+                    state_votes[action].append((similarity, ep["mood_before_action"]))
+        result = {}
+        reliability = self.action_forecast_reliability(current)
+        for action, outcomes in votes.items():
+            support = sum(outcomes.values())
+            calibrated = {outcome: sum(source[action][outcome] * reliability[action][kind]["reliability"]
+                                      for kind, source in (("direct", direct_votes), ("transfer", transfer_votes)))
+                          for outcome in outcomes}
+            calibrated_total = sum(calibrated.values())
+            alternatives = sorted(calibrated.items(), key=lambda x: (-x[1], x[0]))
+            # Higher evidence reduces the drive to sample the same context.
+            # No evidence is not a prediction, nor a reward/punishment.
+            # Context coverage includes the experienced internal state. A new
+            # internal state opens exploration without assigning a preferred outcome.
+            state_support = sum(w / (1.0 + abs(self.mood - m)) for w, m in state_votes[action])
+            legacy_support = max(0.0, support - sum(w for w, _ in state_votes[action]))
+            result[action] = {"support": support, "state_support": state_support,
+                "exploration_weight": 1.0 / (1.0 + legacy_support + state_support),
+                "reliability": reliability[action], "representation_mix": mix[action],
+                "alternatives": [{"signal": list(outcome), "weight": weight / calibrated_total,
+                                  "direct_support": direct_votes[action][outcome],
+                                  "transfer_support": transfer_votes[action][outcome],
+                                  "perceptual_transfer": channels[action][0][outcome],
+                                  "functional_transfer": channels[action][1][outcome]}
+                                 for outcome, weight in alternatives],
+                "prediction": list(alternatives[0][0]) if alternatives and
+                    (len(alternatives) == 1 or alternatives[0][1] > alternatives[1][1]) else None}
+        return result
+
+    def imagine_action_sequences(self, signal=None, *, depth=2, width=8, first_action=None):
+        """Bounded counterfactual rollout of learned transitions; never learn from it.
+
+        Weights are conditional model weights, not verified future probabilities.
+        Unknown branches terminate rather than inventing observations.
+        """
+        if not 1 <= depth <= 3 or not 1 <= width <= 32:
+            raise ValueError("rollout bounds exceeded")
+        observed = self.last_signal if signal is None else signal
+        if observed is None:
+            return []
+        frontier = [{"signal": list(observed), "steps": [], "weight": 1.0}]
+        cache = {}
+        for _ in range(depth):
+            expanded = []
+            for path in frontier:
+                key = tuple(sorted(set(path["signal"])))
+                if key not in cache:
+                    cache[key] = self.experience_forecasts(key)
+                for action, forecast in cache[key].items():
+                    if not path["steps"] and first_action is not None and action != first_action:
+                        continue
+                    for alternative in forecast["alternatives"]:
+                        outcome = list(alternative["signal"])
+                        expanded.append({"signal": outcome,
+                            "steps": path["steps"] + [{"action": action,
+                                "before": list(path["signal"]), "after": outcome,
+                                "support": forecast["support"]}],
+                            "weight": path["weight"] * alternative["weight"],
+                            "source": "imagined"})
+            if not expanded:
+                return frontier if frontier[0]["steps"] else []
+            frontier = sorted(expanded, key=lambda p: -p["weight"])[:width]
+        return frontier
+
+    def sensory_word_hypotheses(self, features, lang="ko"):
+        """Soft evidence from sensory/speech co-occurrence, not known-object labels."""
+        query = set(features)
+        votes = defaultdict(float)
+        seen_references = set()
+        for row in self.sensory_word_experiences:
+            if row["lang"] != lang:
+                continue
+            sources = (row.get("vision_source"), row.get("audio_source"))
+            if any(sources):
+                key = (tuple(sorted(set(row["features"]))), sources, row["lang"], row["word"])
+                if key in seen_references:
+                    continue
+                seen_references.add(key)
+            old = set(row["features"])
+            if query and old:
+                votes[row["word"]] += self.sensory_similarity(query, old)
+        total = sum(votes.values())
+        return {word: value / total for word, value in votes.items() if value > 0} if total else {}
+
+    def experiential_action_weights(self, forecasts):
+        """Explore competing observed consequences, not a predefined reward.
+
+        Gini disagreement is a bounded exploration drive; it is not a goal
+        or a claim of semantic understanding. Unseen actions retain coverage.
+        """
+        # Disagreement alone also rewards irreducible noise. Scale it by
+        # effective observed support so repeated noisy outcomes do not keep
+        # attracting attention as strongly as poorly understood outcomes.
+        return {action: f["exploration_weight"] * (1.0 +
+                max(0.0, 1.0 - sum(a["weight"] ** 2 for a in f["alternatives"]))
+                / (1.0 + f["support"]))
+                if f["alternatives"] else f["exploration_weight"]
+                for action, f in forecasts.items()}
+
+    def utterance_reobservation_weights(self, signal=None):
+        """Reported speech can motivate observation, never supply an outcome.
+
+        Conflicting continuations in comparable observed contexts contribute
+        a bounded drive. Later executed observations reduce that drive, without
+        pretending that observation alone resolves the linguistic conflict.
+        """
+        current = self.last_signal if signal is None else signal
+        result = {a: 0.0 for a in ACTIONS}
+        if current is None:
+            return result
+        groups = defaultdict(dict)
+        for event in self.pair_experiences:
+            c = event.get("context")
+            if not c or c.get("source") != "simulated_environment":
+                continue
+            action = c.get("action")
+            if action not in result:
+                continue
+            similarity = self.sensory_similarity(current, c["signal"])
+            if not similarity:
+                continue
+            key = (action, event["lang"], event["words"][0])
+            word = event["words"][1]
+            previous = groups[key].get(word, (0.0, -1))
+            groups[key][word] = (max(previous[0], similarity), max(previous[1], event["tick"]))
+        for (action, _, _), words in groups.items():
+            if len(words) < 2:
+                continue
+            strengths = sorted((v[0] for v in words.values()), reverse=True)
+            last = max(v[1] for v in words.values())
+            observations = sum(self.sensory_similarity(current, e["after"])
+                for e in self.episodes if e.get("tick", -1) > last
+                and e.get("source") == "simulated_environment"
+                and e.get("observation_schema") == 3
+                and e.get("executed_action") == action and not e.get("reference_media"))
+            result[action] = max(result[action], strengths[1] / (1.0 + observations))
+        return result
+
+    def prospective_exploration_weights(self, forecasts):
+        """Use imagined next observations to expose gaps in future experience.
+
+        No imagined outcome is learned. Unknown first actions keep their
+        original exploration drive; future coverage is not a task reward.
+        """
+        result = {a: 0.0 for a in ACTIONS}
+        cache = {}
+        for action, forecast in forecasts.items():
+            for alternative in forecast["alternatives"]:
+                key = tuple(sorted(set(alternative["signal"])))
+                if key not in cache:
+                    future = self.experience_forecasts(key)
+                    cache[key] = sum(f["exploration_weight"] for f in future.values()) / len(ACTIONS)
+                result[action] += alternative["weight"] * cache[key]
+        return result
+
+    def choose_action(self):
+        forecasts = self.experience_forecasts()
+        # Explore by gaps in actual contextual experience, not external task reward.
+        weights = self.experiential_action_weights(forecasts)
+        speech_drive = self.utterance_reobservation_weights()
+        prospective = self.prospective_exploration_weights(forecasts)
+        # Future coverage is relative to the current context: a common
+        # baseline must not dilute differences between imagined outcomes.
+        baseline = sum(f["exploration_weight"] for f in forecasts.values()) / len(ACTIONS)
+        weights = {a: w * (1.0 + speech_drive[a]) * (1.0 + prospective[a] / baseline)
+                   for a, w in weights.items()}
+        return random.choices(ACTIONS, weights=[weights[a] for a in ACTIONS], k=1)[0]
+
+    def plan_reliability(self, steps):
+        """Learn from observed terminal attempts; unexecuted suffixes are not evidence."""
+        hits = misses = 0.0
+        local_hits = local_misses = 0.0
+        history = list(self.episodes)
+        for i, e in enumerate(history):
+            p = e.get("experiential_plan") or {}
+            if e.get("source") != "simulated_environment" or e.get("reference_media"):
+                continue
+            if p.get("outcome") not in ("completed", "failed", "pending"):
+                continue
+            old = p.get("full_path", [])
+            candidate = steps
+            if not old or not candidate:
+                continue
+            n = p.get("executed_steps")
+            # Legacy records: infer only an unambiguous executed prefix.
+            if n is None:
+                if p.get("origin") in ("formed", "repaired"):
+                    n = 1
+                elif p.get("origin") == "continued":
+                    possible = [i + 1 for i, step in enumerate(old)
+                                if i > 0 and
+                                step["action"] == e.get("executed_action")
+                                and set(step["before"]) == set(e.get("before") or ())
+                                and set(step["after"]) == set(p.get("expected") or ())]
+                    if len(possible) != 1:
+                        continue
+                    n = possible[0]
+            if type(n) is not int or not 1 <= n <= len(old) or len(candidate) < n:
+                continue
+            terminal = old[n - 1]
+            if (e.get("before") is None or e.get("after") is None
+                    or terminal["action"] != e.get("executed_action")
+                    or set(terminal["before"]) != set(e["before"])
+                    or set(terminal["after"]) != set(p.get("expected") or ())):
+                continue
+            # Validate the earlier executed steps against actual contiguous
+            # observations. A stored imagined path alone is not experience.
+            if i < n - 1 or type(e.get("tick")) is not int:
+                continue
+            verified = True
+            for j, earlier in enumerate(old[:n - 1]):
+                observed = history[i - n + 1 + j]
+                ep = observed.get("experiential_plan") or {}
+                if (observed.get("source") != "simulated_environment"
+                        or observed.get("reference_media")
+                        or observed.get("tick") != e["tick"] - n + 1 + j
+                        or observed.get("executed_action") != earlier["action"]
+                        or observed.get("before") is None
+                        or observed.get("after") is None
+                        or set(observed["before"]) != set(earlier["before"])
+                        or set(observed["after"]) != set(earlier["after"])
+                        or ep.get("outcome") != "pending"
+                        or ep.get("full_path") != old
+                        or ep.get("matched") is not True):
+                    verified = False
+                    break
+            if not verified:
+                continue
+            matched = set(terminal["after"]) == set(e["after"])
+            if p["outcome"] == "failed":
+                if matched:
+                    continue
+            else:
+                # A matched intermediate step is evidence only for its
+                # observed prefix, never for an unexecuted continuation.
+                if not matched or len(candidate) != n:
+                    continue
+                if (p["outcome"] == "completed") != (n == len(old)):
+                    continue
+            old, candidate = old[:n], candidate[:n]
+            weight = 1.0
+            for x, y in zip(old, candidate):
+                xb, xa = set(x["before"]), set(x["after"])
+                yb, ya = set(y["before"]), set(y["after"])
+                if x["action"] != y["action"] or (xa-xb, xb-xa) != (ya-yb, yb-ya):
+                    weight = 0.0
+                    break
+                if xb != yb:
+                    weight *= self.sensory_similarity(xb, yb)
+            exact = weight > 0 and all(x["action"] == y["action"] and
+                        set(x["before"]) == set(y["before"]) and
+                        set(x["after"]) == set(y["after"]) for x, y in zip(old, candidate))
+            if exact:
+                local_hits += matched
+                local_misses += p["outcome"] == "failed"
+            else:
+                hits += weight * matched
+                misses += weight * (p["outcome"] == "failed")
+        # Borrowed evidence is provisional and fades with direct experience.
+        borrowed = hits + misses
+        scale = 1.0 / ((1.0 + borrowed) * (1.0 + local_hits + local_misses))
+        return (1 + local_hits + scale * hits) / (2 + local_hits + local_misses + scale * borrowed)
+
+    def select_experiential_plan(self):
+        """Continue a grounded imagined path only after its predicted observation.
+
+        Plans are hypotheses, not observations. The latest executed episode is
+        the durable continuation token; unrelated input invalidates it.
+        """
+        if self.episodes:
+            previous = self.episodes[-1]
+            plan = previous.get("experiential_plan") or {}
+            remaining = plan.get("remaining", [])
+            if (previous.get("source") == "simulated_environment"
+                    and previous.get("tick") == self.lived
+                    and not previous.get("reference_media")
+                    and plan.get("matched") and remaining
+                    and set(remaining[0]["before"]) == set(self.last_signal or ())):
+                step = remaining[0]
+                forecast = self.experience_forecasts()[step["action"]]
+                if any(set(a["signal"]) == set(step["after"]) for a in forecast["alternatives"]):
+                    return step["action"], remaining, "continued"
+        action = self.choose_action()
+        # Prefer plausible paths leading to poorly explored contexts, without
+        # specifying a desired environmental outcome or external reward.
+        # After a genuine prediction error, retain the previous intended
+        # destination as a hypothesis, not a fact. Rebuild from current evidence.
+        repair_target = None
+        if self.episodes:
+            previous = self.episodes[-1]
+            old = previous.get("experiential_plan") or {}
+            if (previous.get("source") == "simulated_environment"
+                    and previous.get("tick") == self.lived
+                    and not previous.get("reference_media")
+                    and not old.get("matched") and old.get("destination")
+                    and set(previous.get("after") or ()) == set(self.last_signal or ())):
+                repair_target = set(old["destination"])
+        # Repair may require a different first action. Search each action's
+        # learned branches separately so global beam pruning cannot hide it.
+        paths = self.imagine_action_sequences(depth=2, width=8, first_action=action)
+        if repair_target is not None:
+            repair_paths = [p for candidate in ACTIONS
+                            for p in self.imagine_action_sequences(depth=2, width=8, first_action=candidate)
+                            if set(p["signal"]) == repair_target]
+            if repair_paths:
+                path = random.choices(repair_paths, weights=[p["weight"] * self.plan_reliability(p["steps"]) for p in repair_paths], k=1)[0]
+                return path["steps"][0]["action"], path["steps"], "repaired"
+        if not paths:
+            return action, [], "unplanned"
+        coverage = {}
+        for path in paths:
+            key = tuple(sorted(set(path["signal"])))
+            if key not in coverage:
+                f = self.experience_forecasts(key)
+                coverage[key] = sum(v["exploration_weight"] for v in f.values()) / len(ACTIONS)
+        weights = [p["weight"] * self.plan_reliability(p["steps"]) * coverage[tuple(sorted(set(p["signal"])))] for p in paths]
+        path = random.choices(paths, weights=weights, k=1)[0]
+        return action, path["steps"], "formed"
+
+    def developmental_status(self):
+        return {"policy": "experience_coverage_and_disagreement", "forecasts": self.experience_forecasts(),
+                "retained_executed_experiences": sum(e.get("source") == "simulated_environment"
+                    and e.get("executed_action") in ACTIONS for e in self.episodes),
+                "legacy_reward_used_for_choice": False,
+                "learned_sensory_tokens": len(self.sensory_contexts)}
+
+    def grounded_object_evidence(self):
+        """Active sensory annotations, not proof of identity or understanding."""
+        result = {}
+        for row in self.labeled_observations:
+            if row.get("superseded_by") or not row.get("event_id") or not row.get("features"):
+                continue
+            obj = row["object"]
+            entry = result.setdefault(obj, {})
+            entry[row["event_id"]] = {k: row.get(k) for k in
+                ("word", "lang", "features", "modality", "reported_source")}
+        return result
+
     def _count_known(self):
-        """확실히 아는 사물 수 = 어떤 언어로든 같은 이름을 KNOW_THRESHOLD번 이상
-           들어서 굳어진 사물. 한두 번 본 건 '아직 배우는 중'이라 안 센다."""
-        n = 0
-        for obj, langs in list(self.word_link.items()):
-            confident = False
-            for lang, words in langs.items():
-                for w, cnt in words.items():
-                    if cnt >= self.KNOW_THRESHOLD:
-                        confident = True; break
-                if confident: break
-            if confident: n += 1
-        return n
+        """Compatibility metric: objects with retained sensory annotation evidence."""
+        return len(self.grounded_object_evidence())
+
     def known_objects(self):
-        """확실히 아는 사물 목록(확인용)."""
-        out=[]
-        for obj, langs in list(self.word_link.items()):
-            for lang, words in langs.items():
-                if any(c>=self.KNOW_THRESHOLD for c in words.values()):
-                    out.append(obj); break
-        return out
+        """Candidate objects with sensory evidence; not certified knowledge."""
+        return sorted(self.grounded_object_evidence())
+
+    def _require_valid_learning_state(self):
+        if getattr(self, "_durable_failed", False):
+            raise RuntimeError("reload durable state before retrying")
+
+    def _record_injected_signal(self, signal):
+        """Unverified external input is an experience, not a world transition."""
+        if not isinstance(signal, (tuple, list)) or not signal or not all(
+                isinstance(v, str) and v.strip() for v in signal):
+            raise ValueError("invalid injected signal")
+        actual = list(signal)
+        self.lived += 1
+        self.episodes.append({"tick": self.lived, "action": None,
+                              "executed_action": None, "before": None,
+                              "after": actual, "reward": None,
+                              "object": None, "heard_word": None, "heard_lang": None,
+                              "vision": None, "audio": None, "source": "injected",
+                              "world_before": None, "world_after": None,
+                              "prediction_before_action": None, "prediction_correct": None,
+                              "vision_source": None, "audio_source": None, "word_source": None})
+        return {"t": self.lived, "seen": actual.copy(), "guess": None,
+                "status": "observed", "action": None, "reward": None,
+                "mood": round(self.mood, 3), "feeling": self.last_feeling}
 
     def live_one(self, injected=None):
-        guess=self.predict()
-        action=self.choose_action()
+        self._require_valid_learning_state()
+        if injected is not None:
+            return self._record_injected_signal(injected)
+        # Discard only the obsolete transition context, not the saved memories.
+        last_sim = next((e for e in reversed(self.episodes) if e.get("source") == "simulated_environment"), None)
+        if last_sim is not None and last_sim.get("observation_schema") != 3:
+            self.last_signal = None
+        mood_before = self.mood
+        action, planned_steps, plan_origin = self.select_experiential_plan()
+        forecast = self.experience_forecasts()[action]
+        guess = tuple(forecast["prediction"]) if forecast["prediction"] is not None else None
         prev=self.last_signal
         years=self.lived/TICKS_PER_YEAR
-        if injected is not None:
-            actual=tuple(injected); reward=0.0; heard_word=None; heard_lang=None
-        else:
-            actual,reward,heard_word,heard_lang=self.world.step(action, prev, years)
+        world_before = self.world.action_state() if injected is None else None
+        effect_prediction = self.action_effect_prediction(action, world_before)
+        actual,reward,heard_word,heard_lang=self.world.step(action, prev, years)
 
+        world_after = self.world.action_state() if injected is None else None
+
+        self._learn_action_effect(action, world_before, world_after)
+
+        features = tuple(sorted(set(self.world.last_vision or ()) |
+                                set(self.world.last_audio or ())))
+        # Reference media is not a fresh physical observation. Keep it separate
+        # from the simulator transition, even on its first retrieval.
+        media_sources = (self.world.last_vision_source, self.world.last_audio_source)
+        reference_media = any(media_sources)
+        if reference_media:
+            actual = tuple(v for v in actual if v not in features)
+        # Evaluate the issued distribution before learning this outcome. Keep
+        # exact prediction metrics separate from learned relational agreement.
+        agreement = None
+        if forecast["alternatives"]:
+            agreement = sum(a["weight"] * (1.0 if set(actual) == set(a["signal"]) else self.sensory_similarity(actual, a["signal"]))
+                            for a in forecast["alternatives"])
         # 0단계 패턴 + 적중
         status="new"; stable=0.0
         if guess is not None:
             self.chances+=1
-            if guess==actual: self.hits+=1; status="hit"; stable=1.0
+            if set(guess)==set(actual): self.hits+=1; status="hit"; stable=1.0
             else: status="miss"; stable=-0.5
         k=self._key()
         first=(k is not None and actual not in self.memory[k])
@@ -607,7 +1415,11 @@ class Baby:
         self.hist.append(actual)
 
         # 1단계 기분 = 예측안정 + 호기심 + (2단계)행동보상
-        feeling=0.5*stable + 0.2*(1.0 if first else 0.0) + 0.3*reward
+        # Continuous relational feedback affects internal state even when
+        # alternatives tie; absence of evidence is not a prediction error.
+        if agreement is not None:
+            stable = 1.5 * agreement - 0.5
+        feeling=0.5*stable + 0.2*(1.0 if first else 0.0)
         self.mood=0.8*self.mood+0.2*feeling
         self.mood_sum+=self.mood
 
@@ -615,9 +1427,10 @@ class Baby:
         # 보상이 오면 최근 행동들에 시간차로 공을 나눈다(가까운 과거일수록 크게).
         if prev is not None:
             self.trace.append((prev, action))
+        if self.world.legacy_reward_enabled and prev is not None:
             self.reward_sum+=reward; self.reward_n+=1
             self.recent_reward.append(reward)
-        if reward>0 and self.trace:
+        if self.world.legacy_reward_enabled and reward>0 and self.trace:
             for i,(s,a) in enumerate(reversed(self.trace)):
                 credit=reward*(0.6**i)          # i=0 방금행동, 멀수록 감쇠
                 # 안전: 상태 dict에 행동 키가 없어도 터지지 않게(항상 모든 행동 보장)
@@ -625,73 +1438,96 @@ class Baby:
                 if a not in self.q[s]:  self.q[s][a]=0.0
                 self.qn[s][a]+=1; n=self.qn[s][a]
                 self.q[s][a]=self.q[s][a]+(credit-self.q[s][a])/n
-            self._bin_sum+=reward; self._bin_n+=1
-            if self._bin_n>=self._bin_size:
-                yrs=round(self.lived/TICKS_PER_YEAR,2)
-                self.growth_curve.append([yrs, round(self._bin_sum/self._bin_n*100,1)])
-                if len(self.growth_curve)>300: self.growth_curve=self.growth_curve[-300:]
-                self._bin_sum=0.0; self._bin_n=0
+        if self.world.legacy_reward_enabled and prev is not None:
+            self._bin_sum += reward
+            self._bin_n += 1
+            if self._bin_n >= self._bin_size:
+                yrs = round(self.lived / TICKS_PER_YEAR, 2)
+                self.growth_curve.append([yrs, round(self._bin_sum / self._bin_n * 100, 1)])
+                if len(self.growth_curve) > 300:
+                    self.growth_curve = self.growth_curve[-300:]
+                self._bin_sum = 0.0
+                self._bin_n = 0
 
-        # 4단계: 들린 단어를 (눈앞 사물, 언어)에 연결.
-        if heard_word is not None and heard_lang is not None and len(actual)>0:
-            obj=getattr(self.world, "last_object", None) or actual[-1]
-            _prev=self.word_link[obj][heard_lang][heard_word]
-            self.word_link[obj][heard_lang][heard_word]+=1
-            # (36) 처음으로 '확실히 알게 된' 순간 → 그 말로 말해본다(배움→말하기 연결)
-            if _prev+1==self.KNOW_THRESHOLD:
-                if not isinstance(getattr(self,"first_words",None), list): self.first_words=[]
-                _vb=None
-                for _v2,_os in self.world.colloc_by_lang.get("ko",{}).items():
-                    if obj in _os: _vb=_v2; break
-                self.first_words.append({"단어":obj, "말":(obj+" "+_vb) if _vb else obj})
-                if len(self.first_words)>30: del self.first_words[:len(self.first_words)-30]
-            # (겪음 장부) 이 사물을 실제로 봤나·들었나 + 그때 기분(47 좋아/싫어의 재료)
-            if not isinstance(getattr(self,"grounding",None), dict): self.grounding={}
-            _gg=self.grounding.setdefault(obj,{"본적":0,"들은적":0,"글자로만":0,"기분합":0.0,"기분n":0})
-            _vc=self.world.vision_cache.get(obj)
-            if _vc and _vc!="_pending": _gg["본적"]=_gg.get("본적",0)+1
-            _ac=getattr(self.world,"audio_cache",{}).get(obj) if hasattr(self.world,"audio_cache") else None
-            if _ac: _gg["들은적"]=_gg.get("들은적",0)+1
-            _gg["기분합"]=_gg.get("기분합",0.0)+float(self.mood); _gg["기분n"]=_gg.get("기분n",0)+1
-            # 단어와 함께 사물의 속성도 경험(글자만이 아니라 "어떤 것인지")
-            attr=getattr(self.world, "last_attr", None)
-            if attr is not None:
-                self.obj_attr[obj][attr]+=1
-            # (스스로 호기심) 눈앞에 보이는데 아직 확실히 모르는 사물이면
-            #  "이게 뭐지?" 하고 스스로 궁금해한다 — 사람이 안 알려줘도 알아서.
-            #  세상(인터넷)을 살아가다 마주친 모르는 것에서 궁금증이 자란다.
-            try:
-                _known_here=False
-                for _lg,_ws in self.word_link.get(obj,{}).items():
-                    if any(_cnt>=self.KNOW_THRESHOLD for _cnt in _ws.values()):
-                        _known_here=True; break
-                if not _known_here:
-                    self._wonder(obj)   # 아직 확실히 모름 → 스스로 궁금
-            except Exception:
-                pass
-        self.words_known=self._count_known()
-        # 5단계(8살~): 환경이 가끔 두 단어 문장을 들려주고, 아기가 어순을 배운다.
-        years_now=self.lived/TICKS_PER_YEAR
-        if years_now>=8.0 and injected is None and random.random()<0.5:
-            # 대부분 두 단어, 가끔(30%) 세 단어 문장도 듣는다
-            if self.world.rng.random() < 0.3:
-                lng3, seq3 = self.world.hear_sentence_3()
-                if lng3 is not None:
-                    self.hear_sentence_3(lng3, seq3)
+        # Learn associations only from available sensory evidence, never catalogue IDs.
+        # Learn from the observed simulator signal, excluding cached media features.
+        self._learn_sensory_context(set(actual) - set(features))
+        if features and heard_word is not None and heard_lang is not None:
+            # Same reference and speech pairing is one piece of evidence, not
+            # independent encounters. Unknown adapter sources retain legacy behavior.
+            key = json.dumps([features, media_sources, heard_lang, heard_word], ensure_ascii=False)
+            fresh = not reference_media or key not in self.media_reference_keys
+            if reference_media:
+                self.media_reference_keys[key] = True
+            if fresh:
+                self.sensory_word_experiences.append({"features": list(features),
+                "word": heard_word, "lang": heard_lang, "tick": self.lived + 1,
+                "vision_source": self.world.last_vision_source,
+                "audio_source": self.world.last_audio_source})
+        self.words_known=self._count_known()  # legacy knowledge, not new sensory hypotheses
+        # Legacy role-tagged sentence generator is not a sensory observation.
+        full_path = planned_steps
+        if plan_origin == "continued" and self.episodes:
+            full_path = self.episodes[-1].get("experiential_plan", {}).get("full_path", planned_steps)
+        outcome = None
+        if planned_steps:
+            if reference_media:
+                outcome = "unobserved"
+            elif set(planned_steps[0]["after"]) != set(actual):
+                outcome = "failed"
+            elif len(planned_steps) == 1:
+                outcome = "completed"
             else:
-                lng,s1,s2=self.world.hear_sentence()
-                if lng is not None:
-                    self.hear_sentence(lng,s1,s2)
+                outcome = "pending"
+        self.episodes.append({
+            "tick":self.lived+1,
+            "action":action,
+            "experiential_plan": {"source": "imagined", "origin": plan_origin,
+                "full_path": full_path, "outcome": outcome,
+                "executed_steps": (len(full_path) - len(planned_steps) + 1)
+                    if planned_steps and not reference_media else None,
+                "expected": planned_steps[0]["after"] if planned_steps else None,
+                "destination": planned_steps[-1]["after"] if planned_steps else None,
+                "matched": bool(planned_steps and not reference_media and
+                    set(planned_steps[0]["after"]) == set(actual)),
+                "destination_reached": (set(planned_steps[-1]["after"]) == set(actual)) if planned_steps and not reference_media else None,
+                "remaining": planned_steps[1:] if planned_steps and not reference_media and
+                    set(planned_steps[0]["after"]) == set(actual) else []},
+            "before":list(prev) if prev is not None else None,
+            "after":list(actual),
+            "reward":float(reward) if self.world.legacy_reward_enabled else None,
+            "developmental_forecast": {k: forecast[k] for k in ("support", "state_support", "exploration_weight", "prediction", "reliability")},
+            "action_representation_match": agreement,
+            "action_forecast_evidence": forecast["alternatives"],
+            "mood_before_action": mood_before,
+            "mood_after_action": self.mood,
+            "object":None,
+            "observation_schema":3,
+            "reference_media": reference_media,
+            "heard_word":heard_word,
+            "heard_lang":heard_lang,
+            "vision":list(self.world.last_vision) if injected is None and self.world.last_vision else None,
+            "audio":list(self.world.last_audio) if injected is None and self.world.last_audio else None,
+            "source":"simulated_environment" if injected is None else "injected",
+            "executed_action": action if injected is None else None,
+            "world_before": world_before, "world_after": world_after,
+            "action_effect_prediction": effect_prediction,
+            "action_effect_correct": {f: p["prediction"] == str(world_after[f]) for f,p in effect_prediction.items() if p["prediction"] is not None},
+            "prediction_before_action": list(guess) if guess is not None and injected is None else None,
+            "prediction_correct": set(guess) == set(actual) if guess is not None and injected is None else None,
+            "vision_source":self.world.last_vision_source if injected is None and self.world.last_vision else None,
+            "audio_source":self.world.last_audio_source if injected is None and self.world.last_audio else None,
+            "word_source":"simulated_environment_speech" if injected is None and heard_word else None,
+        })
         self.last_signal=actual; self.last_action=action; self.lived+=1
         if status=="hit": self.last_feeling="안정"
         elif first: self.last_feeling="호기심"
-        elif reward>=1.0: self.last_feeling="잘했음"
         elif status=="miss": self.last_feeling="어긋남"
         else: self.last_feeling="덤덤"
 
         return {"t":self.lived,"seen":list(actual),
                 "guess":list(guess) if guess else None,"status":status,
-                "action":action,"reward":reward,
+                "action":action,"reward":reward if self.world.legacy_reward_enabled else None,
                 "mood":round(self.mood,3),"feeling":self.last_feeling}
 
     def say(self, obj, lang="ko"):
@@ -768,6 +1604,10 @@ class Baby:
         return [l for l in self.word_link.get(obj,{}) if self.word_link[obj][l]]
     def hear_sentence_3(self, lang, seq):
         """세 단어 문장을 듣고 역할 순서를 배운다. seq=[(단어,역할),...]"""
+        seq = tuple(seq)
+        if not seq or any(not isinstance(w, str) or not isinstance(r, str) or not w or not r for w, r in seq):
+            raise ValueError("invalid annotated sentence")
+        self.sentence_experiences.setdefault(lang, []).append([list(pair) for pair in seq])
         roles = tuple(r for _, r in seq)
         self.syntax3[lang][roles] += 1
         for word, role in seq:
@@ -782,170 +1622,1303 @@ class Baby:
         return max(d, key=d.get)
 
     def make_sentence_3_learned(self, lang="ko"):
-        """아기가 '배운' 역할 순서로 세 단어 문장을 만든다(규칙이 아니라 학습 결과).
-           역할 순서도, 각 역할에 올 단어도 자기가 들은 빈도에서 고른다."""
-        order = self.preferred_order3(lang)
-        rw = self.role_words.get(lang, {})
-        if not order or not rw:
+        """Recall a whole reported utterance, not an invented semantic relation."""
+        episodes = self.sentence_experiences.get(lang, [])
+        if not episodes:
             return None
-        out = []
-        for role in order:
-            words = rw.get(role)
-            if not words:
-                return None
-            # 그 역할에서 가장 자주 들은 단어군 중 무작위(상위)
-            top = sorted(words, key=words.get, reverse=True)[:8]
-            out.append(self.world.rng.choice(top))
-        # 조사: S=주어(이/가), O=목적어(을/를)
-        if lang == "ko":
-            try:
-                import josa
-                res = []
-                for (word), role in zip(out, order):
-                    if role == "S":
-                        res.append(josa.attach(word, "subject"))
-                    elif role == "O":
-                        res.append(josa.attach(word, "object"))
-                    else:
-                        res.append(word)
-                return tuple(res)
-            except Exception:
-                pass
-        return tuple(out)
+        return tuple(word for word, role in self.world.rng.choice(episodes))
+
+    def _utterance_context(self):
+        # Only the immediately preceding executed observation is eligible.
+        if not self.episodes:
+            return None
+        e = self.episodes[-1]
+        if (e.get("source") != "simulated_environment" or e.get("tick") != self.lived
+                or e.get("executed_action") not in ACTIONS or e.get("reference_media")):
+            return None
+        return {"source": e["source"], "tick": e["tick"],
+                "action": e["executed_action"], "signal": list(e["after"])}
+
+    def _record_pair(self, lang, w1, w2, source):
+        self._require_valid_learning_state()
+        if any(not isinstance(x, str) or not x.strip() for x in (lang, w1, w2)):
+            raise ValueError("invalid utterance")
+        self.pair_experiences.append({"lang": lang, "words": [w1, w2],
+                                      "source": source, "tick": self.lived,
+                                      "context": self._utterance_context()})
+        self.syntax[lang][w1][w2] += 1
+        self.sentences_heard += 1
+        return self.syntax[lang][w1][w2]
 
     def hear_sentence(self, lang, w1, w2):
-        # 그 언어 안에서 '첫 단어 다음에 둘째 단어'라는 순서를 빈도로 쌓는다.
-        self.syntax[lang][w1][w2]+=1
-        self.sentences_heard+=1
+        self._record_pair(lang, w1, w2, "reported_utterance")
+
+    def pair_candidates(self, start_word, lang="ko"):
+        # Legacy aggregate counts remain stored, but lack event provenance.
+        candidates = {}
+        for event in self.pair_experiences:
+            if event["lang"] == lang and event["words"][0] == start_word:
+                candidates.setdefault(event["words"][1], []).append(dict(event, words=list(event["words"])))
+        return candidates
+
     def make_sentence(self, start_word, lang="ko"):
-        # 두 단어 문장을 만들고, 한국어면 조사를 붙인다(받침 규칙).
-        seq = self._make_sentence_raw(start_word, lang)
-        if lang == "ko" and len(seq) == 2:
-            seq = self._add_korean_josa(seq)
-        return seq
+        return self._make_sentence_raw(start_word, lang)
 
     def _add_korean_josa(self, seq):
-        """한국어 (명사, 동사)에 조사를 붙인다. 첫 단어가 진짜 명사일 때만."""
-        try:
-            import josa
-        except Exception:
-            return seq
-        noun, verb = seq
-        # 첫 단어가 진짜 명사가 아니면(동사 등) 조사 안 붙임
-        try:
-            nouns = set(self.world.nouns)
-        except Exception:
-            nouns = set()
-        if noun not in nouns:
-            return seq
-        kind = "object"
-        subj = getattr(self.world, "subj_pairs", {})
-        if verb in subj and noun in subj.get(verb, ()):
-            kind = "subject"
-        return (josa.attach(noun, kind), verb)
+        # Preserve observed surface forms rather than injecting grammar.
+        return seq
 
     def make_sentence_3(self, lang="ko"):
-        """세 단어 문장: (주어+조사) (목적어+조사) (동사). 한국어 먼저.
-           주어=사람류 명사, 목적어+동사=의미 짝(연어), 조사=받침 규칙."""
-        colloc = self.world.colloc_by_lang.get(lang, {})
-        subs = self.world.subjects
-        if not colloc or not subs:
-            return None
-        # 목적어 짝이 있는 동사 중 하나
-        verbs = [v for v in colloc if colloc[v]]
-        if not verbs:
-            return None
-        # (9) 아무 말이나 조합하지 않는다 — 확실히 아는 것들로 문장을 만든다
-        _known = set(self.known_objects())
-        self.world.rng.shuffle(verbs)
-        verb = None
-        if _known:
-            for _v in verbs:
-                if any(o in _known for o in colloc[_v]):
-                    verb = _v; break
-        if verb is None:
-            verb = verbs[0]
-        trans = getattr(self.world, "transitive", {})
-        # 자동사(목적어 안 가짐)면 "주어가 동사"만 — "별이 빛나다"(O), "별을 늙다"(X 방지)
-        is_trans = trans.get(verb, True)   # 모르면 타동사로 가정
-        subj = self.world.rng.choice(subs)
-        try:
-            import josa
-            subj2 = josa.attach(subj, "subject")
-        except Exception:
-            subj2 = subj
-        if not is_trans:
-            # 자동사: 목적어 없이 주어+동사
-            return (subj2, verb)
-        # 타동사: 어울리는 목적어 붙이기
-        objs = [o for o in colloc[verb] if o in self.world.nouns]
-        _ko2 = [o for o in objs if o in _known]
-        if _ko2: objs = _ko2   # 아는 것 우선
-        if not objs:
-            return (subj2, verb)   # 목적어 후보 없으면 주어+동사
-        obj = self.world.rng.choice(objs)
-        try:
-            import josa
-            obj2 = josa.attach(obj, "object")
-        except Exception:
-            obj2 = obj
-        order = SENT_ORDER.get(lang, "thing_first")
-        if order == "thing_first":   # 한국어/일본어: 주어 목적어 동사
-            return (subj2, obj2, verb)
-        else:                         # 영어: 주어 동사 목적어
-            return (subj2, verb, obj2)
+        return self.make_sentence_3_learned(lang)
 
     def _make_sentence_raw(self, start_word, lang="ko"):
-        # 시작 단어로 그 언어의 두 단어 문장을 만든다.
-        sx = self.syntax.get(lang, {})
-        if start_word in sx and sx[start_word]:
-            nxt=max(sx[start_word], key=sx[start_word].get)
-            return (start_word, nxt)
-        # 직접 안 배운 단어도, 그 언어의 어순 규칙을 일반화한다.
-        from collections import Counter
-        try:
-            nouns = set(self.world.nouns)
-            vbl = getattr(self.world, "verbs_by_lang", {})
-            verbs = set(vbl.get(lang, [])) or set(self.world.verbs)
-        except Exception:
-            nouns = set(); verbs = set()
-        order = SENT_ORDER.get(lang, "thing_first")
-        # thing_first(한국어): 명사로 시작 → 동사 붙임
-        # action_first(영어):  동사로 시작 → 명사 붙임
-        start_is_noun = start_word in nouns
-        start_is_verb = start_word in verbs
-        want_second = None
-        if order == "thing_first" and start_is_noun:
-            want_second = verbs           # 명사 다음 동사
-        elif order == "action_first" and start_is_verb:
-            want_second = nouns           # 동사 다음 명사
-        if want_second:
-            after = Counter()
-            for w1, nxts in sx.items():
-                for w2, c in nxts.items():
-                    if w2 in want_second:
-                        after[w2] += c
-            if after:
-                return (start_word, after.most_common(1)[0][0])
-            # 학습된 게 없으면 그 부류에서 아무거나(어순만이라도 맞춤)
-            if want_second:
-                import random as _r
-                pool = list(want_second)
-                if pool:
-                    return (start_word, _r.choice(pool))
-        return (start_word,)   # 아직 모르면 한 단어
+        candidates = self.pair_candidates(start_word, lang)
+        if not candidates:
+            return (start_word,)
+        context = self._utterance_context()
+        if context:
+            # Contextual recall, not a claim that speech caused the outcome.
+            scores = {}
+            for word, events in candidates.items():
+                matches = [self.sensory_similarity(context["signal"], c["signal"])
+                           for e in events if (c := e.get("context"))
+                           and c.get("source") == context["source"]
+                           and c.get("action") == context["action"]]
+                scores[word] = max(matches, default=0.0)
+            if any(scores.values()):
+                return (start_word, self.world.rng.choices(sorted(scores),
+                    weights=[scores[w] for w in sorted(scores)], k=1)[0])
+        return (start_word, self.world.rng.choice(sorted(candidates)))
+
     def correct_sentence(self, w1, w2, lang="ko"):
-        # 사람이 교정: 그 언어에서 'w1 다음 w2가 맞다'. 기존 최다를 확실히 넘게.
-        cur = self.syntax[lang][w1]
-        cur_max = max(cur.values()) if cur else 0
-        self.syntax[lang][w1][w2] = cur_max + 50
-        return self.syntax[lang][w1][w2]
-    def teach(self, obj, word, lang="ko", times=15):
-        """사람이 직접 가르친다: (사물, 언어)=단어. 즉석 연결. 기존 언어는 유지."""
-        for _ in range(max(1,times)):
-            self.word_link[obj][lang][word]+=1
-        self.words_known=self._count_known()
+        return self._record_pair(lang, w1, w2, "explicit_human_correction")
+    def teach(self, obj, word, lang="ko", times=1):
+        """Record one explicit teaching event, not fabricated repetitions.
+
+        ``times`` is retained for legacy callers but a single API invocation
+        is only one teaching encounter. Repetition requires separate events.
+        """
+        self._require_valid_learning_state()
+        if not isinstance(obj, str) or not obj.strip() or not isinstance(word, str) or not word.strip():
+            raise ValueError("object and word must be non-empty strings")
+        obj, word = obj.strip(), word.strip()
+        if not isinstance(lang, str) or not lang.strip():
+            raise ValueError("language must be a non-empty string")
+        lang = lang.strip()
+        self.word_link[obj][lang][word] += 1
+        if not hasattr(self, "teaching_events"):
+            self.teaching_events = []
+        self.teaching_events.append({"tick": self.lived, "object": obj,
+                                     "word": word, "lang": lang,
+                                     "source": "explicit_human_teaching",
+                                     "counted_encounters": 1})
+        if len(self.teaching_events) > 5000:
+            del self.teaching_events[:-5000]
+        self.words_known = self._count_known()
         return self.word_link[obj][lang][word]
+    def recognize_features(self, signal, modality="vision", lang="ko", min_encounters=2):
+        """Infer a learned object/word from *previous* labeled sensory events.
+
+        Uses only distinct recorded encounters of the same modality and language.
+        Abstains if there is too little evidence or a tie between objects.
+        Human labels are supervision, not independently verified sensor truth.
+        """
+        if not isinstance(signal, (list, tuple)) or not signal or not all(
+                isinstance(x, str) and x.strip() for x in signal):
+            raise ValueError("nonempty sensory feature strings required")
+        if modality not in ("vision", "audio", "multimodal"):
+            raise ValueError("unsupported modality")
+        features = set(signal)
+        # An identical sensory signature taught as different objects is
+        # contradictory evidence. Do not resolve it by frequency alone:
+        # repeated mistaken labels must not manufacture certainty.
+        exact_labels = set()
+        for encounter in self.labeled_observations:
+            if encounter.get("superseded_by"):
+                continue
+            if (encounter.get("modality") == modality and
+                    encounter.get("lang") == lang and
+                    set(encounter.get("features", ())) == features and
+                    encounter.get("object") and encounter.get("word")):
+                exact_labels.add((encounter["object"], encounter["word"]))
+        if len(exact_labels) > 1:
+            return None
+        scores = defaultdict(float)
+        counts = defaultdict(int)
+        words = defaultdict(lambda: defaultdict(int))
+        seen = set()
+        for encounter in self.labeled_observations:
+            if encounter.get("superseded_by"):
+                continue
+            if encounter.get("modality") != modality or encounter.get("lang") != lang:
+                continue
+            event_id = encounter.get("event_id")
+            if not event_id or event_id in seen:
+                continue
+            seen.add(event_id)
+            prior = set(encounter.get("features", ()))
+            if not prior:
+                continue
+            overlap = len(features & prior) / len(features | prior)
+            if overlap < 0.5:
+                continue
+            obj = encounter.get("object")
+            word = encounter.get("word")
+            if not obj or not word:
+                continue
+            scores[obj] += overlap
+            counts[obj] += 1
+            words[obj][word] += 1
+        candidates = [(score, obj) for obj, score in scores.items()
+                      if counts[obj] >= min_encounters]
+        if not candidates:
+            return None
+        candidates.sort(reverse=True)
+        if len(candidates) > 1 and abs(candidates[0][0] - candidates[1][0]) < 1e-9:
+            return None
+        _, obj = candidates[0]
+        top_words = sorted(((n, w) for w, n in words[obj].items()), reverse=True)
+        if len(top_words) > 1 and top_words[0][0] == top_words[1][0]:
+            return None
+        return {"object": obj, "word": top_words[0][1], "lang": lang,
+                "encounters": counts[obj], "score": round(scores[obj], 4),
+                "basis": "previous_human_labeled_sensor_events"}
+
+    def request_disambiguation(self, signal, modality="vision", lang="ko"):
+        """Request a *new* observation when similar past labels disagree.
+
+        Suggestions are derived only from recorded labeled sensory events.
+        This does not assert that a camera was operated or a label verified.
+        """
+        if not isinstance(signal, (list, tuple)) or not signal or not all(
+                isinstance(x, str) and x.strip() for x in signal):
+            raise ValueError("nonempty sensory feature strings required")
+        if modality not in ("vision", "audio", "multimodal"):
+            raise ValueError("unsupported modality")
+        current = set(signal)
+        evidence = defaultdict(list)
+        seen = set()
+        for e in self.labeled_observations:
+            if e.get("superseded_by"):
+                continue
+            if e.get("modality") != modality or e.get("lang") != lang:
+                continue
+            eid = e.get("event_id")
+            if not eid or eid in seen:
+                continue
+            seen.add(eid)
+            prior = set(e.get("features", ()))
+            if not prior or len(current & prior) / len(current | prior) < 0.5:
+                continue
+            if e.get("object") and e.get("word"):
+                evidence[(e["object"], e["word"])].append(prior)
+        if len(evidence) < 2:
+            return None
+        # Look for historically discriminating features, not a fabricated answer.
+        distinguishing = set()
+        for label, examples in evidence.items():
+            for feature in set().union(*examples) - current:
+                if all(feature not in other for other_label, other_examples in evidence.items()
+                       if other_label != label for other in other_examples):
+                    distinguishing.add(feature)
+        return {"status": "needs_more_observation", "modality": modality,
+                "lang": lang, "observed_features": sorted(current),
+                "candidate_labels": [{"object": obj, "word": word,
+                                      "encounters": len(examples)}
+                                     for (obj, word), examples in sorted(evidence.items())],
+                "suggested_features_to_check": sorted(distinguishing),
+                "request": "observe_again_and_ask_for_independent_label",
+                "basis": "conflicting_prior_human_annotations"}
+
+    def schedule_reobservation(self, request_id, signal, modality="vision", lang="ko", max_attempts=3):
+        """Persist an evidence-seeking request; does not operate a sensor."""
+        if not isinstance(request_id, str) or not request_id.strip():
+            raise ValueError("request_id required")
+        if not isinstance(max_attempts, int) or isinstance(max_attempts, bool) or not 1 <= max_attempts <= 10:
+            raise ValueError("max_attempts must be between 1 and 10")
+        request_id = request_id.strip()
+        if request_id in self.reobservation_requests:
+            return dict(self.reobservation_requests[request_id])
+        suggestion = self.request_disambiguation(signal, modality, lang)
+        if suggestion is None:
+            return None
+        record = {"request_id": request_id, "status": "pending", "attempts": 0,
+                  "max_attempts": max_attempts, "tick": self.lived,
+                  "modality": modality, "lang": lang,
+                  "suggestion": suggestion, "observation_event_id": None}
+        self.reobservation_requests[request_id] = record
+        return dict(record)
+
+    def reobservation_failed(self, request_id, reason="sensor_unavailable"):
+        """Count an actual failed attempt; retain pending work until limit."""
+        record = self.reobservation_requests.get(request_id)
+        if record is None:
+            raise ValueError("unknown request_id")
+        if record["status"] != "pending":
+            return dict(record)
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("nonempty failure reason required")
+        record["attempts"] += 1
+        record["last_failure"] = reason.strip()[:200]
+        if record["attempts"] >= record["max_attempts"]:
+            record["status"] = "exhausted"
+        return dict(record)
+
+    def perform_reobservation(self, request_id, capture, annotate):
+        """Run one pending re-observation through supplied external adapters.
+
+        capture(request) must return {event_id, signal, modality, source} from
+        a real external capture integration. annotate(capture_result, request)
+        must return {object, word, lang} from a separate human annotator.
+        Neither callback is supplied by Baby; this method never invents input.
+        An unavailable/invalid adapter counts as a failed attempt, not evidence.
+        """
+        self._require_valid_learning_state()
+        if not callable(capture) or not callable(annotate):
+            raise TypeError("capture and annotate callbacks are required")
+        record = self.reobservation_requests.get(request_id)
+        if record is None:
+            raise ValueError("unknown request_id")
+        if record["status"] != "pending":
+            return dict(record)
+        try:
+            observed = capture(dict(record))
+            if not isinstance(observed, dict):
+                raise ValueError("capture must return a dictionary")
+            if observed.get("modality") != record["modality"]:
+                raise ValueError("capture modality mismatch")
+            if observed.get("source") not in ("external_sensor", "camera", "microphone"):
+                raise ValueError("unsupported reported sensor source")
+            annotation = annotate(dict(observed), dict(record))
+            if not isinstance(annotation, dict) or annotation.get("lang") != record["lang"]:
+                raise ValueError("annotation missing or language mismatch")
+            event_id = observed.get("event_id")
+            # A previously seen event cannot complete a new observation request.
+            if (event_id in self.observed_event_ids or self._ledger_lookup(event_id) is not None
+                    or any(e.get("event_id") == event_id for e in self.labeled_observations)):
+                raise ValueError("replayed event_id")
+            observe = (self.observe_labeled_durable if self._event_ledger_path is not None
+                       else self.observe_labeled)
+            success = observe(
+                observed.get("signal"), annotation.get("object"),
+                annotation.get("word"), lang=annotation.get("lang"),
+                event_id=event_id, modality=observed["modality"],
+                source=observed["source"], request_id=request_id)
+            if not success:
+                raise ValueError("observation not accepted")
+            return dict(self.reobservation_requests[request_id])
+        except (ValueError, TypeError, KeyError, OSError, RuntimeError) as exc:
+            # A failed durable transition must be recovered, not mutated again.
+            self._require_valid_learning_state()
+            # Failure does not fabricate a sensory event or a learning count.
+            return self.reobservation_failed(request_id, str(exc) or type(exc).__name__)
+
+    @staticmethod
+    def _observation_fingerprint(signal, obj, word, lang, modality, source):
+        """Canonical, stable digest of the *reported* sensory encounter."""
+        payload = [list(signal), obj.strip(), word.strip(), lang.strip(), modality, source]
+        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    def enable_disk_event_ledger(self, path):
+        """Migrate known event IDs/digests into a durable SQLite index.
+
+        Explicit opt-in: existing JSON memories are never silently rewritten.
+        Keep the in-memory ledger intact until migration transaction commits.
+        """
+        path = os.path.abspath(os.fspath(path))
+        if not os.path.isdir(os.path.dirname(path)):
+            raise FileNotFoundError(os.path.dirname(path))
+        with sqlite3.connect(path, timeout=30) as conn:
+            conn.execute("PRAGMA synchronous=FULL")
+            conn.execute("CREATE TABLE IF NOT EXISTS events (event_id TEXT PRIMARY KEY, fingerprint TEXT)")
+            rows = [(eid, self.observed_event_fingerprints.get(eid))
+                    for eid in self.observed_event_ids]
+            conn.executemany("INSERT OR IGNORE INTO events VALUES (?, ?)", rows)
+            for eid, fp in rows:
+                if fp:
+                    existing = conn.execute("SELECT fingerprint FROM events WHERE event_id=?", (eid,)).fetchone()
+                    if existing and existing[0] not in (None, fp):
+                        raise ValueError("ledger fingerprint conflict for " + eid)
+                    conn.execute("UPDATE events SET fingerprint=? WHERE event_id=? AND fingerprint IS NULL", (fp, eid))
+        self._event_ledger_path = path
+        # Detailed observations remain in memory; only the unbounded replay index is evicted.
+        self.observed_event_ids.clear()
+        self.observed_event_fingerprints.clear()
+
+    def initialize_durable_memory(self, path):
+        """Explicitly create a new ledger and baseline, never adopt an existing file."""
+        import uuid
+        self._require_valid_learning_state()
+        if self._event_ledger_path is not None:
+            raise RuntimeError("memory already has a ledger")
+        path = os.path.abspath(os.fspath(path))
+        # Bind a canonical initialization to the exact pre-link JSON bytes.
+        # Only a saved baseline is eligible for automatic interrupted-link recovery.
+        from pathlib import Path
+        baseline_hash = None
+        memory_path = Path(MEMORY_FILE).resolve()
+        if Path(path) == memory_path.with_suffix('.events.sqlite3') and memory_path.is_file():
+            raw = memory_path.read_bytes()
+            if json.loads(raw) == json.loads(json.dumps(self._memory_snapshot(), ensure_ascii=False)):
+                baseline_hash = hashlib.sha256(raw).hexdigest()
+        # Exclusive creation prevents accidental adoption of another memory.
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
+        ids = list(self.observed_event_ids)
+        fps = dict(self.observed_event_fingerprints)
+        conn = None
+        try:
+            conn = sqlite3.connect(path, timeout=30)
+            conn.execute("PRAGMA synchronous=FULL")
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("CREATE TABLE events (event_id TEXT PRIMARY KEY, fingerprint TEXT)")
+            conn.execute("CREATE TABLE ledger_identity (id TEXT NOT NULL)")
+            identity = uuid.uuid4().hex
+            conn.execute("INSERT INTO ledger_identity VALUES (?)", (identity,))
+            if baseline_hash is not None:
+                conn.execute("CREATE TABLE initialization_origin (digest TEXT NOT NULL, snapshot_digest TEXT NOT NULL)")
+            conn.execute("CREATE TABLE learning_snapshot (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)")
+            conn.executemany("INSERT INTO events VALUES (?, ?)", [(eid, fps.get(eid)) for eid in ids])
+            self._event_ledger_path = path
+            self._ledger_identity = identity
+            self.observed_event_ids.clear()
+            self.observed_event_fingerprints.clear()
+            payload = json.dumps(self._memory_snapshot(self._transaction_checkpoint(conn)), ensure_ascii=False)
+            conn.execute("INSERT INTO learning_snapshot VALUES (1, ?)", (payload,))
+            if baseline_hash is not None:
+                conn.execute("INSERT INTO initialization_origin VALUES (?, ?)",
+                             (baseline_hash, hashlib.sha256(payload.encode("utf-8")).hexdigest()))
+            conn.commit()
+            self._durable_snapshot_token = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        except BaseException:
+            if conn is not None:
+                conn.rollback()
+            self._event_ledger_path = None
+            self._ledger_identity = None
+            self.observed_event_ids = ids
+            self.observed_event_fingerprints = fps
+            # Leave the failed file for inspection; never silently reuse it.
+            raise
+        finally:
+            if conn is not None:
+                conn.close()
+        return path
+
+    def migrate_legacy_ledger(self):
+        """Upgrade an exactly matched, saved legacy checkpoint without changing events."""
+        from contextlib import closing
+        import uuid
+        self._require_valid_learning_state()
+        if not self._event_ledger_path or getattr(self, "_ledger_identity", None):
+            raise RuntimeError("legacy ledger required")
+        with open(MEMORY_FILE, "rb") as f:
+            raw = f.read()
+        baseline = json.loads(raw)
+        if baseline != json.loads(json.dumps(self._memory_snapshot(), ensure_ascii=False)):
+            raise RuntimeError("save legacy memory before migration")
+        identity = uuid.uuid4().hex
+        with closing(self._open_existing_event_ledger()) as conn:
+            conn.execute("PRAGMA synchronous=FULL")
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name='ledger_identity'").fetchone():
+                raise RuntimeError("ledger already identified; reload")
+            checkpoint = self._transaction_checkpoint(conn)
+            if checkpoint != (baseline.get("event_ledger_checkpoint_count"), baseline.get("event_ledger_checkpoint_digest")):
+                raise RuntimeError("legacy checkpoint mismatch")
+            table = conn.execute("SELECT 1 FROM sqlite_master WHERE name='learning_snapshot'").fetchone()
+            row = conn.execute("SELECT payload FROM learning_snapshot WHERE id=1").fetchone() if table else None
+            if row and json.loads(row[0]) != baseline:
+                raise RuntimeError("legacy committed memory differs; explicit reconciliation required")
+            conn.execute("CREATE TABLE ledger_identity (id TEXT NOT NULL)")
+            conn.execute("INSERT INTO ledger_identity VALUES (?)", (identity,))
+            conn.execute("CREATE TABLE IF NOT EXISTS learning_snapshot (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)")
+            conn.execute("CREATE TABLE migration_origin (digest TEXT NOT NULL, snapshot_digest TEXT NOT NULL)")
+            upgraded = dict(baseline, ledger_identity=identity)
+            payload = json.dumps(upgraded, ensure_ascii=False)
+            self._commit_learning_snapshot(conn, payload, row[0] if row else None)
+            token = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+            conn.execute("INSERT INTO migration_origin VALUES (?, ?)", (hashlib.sha256(raw).hexdigest(), token))
+            conn.commit()
+        self._ledger_identity = identity
+        self._durable_snapshot_token = token
+        return identity
+
+    @staticmethod
+    def _check_ledger_identity(conn, expected):
+        table = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ledger_identity'").fetchone()
+        rows = conn.execute("SELECT id FROM ledger_identity").fetchall() if table else []
+        if expected is None and not table:
+            return  # Legacy ledgers remain readable.
+        if rows != [(expected,)]:
+            raise RuntimeError("ledger identity mismatch")
+
+    def _open_existing_event_ledger(self):
+        """Never create an empty replay ledger after loss of its backing file.
+
+        URI mode=rw refuses a missing database; checking its schema also rejects
+        accidental replacement with an unrelated SQLite file.
+        """
+        from pathlib import Path
+        path = Path(self._event_ledger_path)
+        if not path.is_file():
+            raise FileNotFoundError("event ledger missing: " + str(path))
+        conn = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=30)
+        try:
+            schema = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='events'").fetchone()
+            if schema is None:
+                raise RuntimeError("event ledger schema missing: " + str(path))
+            self._check_ledger_identity(conn, getattr(self, "_ledger_identity", None))
+        except BaseException:
+            conn.close()
+            raise
+        return conn
+
+    def _ledger_lookup(self, event_id):
+        if self._event_ledger_path is None:
+            return None
+        active = getattr(self, "_durable_connection", None)
+        if active is not None:
+            row = active.execute("SELECT fingerprint FROM events WHERE event_id=?", (event_id,)).fetchone()
+            return (True, row[0]) if row else None
+        with self._open_existing_event_ledger() as conn:
+            row = conn.execute("SELECT fingerprint FROM events WHERE event_id=?", (event_id,)).fetchone()
+        return (True, row[0]) if row else None
+
+    def _ledger_checkpoint_snapshot(self):
+        """Read count and digest from one SQLite read transaction.
+
+        Two independent queries on different connections can observe different
+        ledger generations if an event is inserted between them. A consistent
+        pair is essential for subsequent fail-closed restore validation.
+        """
+        if self._event_ledger_path is None:
+            return None, None
+        digest = hashlib.sha256()
+        with self._open_existing_event_ledger() as conn:
+            conn.execute("BEGIN")  # Pin one WAL/read snapshot for both queries.
+            try:
+                count = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+                for event_id, fingerprint in conn.execute(
+                        "SELECT event_id, fingerprint FROM events ORDER BY event_id"):
+                    for field in (event_id, fingerprint):
+                        payload = ("" if field is None else field).encode("utf-8")
+                        digest.update(len(payload).to_bytes(8, "big"))
+                        digest.update(payload)
+                        digest.update(b"\x01" if field is None else b"\x00")
+            finally:
+                conn.rollback()  # End read transaction without modifying ledger.
+        return count, digest.hexdigest()
+
+    def _ledger_checkpoint(self):
+        """Durable event count for detecting JSON/SQLite checkpoint divergence.
+
+        A count mismatch is a fail-closed signal, NOT automatic replay: the
+        full sensory/learning transition is not stored in the event index.
+        """
+        if self._event_ledger_path is None:
+            return None
+        with self._open_existing_event_ledger() as conn:
+            return conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+
+    def _ledger_checkpoint_digest(self):
+        """Hash the complete durable replay index, not only its row count.
+
+        A count-only checkpoint misses a replaced/deleted event paired with an
+        inserted event. Canonical ordering and length-delimited fields make
+        the snapshot digest independent of SQLite query plan and separators.
+        """
+        if self._event_ledger_path is None:
+            return None
+        digest = hashlib.sha256()
+        with self._open_existing_event_ledger() as conn:
+            for event_id, fingerprint in conn.execute(
+                    "SELECT event_id, fingerprint FROM events ORDER BY event_id"):
+                for field in (event_id, fingerprint):
+                    payload = ("" if field is None else field).encode("utf-8")
+                    digest.update(len(payload).to_bytes(8, "big"))
+                    digest.update(payload)
+                    digest.update(b"\x01" if field is None else b"\x00")
+        return digest.hexdigest()
+
+    def _ledger_record(self, event_id, fingerprint):
+        if self._event_ledger_path is None:
+            return
+        active = getattr(self, "_durable_connection", None)
+        if active is not None:
+            active.execute("INSERT INTO events VALUES (?, ?)", (event_id, fingerprint))
+            return
+        with self._open_existing_event_ledger() as conn:
+            conn.execute("PRAGMA synchronous=FULL")
+            conn.execute("INSERT INTO events VALUES (?, ?)", (event_id, fingerprint))
+
+    @staticmethod
+    def _transaction_checkpoint(conn):
+        digest = hashlib.sha256()
+        count = 0
+        for row in conn.execute("SELECT event_id, fingerprint FROM events ORDER BY event_id"):
+            count += 1
+            for field in row:
+                payload = ("" if field is None else field).encode("utf-8")
+                digest.update(len(payload).to_bytes(8, "big"))
+                digest.update(payload)
+                digest.update(b"\x01" if field is None else b"\x00")
+        return count, digest.hexdigest()
+
+    @staticmethod
+    def _snapshot_digest(payload):
+        # Canonical digest ignores JSON whitespace and object key order.
+        return hashlib.sha256(json.dumps(json.loads(payload), sort_keys=True,
+                                         ensure_ascii=False).encode("utf-8")).hexdigest()
+
+    def _commit_learning_snapshot(self, conn, payload, previous):
+        """Record committed ancestry independently of sensory event count."""
+        conn.execute("CREATE TABLE IF NOT EXISTS snapshot_ancestry (digest TEXT PRIMARY KEY, generation INTEGER NOT NULL)")
+        if previous is not None:
+            conn.execute("INSERT OR IGNORE INTO snapshot_ancestry VALUES (?, 0)",
+                         (self._snapshot_digest(previous),))
+        generation = conn.execute("SELECT COALESCE(MAX(generation), -1)+1 FROM snapshot_ancestry").fetchone()[0]
+        conn.execute("INSERT OR IGNORE INTO snapshot_ancestry VALUES (?, ?)",
+                     (self._snapshot_digest(payload), generation))
+        conn.execute("INSERT OR REPLACE INTO learning_snapshot VALUES (1, ?)", (payload,))
+
+    def _save_general_durable(self):
+        """Commit ordinary learning at the existing save boundary, before JSON."""
+        from contextlib import closing
+        with closing(self._open_existing_event_ledger()) as conn:
+            try:
+                conn.execute("PRAGMA synchronous=FULL")
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute("SELECT payload FROM learning_snapshot WHERE id=1").fetchone()
+                if not row or hashlib.sha256(row[0].encode("utf-8")).hexdigest() != getattr(self, "_durable_snapshot_token", None):
+                    raise RuntimeError("durable snapshot changed; reload before saving")
+                previous = json.loads(row[0])
+                checkpoint = self._transaction_checkpoint(conn)
+                if checkpoint != (previous.get("event_ledger_checkpoint_count"), previous.get("event_ledger_checkpoint_digest")):
+                    raise RuntimeError("ledger changed outside durable learning")
+                payload = json.dumps(self._memory_snapshot(checkpoint), ensure_ascii=False)
+                if self._snapshot_digest(payload) != self._snapshot_digest(row[0]):
+                    self._commit_learning_snapshot(conn, payload, row[0])
+                else:
+                    payload = row[0]
+                conn.commit()
+                self._durable_snapshot_token = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+                return json.loads(payload)
+            except BaseException:
+                conn.rollback()
+                self._durable_failed = True
+                raise
+
+    def observe_labeled_durable(self, *args, **kwargs):
+        return self._observe_durable(self.observe_labeled, *args, **kwargs)
+
+    def observe_unlabeled_durable(self, *args, **kwargs):
+        return self._observe_durable(self.observe_unlabeled, *args, **kwargs)
+
+    def _observe_durable(self, observer, *args, **kwargs):
+        """Opt-in single-owner transaction; recover from SQLite after restart.
+
+        Do not mix with concurrent learning or ordinary observation writers.
+        A failed transition invalidates this instance; reload before retrying.
+        """
+        if self._event_ledger_path is None:
+            raise RuntimeError("durable observation requires disk ledger")
+        if getattr(self, "_durable_failed", False):
+            raise RuntimeError("reload durable state before retrying")
+        conn = self._open_existing_event_ledger()
+        try:
+            conn.execute("PRAGMA synchronous=FULL")
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("CREATE TABLE IF NOT EXISTS learning_snapshot (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)")
+            row = conn.execute("SELECT payload FROM learning_snapshot WHERE id=1").fetchone()
+            if row is not None:
+                # A stale instance must not overwrite a newer committed snapshot.
+                if hashlib.sha256(row[0].encode("utf-8")).hexdigest() != getattr(self, "_durable_snapshot_token", None):
+                    raise RuntimeError("durable snapshot changed; reload before learning")
+                previous = json.loads(row[0])
+                if self._transaction_checkpoint(conn) != (previous.get("event_ledger_checkpoint_count"), previous.get("event_ledger_checkpoint_digest")):
+                    raise RuntimeError("ledger changed outside durable observation")
+            self._durable_connection = conn
+            changed = observer(*args, **kwargs)
+            if changed:
+                payload = json.dumps(self._memory_snapshot(self._transaction_checkpoint(conn)), ensure_ascii=False)
+                self._commit_learning_snapshot(conn, payload, row[0] if row else None)
+            conn.commit()
+            if changed:
+                self._durable_snapshot_token = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+            return changed
+        except BaseException:
+            conn.rollback()
+            self._durable_failed = True
+            raise
+        finally:
+            self._durable_connection = None
+            conn.close()
+
+    def load_durable_observation(self, path):
+        """Explicit recovery; never overwrite the user's JSON memory file."""
+        from pathlib import Path
+        path = str(Path(path).resolve())
+        conn = sqlite3.connect(Path(path).as_uri() + "?mode=ro", uri=True)
+        try:
+            row = conn.execute("SELECT payload FROM learning_snapshot WHERE id=1").fetchone()
+        finally:
+            conn.close()
+        if row is None:
+            return False
+        data = json.loads(row[0])
+        if data.get("event_ledger_path") != path:
+            raise RuntimeError("durable snapshot ledger path mismatch")
+        result = self._load_memory_snapshot(data)
+        self._durable_snapshot_token = hashlib.sha256(row[0].encode("utf-8")).hexdigest()
+        self._durable_failed = False
+        return result
+
+    def passive_prediction_status(self):
+        """Predict the next passive encounter, not a causal action outcome."""
+        import copy
+        return copy.deepcopy(self.passive_prediction)
+
+    def sensory_attention_evidence(self, allowed, *, capture_session=None):
+        """Select a permitted sensory channel using learned uncertainty and exposure.
+
+        This is an exploratory attention mechanism, not a learned semantic goal.
+        Prefer unvisited channels, then uncertain predictions and sparse evidence.
+        """
+        import math
+        streams = {'vision': 'camera', 'audio': 'microphone'}
+        # Surprise is transient: only the uninterrupted device episode can
+        # influence attention. Long-term learned forecasts remain available.
+        recent = []
+        expected = self.lived
+        for row in reversed(self.unlabeled_observations):
+            if (row['tick'] != expected or streams.get(row['modality']) != row['reported_source']
+                    or row.get('capture_session') != capture_session):
+                break
+            recent.append(row)
+            expected -= 1
+        def priority(modality):
+            source = streams[modality]
+            rows = [r for r in self.unlabeled_observations
+                    if r['modality'] == modality and r['reported_source'] == source]
+            if not rows: return float('inf')
+            forecast = self.attention_stream_forecast(rows[-1]['features'], modality, source)
+            uncertainty = -sum(a['probability'] * math.log(a['probability'])
+                              for a in forecast['alternatives'] if a['probability'] > 0)
+            cross = self.pending_cross_forecast
+            if (cross.get('target_tick') == self.lived + 1 and cross.get('target') == [modality, source]
+                    and cross.get('capture_session') == capture_session):
+                alternatives = cross['forecast']['alternatives']
+                uncertainty += -sum(a['probability'] * math.log(a['probability'])
+                                    for a in alternatives if a['probability'] > 0)
+            # Use the last evaluated prospective forecast, not a prediction
+            # recomputed after seeing its outcome. Surprise is bounded and
+            # decays with subsequent observations of either channel.
+            surprise = 0.0
+            for row in recent:
+                if row['modality'] != modality:
+                    continue
+                evaluations = [row[k] for k in ('attention_prediction', 'cross_prediction') if k in row]
+                errors = [1.0 - e.get('representation_match', e['actual_probability']) for e in evaluations]
+                timing = row.get('timed_prediction', {}).get('timing_error')
+                if errors or timing is not None:
+                    feature_surprise = sum(errors) / len(errors) if errors else 0.0
+                    # Independent timing evidence must not dilute feature surprise.
+                    surprise = max(feature_surprise, timing or 0.0)
+                    surprise /= 1 + max(0, self.lived - row['tick'])
+                # An unevaluated newer capture supersedes stale surprise too.
+                break
+            # Conflicting grounded words can motivate another permitted capture.
+            # Only the current uninterrupted observation is eligible; a capture
+            # is not a correction or a new human annotation.
+            language_uncertainty = 0.0
+            current = next((r for r in recent if r['modality'] == modality), None)
+            if current is not None:
+                features = set(current['features'])
+                evidence = defaultdict(dict)
+                for event in self.labeled_observations:
+                    if (event.get('superseded_by') or event.get('modality') != modality
+                            or event.get('reported_source') != source):
+                        continue
+                    prior = set(event.get('features', ()))
+                    if not prior or not features & prior:
+                        continue
+                    label = (event['object'], event['word'])
+                    group = evidence[event['lang']]
+                    # Repetition alone cannot inflate a candidate's strength.
+                    group[label] = max(group.get(label, 0.0), len(features & prior) / len(features | prior))
+                for group in evidence.values():
+                    total = sum(group.values())
+                    if len(group) > 1:
+                        entropy = -sum((v / total) * math.log(v / total) for v in group.values())
+                        language_uncertainty = max(language_uncertainty, entropy * max(group.values()))
+                language_uncertainty /= 1 + max(0, self.lived - current['tick'])
+            return uncertainty + surprise + language_uncertainty + 1 / math.sqrt(1 + forecast['support']) + 1 / math.sqrt(len(rows))
+        return {modality: priority(modality) for modality in allowed}
+
+    def choose_sensory_attention(self, allowed, *, capture_session=None):
+        scores = self.sensory_attention_evidence(allowed, capture_session=capture_session)
+        if not scores:
+            raise ValueError('no permitted sensory channels')
+        return max(scores, key=scores.get)
+
+    def _previous_attention_observation(self, modality, source, tick, capture_session=None):
+        """Bridge only uninterrupted passive camera/microphone observations.
+
+        A missing tick (action, teaching, or unknown history) breaks continuity.
+        External reports are not interchangeable with the device attention loop.
+        """
+        devices = {('vision', 'camera'), ('audio', 'microphone')}
+        for row in reversed(self.unlabeled_observations):
+            if row['tick'] != tick - 1 or row.get('capture_session') != capture_session:
+                break
+            pair = (row['modality'], row['reported_source'])
+            if pair == (modality, source):
+                return row
+            if pair not in devices or (modality, source) not in devices:
+                break
+            tick = row['tick']
+        return None
+
+    def attention_stream_forecast(self, features, modality, source):
+        """Predict next sampled encounter, not the next physical instant."""
+        votes = defaultdict(float)
+        previous = None
+        last_tick = None
+        last_session = None
+        devices = {('vision', 'camera'), ('audio', 'microphone')}
+        for row in self.unlabeled_observations:
+            pair = (row['modality'], row['reported_source'])
+            if last_tick is None or row['tick'] != last_tick + 1 or pair not in devices or row.get('capture_session') != last_session:
+                previous = None
+            last_tick = row['tick']
+            last_session = row.get('capture_session')
+            if pair != (modality, source):
+                continue
+            if previous is not None:
+                weight = self.sensory_similarity(features, previous['features'], stream=modality + ':' + source)
+                if weight > 0:
+                    votes[tuple(sorted(set(row['features'])))] += weight
+            previous = row
+        total = sum(votes.values())
+        return {'support': total, 'alternatives': [{'features': list(k), 'probability': v / total}
+                for k, v in sorted(votes.items())] if total else []}
+
+    def cross_sensory_forecast(self, features, modality, source, target):
+        """Recall adjacent cross-device observations, not simultaneous events or causes."""
+        devices = {('vision', 'camera'), ('audio', 'microphone')}
+        origin = (modality, source)
+        if origin not in devices or target not in devices or origin == target:
+            return {'support': 0.0, 'alternatives': []}
+        votes = defaultdict(float)
+        previous = None
+        for row in self.unlabeled_observations:
+            pair = (row['modality'], row['reported_source'])
+            if (previous and pair == target and previous['tick'] + 1 == row['tick']
+                    and previous.get('capture_session') == row.get('capture_session')
+                    and (previous['modality'], previous['reported_source']) == origin):
+                weight = self.sensory_similarity(features, previous['features'], stream=modality + ':' + source)
+                if weight > 0:
+                    votes[tuple(sorted(set(row['features'])))] += weight
+            previous = row
+        total = sum(votes.values())
+        return {'support': total, 'alternatives': [{'features': list(k), 'probability': v / total}
+                for k, v in sorted(votes.items())] if total else []}
+
+    def sensory_interval_evidence(self, features, modality, source, target):
+        """Observed completion-to-completion intervals, not physical event durations.
+
+        Missing legacy timestamps and different sessions contribute no timing evidence.
+        The same learned similarity used for sensory prediction weights each interval.
+        """
+        evidence = []
+        previous = None
+        for row in self.unlabeled_observations:
+            if (previous and (previous['modality'], previous['reported_source']) == (modality, source)
+                    and (row['modality'], row['reported_source']) == tuple(target)
+                    and row['tick'] == previous['tick'] + 1
+                    and row.get('capture_session') is not None
+                    and row.get('capture_session') == previous.get('capture_session')
+                    and row.get('capture_elapsed') is not None
+                    and previous.get('capture_elapsed') is not None):
+                weight = self.sensory_similarity(features, previous['features'], stream=modality + ':' + source)
+                if weight > 0:
+                    evidence.append({'seconds': row['capture_elapsed'] - previous['capture_elapsed'],
+                                     'weight': weight, 'features': sorted(set(row['features'])),
+                                     'event_id': row['event_id']})
+            previous = row
+        return evidence
+
+    def sensory_timed_forecast(self, features, modality, source, target):
+        """Empirical joint forecast of next capture features and elapsed interval.
+
+        Intervals describe sampling, not physical event times. No timing evidence
+        means no forecast; retain individual alternatives and their provenance.
+        """
+        rows = self.sensory_interval_evidence(features, modality, source, target)
+        total = sum(r['weight'] for r in rows)
+        return {'support': total, 'alternatives': [dict(r, probability=r['weight']/total)
+                for r in rows] if total else []}
+
+    def passive_feature_forecast(self, features, modality, source):
+        """Soft next-observation alternatives from earlier adjacent encounters.
+
+        No cluster cutoff or label is used. This is associative prediction,
+        not a causal model. Support is fractional similarity mass.
+        """
+        stream = modality + ":" + source
+        votes = defaultdict(float)
+        previous = None
+        for row in self.unlabeled_observations:
+            if row["modality"] != modality or row["reported_source"] != source:
+                previous = None
+                continue
+            if previous is not None and previous["tick"] + 1 == row["tick"] and previous.get("capture_session") == row.get("capture_session"):
+                weight = self.sensory_similarity(features, previous["features"], stream=stream)
+                if weight > 0:
+                    votes[tuple(sorted(set(row["features"])))] += weight
+            previous = row
+        total = sum(votes.values())
+        return {"support": total, "alternatives": [
+            {"features": list(key), "probability": weight / total}
+            for key, weight in sorted(votes.items())]} if total else {"support": 0.0, "alternatives": []}
+
+    def _learn_passive_transition(self, record):
+        key = record["modality"] + ":" + record["reported_source"]
+        model = self.passive_prediction.setdefault(key, {
+            "last": None, "transitions": {}, "attempts": 0, "hits": 0})
+        previous = model["last"]
+        actual = record["cluster_id"]
+        # Only adjacent experiences: do not bridge actions, labels or other streams.
+        if previous and previous["tick"] + 1 == record["tick"] and previous.get("capture_session") == record.get("capture_session"):
+            counts = model["transitions"].setdefault(previous["cluster_id"], {})
+            highest = max(counts.values(), default=0)
+            leaders = [k for k, v in counts.items() if v == highest]
+            predicted = leaders[0] if len(leaders) == 1 else None
+            record["prediction"] = {"previous_event_id": previous["event_id"],
+                "predicted_cluster": predicted, "actual_cluster": actual,
+                "correct": predicted == actual if predicted is not None else None,
+                "prior_support": highest}
+            if predicted is not None:
+                model["attempts"] += 1
+                model["hits"] += int(predicted == actual)
+            counts[actual] = counts.get(actual, 0) + 1
+        model["last"] = {k: record[k] for k in ("tick", "event_id", "cluster_id", "capture_session") if k in record}
+
+    def observe_unlabeled(self, signal, *, event_id, modality, source, capture_session=None, capture_elapsed=None):
+        """Passive sensory encounter: no invented action, reward or word."""
+        self._require_valid_learning_state()
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise ValueError("event_id required")
+        if modality not in ("vision", "audio", "multimodal") or source not in ("camera", "microphone", "external_sensor"):
+            raise ValueError("invalid modality or source")
+        if not isinstance(signal, (list, tuple)) or not signal or not all(isinstance(v, str) and v.strip() for v in signal):
+            raise ValueError("invalid features")
+        event_id = event_id.strip()
+        if capture_session is not None and (not isinstance(capture_session, str) or not capture_session.strip() or (modality, source) not in {('vision', 'camera'), ('audio', 'microphone')}):
+            raise ValueError("invalid capture session")
+        if capture_elapsed is not None:
+            import math
+            if (capture_session is None or isinstance(capture_elapsed, bool)
+                    or not isinstance(capture_elapsed, (int, float))
+                    or not math.isfinite(capture_elapsed) or capture_elapsed < 0):
+                raise ValueError("invalid capture elapsed time")
+        identity = ["unlabeled", list(signal), modality, source]
+        if capture_session is not None:
+            identity.append(capture_session)
+        if capture_elapsed is not None:
+            identity.append(capture_elapsed)
+        fingerprint = hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode()).hexdigest()
+        hit = self._ledger_lookup(event_id)
+        if hit is not None or event_id in self.observed_event_ids:
+            old = hit[1] if hit else self.observed_event_fingerprints.get(event_id)
+            if old and old != fingerprint:
+                self.last_replay_conflict = {"event_id": event_id, "reason": "conflicting_observation_or_provenance"}
+            return False
+        if capture_elapsed is not None:
+            prior = next((r for r in reversed(self.unlabeled_observations)
+                          if r.get('capture_session') == capture_session), None)
+            if prior and prior.get('capture_elapsed') is not None and capture_elapsed < prior['capture_elapsed']:
+                raise ValueError("capture clock moved backwards")
+        features = set(signal)
+        # Reuse a stable episodic anchor only for identical observations.
+        # Graded learned relations remain available without asserting identity.
+        cluster = self._matching_passive_cluster(signal, modality, source) or event_id
+        record = {"event_id": event_id, "tick": self.lived + 1, "features": list(signal),
+                  "modality": modality, "reported_source": source, "cluster_id": cluster,
+                  "label_source": None, "capture_session": capture_session}
+        if capture_elapsed is not None:
+            record["capture_elapsed"] = capture_elapsed
+        self._ledger_record(event_id, fingerprint)
+        if self._event_ledger_path is None:
+            self.observed_event_ids.append(event_id)
+            self.observed_event_fingerprints[event_id] = fingerprint
+        # Score the forecast before learning this encounter or its transition.
+        previous = self.unlabeled_observations[-1] if self.unlabeled_observations else None
+        if (previous and previous["tick"] + 1 == record["tick"]
+                and previous.get("capture_session") == capture_session
+                and previous["modality"] == modality and previous["reported_source"] == source):
+            pending = self.pending_sensory_forecast
+            forecast = pending.get("forecast", {}) if (
+                pending.get("event_id") == previous["event_id"]
+                and pending.get("target_tick") == record["tick"]
+                and pending.get("modality") == modality
+                and pending.get("source") == source) else {}
+            if forecast.get("alternatives"):
+                actual = sorted(features)
+                probability = next((a["probability"] for a in forecast["alternatives"]
+                                    if a["features"] == actual), 0.0)
+                record["feature_prediction"] = {**forecast, "actual": actual,
+                    "actual_probability": probability, "previous_event_id": previous["event_id"],
+                    "issued_tick": pending["target_tick"] - 1}
+        stream = modality + ':' + source
+        if (modality, source) in {('vision', 'camera'), ('audio', 'microphone')}:
+            previous_stream = self._previous_attention_observation(modality, source, record['tick'], capture_session)
+            issued = self.pending_attention_forecasts.get(stream, {})
+            if previous_stream and issued.get('event_id') == previous_stream['event_id']:
+                forecast = issued['forecast']
+                if forecast['alternatives']:
+                    actual = sorted(features)
+                    record['attention_prediction'] = {**forecast, 'actual': actual,
+                        'actual_probability': next((a['probability'] for a in forecast['alternatives'] if a['features'] == actual), 0.0),
+                        'issued_tick': issued['issued_tick'], 'previous_event_id': issued['event_id']}
+        cross = self.pending_cross_forecast
+        if (previous and previous.get('capture_session') == capture_session and cross.get('event_id') == previous['event_id']
+                and cross.get('target_tick') == record['tick']
+                and cross.get('target') == [modality, source]):
+            forecast = cross['forecast']
+            if forecast['alternatives']:
+                actual = sorted(features)
+                record['cross_prediction'] = {**forecast, 'actual': actual,
+                    'actual_probability': next((a['probability'] for a in forecast['alternatives'] if a['features'] == actual), 0.0),
+                    'previous_event_id': previous['event_id'], 'issued_tick': record['tick'] - 1}
+        # Evaluate only a forecast issued before this capture, within its session.
+        if (previous and capture_session is not None and capture_elapsed is not None
+                and previous.get('capture_session') == capture_session
+                and previous.get('capture_elapsed') is not None
+                and previous['tick'] + 1 == record['tick']):
+            pending = self.pending_sensory_forecast
+            timed = pending.get('timed', {}).get(stream, {})
+            if (pending.get('event_id') == previous['event_id']
+                    and pending.get('target_tick') == record['tick'] and timed.get('alternatives')):
+                actual_seconds = capture_elapsed - previous['capture_elapsed']
+                actual = sorted(features)
+                alternatives = timed['alternatives']
+                # Expected absolute timing error, normalized by observed scale.
+                matching = [a for a in alternatives if a['features'] == actual]
+                # A known outcome has its own interval distribution. Unknown
+                # outcomes retain the marginal timing error as diagnostic evidence.
+                timing_rows = matching or alternatives
+                mass = sum(a['probability'] for a in timing_rows)
+                error = sum(a['probability'] * abs(a['seconds'] - actual_seconds)
+                            / max(a['seconds'], actual_seconds, 1e-12) for a in timing_rows) / mass
+                record['timed_prediction'] = {**timed, 'actual_seconds': actual_seconds,
+                    'actual': actual, 'actual_probability': sum(a['probability'] for a in alternatives
+                    if a['features'] == actual), 'timing_error': error,
+                    'previous_event_id': previous['event_id'], 'issued_tick': previous['tick']}
+        # Evaluate graded outcome resemblance using only the representation
+        # available before learning this encounter. Keep exact probability
+        # separately: resemblance is not probability of the observed event.
+        for key in ('feature_prediction', 'attention_prediction', 'cross_prediction'):
+            evaluation = record.get(key)
+            if evaluation is not None:
+                evaluation['representation_match'] = sum(
+                    a['probability'] * self.sensory_similarity(features, a['features'], stream=stream,
+                        contexts=evaluation.get('issued_contexts'))
+                    for a in evaluation['alternatives'])
+                evaluation['representation_basis'] = ('issuance' if 'issued_contexts' in evaluation else 'legacy_pre_observation')
+                evaluation.pop('issued_contexts', None)
+        # Retrieve language associations before this observation changes the representation.
+        # These are hypotheses from human annotations, never observed speech.
+        record["word_hypotheses_at_observation"] = self.reported_language_evidence(signal, modality, source)
+        self._learn_passive_transition(record)
+        self._learn_sensory_context(signal, stream=modality + ":" + source)
+        self.unlabeled_observations.append(record)
+        self.lived += 1
+        # Issue the next forecast now, before the next observation exists.
+        self.pending_sensory_forecast = {
+            "event_id": event_id, "target_tick": self.lived + 1,
+            "modality": modality, "source": source,
+            "forecast": self._freeze_sensory_forecast(self.passive_feature_forecast(signal, modality, source), stream)}
+        if (modality, source) in {('vision', 'camera'), ('audio', 'microphone')}:
+            self.pending_attention_forecasts[stream] = {'event_id': event_id, 'issued_tick': self.lived,
+                'forecast': self._freeze_sensory_forecast(self.attention_stream_forecast(signal, modality, source), stream)}
+        if capture_session is not None and capture_elapsed is not None:
+            self.pending_sensory_forecast['timed'] = {
+                m + ':' + src: self.sensory_timed_forecast(signal, modality, source, (m, src))
+                for m, src in (('vision', 'camera'), ('audio', 'microphone'))}
+        self.pending_cross_forecast = {}
+        devices = {('vision', 'camera'), ('audio', 'microphone')}
+        if (modality, source) in devices:
+            target = next(iter(devices - {(modality, source)}))
+            self.pending_cross_forecast = {'event_id': event_id, 'target_tick': self.lived + 1,
+                'target': list(target), 'capture_session': capture_session, 'forecast': self._freeze_sensory_forecast(self.cross_sensory_forecast(signal, modality, source, target), ':'.join(target))}
+        self.episodes.append({**record, "source": "externally_reported_sensor", "action": None,
+                              "object": None, "heard_word": None, "after": list(signal), "reward": 0.0})
+        return True
+
+    def reported_language_evidence(self, features, modality, source):
+        """Retain graded, source-specific annotation evidence without a known-word cutoff."""
+        stream = modality + ":" + source
+        groups = defaultdict(lambda: defaultdict(list))
+        seen = set()
+        for row in self.labeled_observations:
+            if row.get("superseded_by") or row.get("modality") != modality or row.get("reported_source") != source:
+                continue
+            event_id = row.get("event_id")
+            if not event_id or event_id in seen:
+                continue
+            seen.add(event_id)
+            weight = self.sensory_similarity(features, row["features"], stream=stream)
+            if weight > 0:
+                groups[row["lang"]][row["word"]].append({"event_id": event_id, "similarity": weight})
+        result = {}
+        for lang, words in groups.items():
+            support = {word: sum(e["similarity"] for e in rows) for word, rows in words.items()}
+            total = sum(support.values())
+            result[lang] = {"support": total, "candidates": [
+                {"word": word, "relative_weight": support[word] / total, "evidence": words[word]}
+                for word in sorted(words)], "basis": "human_annotation_not_observed_speech"}
+        return result
+
+    def reported_word_hypotheses(self, features, modality, source, lang="ko"):
+        """Retrieve soft annotation evidence using learned sensor context, not simulator knowledge."""
+        stream = modality + ":" + source
+        votes = defaultdict(float)
+        for row in self.labeled_observations:
+            if row.get("superseded_by") or row.get("lang") != lang:
+                continue
+            if row.get("modality") != modality or row.get("reported_source") != source:
+                continue
+            votes[row["word"]] += self.sensory_similarity(features, row["features"], stream=stream)
+        total = sum(votes.values())
+        return {word: weight / total for word, weight in votes.items() if weight > 0} if total else {}
+
+    def sensory_cluster_labels(self, cluster_id, lang="ko"):
+        """Evidence from distinct, active human annotations, not inferred truth."""
+        evidence = {}
+        for row in self.labeled_observations:
+            if row.get("superseded_by") or row.get("lang") != lang:
+                continue
+            if row.get("cluster_id") != cluster_id:
+                continue
+            evidence.setdefault((row["object"], row["word"]), set()).add(row["event_id"])
+        candidates = [{"object": obj, "word": word, "event_ids": sorted(ids),
+                       "count": len(ids)} for (obj, word), ids in sorted(evidence.items())]
+        return {"cluster_id": cluster_id, "lang": lang, "candidates": candidates,
+                "status": "unknown" if not candidates else "ambiguous" if len(candidates) > 1
+                else "supported" if candidates[0]["count"] >= 2 else "tentative"}
+
+    def passive_relation_evidence(self, signal, modality, source):
+        """Graded, revisable relations to earlier encounters, not identity claims."""
+        stream = modality + ":" + source
+        return [{"event_id": row["event_id"], "cluster_id": row["cluster_id"],
+                 "similarity": self.sensory_similarity(signal, row["features"], stream=stream)}
+                for row in self.unlabeled_observations
+                if row["modality"] == modality and row["reported_source"] == source]
+
+    def _matching_passive_cluster(self, signal, modality, source):
+        # Legacy cluster IDs are retained as historical anchors. Never merge
+        # distinct feature sets solely because of a developer-selected cutoff.
+        matches = {row["cluster_id"] for row in self.unlabeled_observations
+                   if row["modality"] == modality and row["reported_source"] == source
+                   and set(row["features"]) == set(signal)}
+        return next(iter(matches)) if len(matches) == 1 else None
+
+    def observe_labeled(self, signal, obj, word, lang="ko", *, event_id, modality="vision", source="external_sensor", request_id=None):
+        """Record one labeled sensory encounter from an external adapter.
+
+        The caller supplies both the sensor features and a human annotation.
+        The source is *reported by the caller*, not independently authenticated.
+        Replaying the same event_id never adds a second learning encounter.
+        This is distinct from synthetic World.step() and from text-only teach().
+        """
+        self._require_valid_learning_state()
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise ValueError("event_id is required for deduplication")
+        if modality not in ("vision", "audio", "multimodal"):
+            raise ValueError("unsupported sensory modality")
+        if source not in ("external_sensor", "camera", "microphone"):
+            raise ValueError("unsupported reported sensor source")
+        if not isinstance(signal, (list, tuple)) or not signal or not all(
+                isinstance(v, str) and v.strip() for v in signal):
+            raise ValueError("signal must contain nonempty feature strings")
+        if not isinstance(obj, str) or not obj.strip() or not isinstance(word, str) or not word.strip():
+            raise ValueError("object and word must be nonempty")
+        if not isinstance(lang, str) or not lang.strip():
+            raise ValueError("language must be nonempty")
+        event_id = event_id.strip()
+        fingerprint = self._observation_fingerprint(signal, obj, word, lang, modality, source)
+        if (event_id in self.observed_event_ids or self._ledger_lookup(event_id) is not None
+                    or any(e.get("event_id") == event_id for e in self.labeled_observations)):
+            # Replayed events must not silently change their provenance or label.
+            # The bounded detail history may have evicted this ID; in that case
+            # retain the safe deduplication decision without claiming equality.
+            prior = next((e for e in self.labeled_observations
+                          if e.get("event_id") == event_id), None)
+            ledger_hit = self._ledger_lookup(event_id)
+            old_fingerprint = (ledger_hit[1] if ledger_hit else None) or self.observed_event_fingerprints.get(event_id)
+            if (old_fingerprint is not None and old_fingerprint != fingerprint) or (prior is not None and (
+                prior.get("features") != list(signal) or
+                prior.get("object") != obj.strip() or
+                prior.get("word") != word.strip() or
+                prior.get("lang") != lang.strip() or
+                prior.get("modality") != modality or
+                prior.get("reported_source") != source
+            )):
+                self.last_replay_conflict = {"event_id": event_id, "reason": "conflicting_observation_or_provenance"}
+            return False
+        pending = None
+        if request_id is not None:
+            pending = self.reobservation_requests.get(request_id)
+            if pending is None or pending["status"] != "pending":
+                raise ValueError("request must be pending")
+            if pending["modality"] != modality or pending["lang"] != lang:
+                raise ValueError("observation modality/language mismatch")
+        obj, word, lang = obj.strip(), word.strip(), lang.strip()
+        # Evaluate recognition strictly against earlier events, before this label is learned.
+        prior_recognition = self.recognize_features(signal, modality=modality, lang=lang)
+        ambiguity_request = (self.request_disambiguation(signal, modality=modality, lang=lang)
+                             if prior_recognition is None else None)
+        # Observe before associating the annotation with the sensed object.
+        cluster_id = self._matching_passive_cluster(signal, modality, source)
+        self.lived += 1
+        self.episodes.append({"tick": self.lived, "action": None, "before": None,
+                              "after": list(signal), "reward": 0.0,
+                              "vision": None, "audio": None, "cluster_id": cluster_id})
+        episode = self.episodes[-1]
+        episode.update({"source": "externally_reported_sensor", "reported_source": source,
+                        "modality": modality, "object": obj, "heard_word": word,
+                        "heard_lang": lang, "label_source": "human_annotation",
+                        "event_id": event_id,
+                        "recognition_before_label": prior_recognition,
+                        "disambiguation_request_before_label": ambiguity_request,
+                        "recognition_correct": (prior_recognition["object"] == obj and
+                                                prior_recognition["word"] == word)
+                                               if prior_recognition else None})
+        self._learn_sensory_context(signal, stream=modality + ":" + source)
+        self.word_link[obj][lang][word] += 1
+        self.labeled_observations.append({"event_id": event_id, "tick": self.lived,
+            "object": obj, "word": word, "lang": lang, "modality": modality,
+            "reported_source": source, "label_source": "human_annotation",
+            "features": list(signal), "cluster_id": cluster_id})
+        self._ledger_record(event_id, fingerprint)
+        if self._event_ledger_path is None:
+            self.observed_event_ids.append(event_id)
+            self.observed_event_fingerprints[event_id] = fingerprint
+        if len(self.labeled_observations) > 5000:
+            del self.labeled_observations[:-5000]
+        self.words_known = self._count_known()
+        if pending is not None:
+            pending["status"] = "observed"
+            pending["observation_event_id"] = event_id
+            episode["reobservation_request_id"] = request_id
+            # The new observation may contradict an earlier annotation.
+            # Preserve both events; never silently rewrite a human label.
+            pending["correction_proposals"] = self.propose_label_corrections(event_id)
+        # A reported sensor signal is not independently verified camera/mic input.
+        return True
+
+    def propose_label_corrections(self, supporting_event_id):
+        """Suggest conflicting earlier labels; never change learning without approval.
+
+        Only independently recorded, active events with exactly matching sensory
+        features, modality and language are eligible. A proposal is not truth.
+        """
+        if not isinstance(supporting_event_id, str) or not supporting_event_id:
+            raise ValueError("supporting event_id required")
+        by_id = {e.get("event_id"): e for e in self.labeled_observations}
+        supporting = by_id.get(supporting_event_id)
+        if supporting is None or supporting.get("superseded_by"):
+            return []
+        features = set(supporting.get("features", ()))
+        if not features:
+            return []
+        proposals = []
+        for old in self.labeled_observations:
+            if old.get("event_id") == supporting_event_id or old.get("superseded_by"):
+                continue
+            if (old.get("modality") != supporting.get("modality") or
+                    old.get("lang") != supporting.get("lang") or
+                    set(old.get("features", ())) != features):
+                continue
+            if (old.get("object"), old.get("word")) == (supporting.get("object"), supporting.get("word")):
+                continue
+            proposals.append({"mistaken_event_id": old["event_id"],
+                              "supporting_event_id": supporting_event_id,
+                              "previous_label": {"object": old["object"], "word": old["word"]},
+                              "new_label": {"object": supporting["object"], "word": supporting["word"]},
+                              "status": "requires_review",
+                              "basis": "conflicting_independent_human_annotations"})
+        return proposals
+
+    def review_correction_proposal(self, request_id, mistaken_event_id, supporting_event_id, *, approve):
+        """Explicitly accept/reject a persisted reobservation proposal.
+
+        A rejection is an audit decision, not a new sensory encounter. Approval
+        delegates to the existing guarded correction path; never self-approves.
+        """
+        if type(approve) is not bool:
+            raise ValueError("approve must be a boolean")
+        request = self.reobservation_requests.get(request_id)
+        if not isinstance(request, dict) or request.get("status") != "observed":
+            raise ValueError("completed reobservation request required")
+        proposals = request.get("correction_proposals", [])
+        matches = [p for p in proposals if p.get("mistaken_event_id") == mistaken_event_id
+                   and p.get("supporting_event_id") == supporting_event_id]
+        if len(matches) != 1:
+            raise ValueError("proposal not found or ambiguous")
+        proposal = matches[0]
+        if proposal.get("status") != "requires_review":
+            return False
+        if approve:
+            if not self.correct_observation_label(mistaken_event_id, supporting_event_id):
+                raise ValueError("correction already applied")
+            proposal["status"] = "approved"
+        else:
+            proposal["status"] = "rejected"
+        proposal["review_tick"] = self.lived
+        return True
+
+    def correct_observation_label(self, mistaken_event_id, supporting_event_id):
+        """Supersede one human label only with a *different* observed event.
+
+        Both encounters remain in the audit history. No sensory event is
+        fabricated; correction does not create an extra learning encounter.
+        This is evidence-based bookkeeping, not proof the new label is true.
+        """
+        if not isinstance(mistaken_event_id, str) or not isinstance(supporting_event_id, str):
+            raise ValueError("two event identifiers required")
+        if not mistaken_event_id or not supporting_event_id or mistaken_event_id == supporting_event_id:
+            raise ValueError("independent supporting event required")
+        by_id = {e.get("event_id"): e for e in self.labeled_observations}
+        old, new = by_id.get(mistaken_event_id), by_id.get(supporting_event_id)
+        if old is None or new is None:
+            raise ValueError("both events must still be available in observation history")
+        if old.get("superseded_by"):
+            if old["superseded_by"] == supporting_event_id:
+                return False
+            raise ValueError("event already superseded")
+        if new.get("superseded_by"):
+            raise ValueError("supporting event is superseded")
+        if old.get("modality") != new.get("modality") or old.get("lang") != new.get("lang"):
+            raise ValueError("modality/language mismatch")
+        if old.get("object") == new.get("object") and old.get("word") == new.get("word"):
+            raise ValueError("no conflicting label to correct")
+        old_features, new_features = set(old.get("features", ())), set(new.get("features", ()))
+        if not old_features or old_features != new_features:
+            raise ValueError("correction requires matching sensory features")
+        old["superseded_by"] = supporting_event_id
+        self.label_corrections.append({"mistaken_event_id": mistaken_event_id,
+                                       "supporting_event_id": supporting_event_id,
+                                       "tick": self.lived,
+                                       "basis": "independent_human_labeled_observation"})
+        obj, lang, word = old["object"], old["lang"], old["word"]
+        if self.word_link[obj][lang][word] > 0:
+            self.word_link[obj][lang][word] -= 1
+        self.words_known = self._count_known()
+        return True
+
     def hear_and_react(self, word):
         self.lock.acquire()
         try:
@@ -1350,7 +3323,7 @@ class Baby:
     def pursue_goals(self, depth=2):
         self.lock.acquire()
         try:
-            return self._pursue_goals(depth=2)
+            return self._pursue_goals(depth=depth)
         finally:
             self.lock.release()
     def _pursue_goals(self, depth=2):
@@ -1365,7 +3338,7 @@ class Baby:
     def explore_curiosity(self, max_items=3, depth=1):
         self.lock.acquire()
         try:
-            return self._explore_curiosity(max_items=3, depth=1)
+            return self._explore_curiosity(max_items=max_items, depth=depth)
         finally:
             self.lock.release()
     def _explore_curiosity(self, max_items=3, depth=1):
@@ -1385,11 +3358,11 @@ class Baby:
             for thing in frontier:
                 if thing in self.explored:
                     continue
-                self.explored.add(thing)
                 info = self._search_and_learn(thing)
                 if info and info.get("error"):
                     last_error = info["error"]      # 왜 안 됐는지 기억
                 if info and (info.get("summary") or info.get("links") or info.get("langs")):
+                    self.explored.add(thing)
                     learned.append((thing, info))
                     self.curiosity.pop(thing, None)
                     # 호기심으로 배운 단어를 환경에 추가한다 → 이후 살아갈 때
@@ -1457,8 +3430,6 @@ class Baby:
 
     def _already_know(self, word):
         """이 단어를 이미 아는가(환경 사물이거나 단어로 연결됨)."""
-        if word in self.world.objects:
-            return True
         for obj, langs in self.word_link.items():
             for lang, words in langs.items():
                 if word in words:
@@ -1632,14 +3603,12 @@ class Baby:
 
     def my_translations(self, obj):
         """(14) 번역을 미리 잇지 않는다 — 두 언어 다 '확실히 겪은' 이름만 스스로 잇는다."""
-        out={}
-        for lg,words in (self.word_link.get(obj) or {}).items():
-            best=None; bc=0
-            for w,c in words.items():
-                if c>bc: best,bc=w,c
-            if best and bc>=self.KNOW_THRESHOLD: out[lg]=best
-        # 한 언어만 알면 그건 그냥 이름 — 두 언어 다 겪었을 때만 스스로 잇는다
-        return out if len(out)>=2 else {}
+        candidates = defaultdict(set)
+        for row in self.grounded_object_evidence().get(obj, {}).values():
+            candidates[row["lang"]].add(row["word"])
+        # Legacy scalar API abstains on ambiguity; no frequency winner.
+        out = {lang: next(iter(words)) for lang, words in candidates.items() if len(words) == 1}
+        return out if len(out) >= 2 else {}
 
     def _j(self, w, with_batchim, without):
         """받침 있으면 앞엣것, 없으면 뒤엣것을 붙인다(간단 조사)."""
@@ -1853,7 +3822,7 @@ class Baby:
             for wd in list(getattr(self,"isa",{}).keys())[:30]:
                 if self.concept_of(wd).get("추상") is True: abstracts.append(wd)
         except Exception: pass
-        return {"확실": known,
+        return {"확실": 0, "감각근거_후보": known,
                 "배우는중": max(0,len(self.word_link)-known),
                 "궁금": len(getattr(self,"curiosity",{}) or {}),
                 "의심": len(getattr(self,"doubts",{}) or {}),
@@ -2159,14 +4128,22 @@ class Baby:
         if not got:
             # 못 배웠어도 에러가 있으면 그건 돌려준다(왜 안 됐는지 화면에 보이게)
             return result if result.get("error") else None
-        # 환경에 새 사물로 추가 + 학습
+        # 검색 결과는 간접 정보다. 직접 경험으로 반복 학습한 것처럼
+        # word_link를 증가시키지 않는다. 사전/환경 후보만 등록한다.
         obj = thing
         self.world.add_object(obj, thing, "ko")
-        self.teach(obj, thing, "ko", times=5)
         for code, w in result["langs"].items():
             self.world.add_object(obj, w, code)
             self.world.enable_lang(code)
-            self.teach(obj, w, code, times=4)
+        # 검색·번역·내장 샘플의 출처를 별도로 보존한다.
+        if not hasattr(self, "indirect_knowledge"):
+            self.indirect_knowledge = {}
+        self.indirect_knowledge[thing] = {
+            "source": result.get("source") or ("translation" if result["langs"] else "unknown"),
+            "summary": result.get("summary"),
+            "langs": dict(result["langs"]),
+            "links": list(result["links"]),
+        }
         if obj not in self.world.nouns:
             self.world.nouns.append(obj)
         return result
@@ -2174,8 +4151,17 @@ class Baby:
     def live(self, steps, injected=None):
         with self.lock:
             evs=[]
+            durable = bool(getattr(self, "_ledger_identity", None))
             for n in range(steps):
-                evs.append(self.live_one(injected if n==0 else None))
+                try:
+                    evs.append(self.live_one(injected if n==0 else None))
+                    if durable:
+                        # Commit each completed experience, not only the batch.
+                        self._save_general_durable()
+                except BaseException:
+                    if durable:
+                        self._durable_failed = True
+                    raise
             self.save()
             return evs
 
@@ -2203,19 +4189,21 @@ class Baby:
             "sentences_heard":self.sentences_heard,
             "syntax_pairs":sum(len(words) for lang in self.syntax.values() for words in [lang] for t in words),
             "growth_curve":self.growth_curve[-120:],
+            "development_policy":"experience_coverage",
+            "legacy_reward_active":self.world.legacy_reward_enabled,
         }
 
     # ── 자동 저장 대상: 단순 dict 학습 상태들 ──
     # 새 능력을 만들면 여기에 이름만 추가하면 save/load가 자동 처리.
     # (손으로 나열하다 자꾸 빼먹던 문제를 근본 해결)
     _SIMPLE_STATE = [
-        "word_current", "word_history", "curiosity",
+        "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log",
+        "goal_log", "indirect_knowledge", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
-    def save(self):
+    def _memory_snapshot(self, checkpoint=None):
         def sig2s(t): return "~".join(t)        # 가변 길이 신호 → 문자열
         mem={}
         for key,nx in list(self.memory.items()):
@@ -2232,29 +4220,106 @@ class Baby:
               "lived":self.lived,"mood":self.mood,"mood_sum":self.mood_sum,
               "reward_sum":self.reward_sum,"reward_n":self.reward_n,
               "hist_tail":self.hist[-self.mem_len:] if self.hist else [],
+              "explored":sorted(self.explored),
+              "working_memory":list(self.working_memory),
+              "episodes":list(self.episodes),
+              "world_state":self._world_snapshot(),
               "memory":mem,"q":q,"qn":qn,
-              "last_signal":list(self.last_signal) if self.last_signal else None,
+              "last_signal":list(self.last_signal) if self.last_signal is not None else None,
               "growth_curve":self.growth_curve,
+              "last_action":self.last_action, "trace":list(self.trace),
+              "recent_reward":list(self.recent_reward),
+              "reward_bin_sum":self._bin_sum, "reward_bin_n":self._bin_n,
               "word_link":{o:{l:dict(w) for l,w in langs.items()} for o,langs in list(self.word_link.items())},
               "obj_attr":{o:dict(a) for o,a in list(self.obj_attr.items())},
               "syntax":{lg:{t:dict(n) for t,n in words.items()} for lg,words in list(self.syntax.items())},
+              "sentence_experiences": self.sentence_experiences,
+              "pair_experiences": self.pair_experiences,
               "syntax3":{lg:{",".join(roles):cnt for roles,cnt in d.items()} for lg,d in list(self.syntax3.items())},
               "role_words":{lg:{r:dict(w) for r,w in roles.items()} for lg,roles in list(self.role_words.items())},
               "sentences_heard":self.sentences_heard}
+        # Keep ledger path as an explicit setting, never overwrite external DB on save.
+        data["event_ledger_path"] = self._event_ledger_path
+        data["ledger_identity"] = getattr(self, "_ledger_identity", None)
+        (data["event_ledger_checkpoint_count"],
+         data["event_ledger_checkpoint_digest"]) = (self._ledger_checkpoint_snapshot() if checkpoint is None else checkpoint)
         # 자동 저장: 등록된 단순 상태들(빼먹지 않게)
         for name in self._SIMPLE_STATE:
             v = getattr(self, name, {})
             data[name] = dict(v) if isinstance(v, dict) else v
         # 자가진단: dict인데 저장 목록에 없는 '학습스러운' 속성 경고
         self._warn_unsaved(data)
-        with open(MEMORY_FILE,"w",encoding="utf-8") as f:
-            json.dump(data,f,ensure_ascii=False)
+        return data
+
+    def save(self):
+        self._require_valid_learning_state()
+        data = (self._save_general_durable() if getattr(self, "_ledger_identity", None)
+                else self._memory_snapshot())
+        # Atomic replacement prevents interrupted writes from truncating long-term memory.
+        import tempfile
+        directory = os.path.dirname(os.path.abspath(MEMORY_FILE))
+        fd, temp_path = tempfile.mkstemp(prefix=".baby-memory-", suffix=".tmp", dir=directory)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temp_path, MEMORY_FILE)
+            # A durable file fsync alone does not guarantee the directory entry
+            # survives a power failure on POSIX filesystems. Flush the rename.
+            if os.name == "posix":
+                flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                dir_fd = os.open(directory, flags)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+
+    def _world_snapshot(self):
+        w = self.world
+        return {
+            "i": w.i, "dir": w.dir,
+            "attention":w.attention, "contact":w.contact,
+            "noise":w.noise, "focus_object":w.focus_object,
+            "objects": w.objects, "obj_attr": w.obj_attr,
+            "active_langs": list(w.active_langs),
+            "vision_cache": {k: v for k, v in w.vision_cache.items() if v != "_pending"},
+            "sightings": w.sightings,
+            "vision_cache_sources":w.vision_cache_sources,
+            "audio_cache_sources":w.audio_cache_sources,
+            "audio_cache": w.audio_cache,
+            "last_object": w.last_object, "last_lang": w.last_lang,
+            "last_word": w.last_word, "last_attr": w.last_attr,
+            "last_vision_source": w.last_vision_source, "last_audio_source": w.last_audio_source,
+            "pending": w.pending,
+        }
+
+    def _restore_world(self, state):
+        if not isinstance(state, dict):
+            return
+        w = self.world
+        for key in ("objects", "obj_attr", "vision_cache", "sightings", "audio_cache", "vision_cache_sources", "audio_cache_sources"):
+            value = state.get(key)
+            if isinstance(value, dict):
+                getattr(w, key).update(value)
+        for key in ("i", "dir", "attention", "contact", "noise", "focus_object",
+                    "last_object", "last_lang", "last_word", "last_attr",
+                    "last_vision_source", "last_audio_source"):
+            if key in state:
+                setattr(w, key, state[key])
+        if isinstance(state.get("active_langs"), list):
+            w.active_langs = list(state["active_langs"])
+        if isinstance(state.get("pending"), list):
+            w.pending = state["pending"]
 
     def _warn_unsaved(self, data):
         """저장 안 된 학습 상태가 있으면 알려준다(까먹음 방지 안전장치)."""
         known = set(data.keys()) | {
             "memory","q","qn","trace","recent_reward","world","rng",
-            "working_memory","explored","hist","last_signal","growth_curve",
+            "working_memory","explored","hist","last_signal","growth_curve","episodes",
         }
         for attr, val in list(self.__dict__.items()):
             if attr in known or attr.startswith("_"):
@@ -2263,22 +4328,194 @@ class Baby:
             if isinstance(val, dict) and len(val) > 0:
                 print(f"[저장경고] '{attr}' 가 저장 목록에 없음 — _SIMPLE_STATE 에 추가 권장")
 
+    def _validate_event_ledger_snapshot(self, snapshot):
+        """Validate external replay ledger before mutating any learning state.
+
+        A mismatch must not partially restore memory or silently migrate IDs.
+        This detects divergence; it cannot recover an interrupted transition.
+        """
+        path = snapshot.get("event_ledger_path")
+        if not path:
+            return
+        if not isinstance(path, str) or not os.path.isfile(path):
+            raise FileNotFoundError("event ledger missing: " + str(path))
+        # Read through a temporary independent connection, without changing
+        # the active ledger path or touching in-memory learning structures.
+        with sqlite3.connect(__import__("pathlib").Path(path).as_uri() + "?mode=ro", uri=True, timeout=30) as conn:
+            # Pin the count and digest to one database generation. Without an
+            # explicit read transaction, concurrent inserts can produce a count
+            # from generation N and a digest from generation N+1.
+            conn.execute("BEGIN")
+            schema = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='events'").fetchone()
+            if schema is None:
+                raise RuntimeError("event ledger schema missing: " + path)
+            self._check_ledger_identity(conn, snapshot.get("ledger_identity"))
+            checkpoint = snapshot.get("event_ledger_checkpoint_count")
+            if checkpoint is not None:
+                actual_count = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+                if type(checkpoint) is not int or checkpoint != actual_count:
+                    raise RuntimeError("event ledger / learning snapshot mismatch: event count differs")
+            expected = snapshot.get("event_ledger_checkpoint_digest")
+            if expected is not None:
+                digest = hashlib.sha256()
+                for event_id, fingerprint in conn.execute(
+                        "SELECT event_id, fingerprint FROM events ORDER BY event_id"):
+                    for field in (event_id, fingerprint):
+                        payload = ("" if field is None else field).encode("utf-8")
+                        digest.update(len(payload).to_bytes(8, "big"))
+                        digest.update(payload)
+                        digest.update(b"\x01" if field is None else b"\x00")
+                if not isinstance(expected, str) or digest.hexdigest() != expected:
+                    raise RuntimeError("event ledger / learning snapshot mismatch: event content digest differs")
+
     def load(self):
         if not os.path.exists(MEMORY_FILE): return False
         with open(MEMORY_FILE,encoding="utf-8") as f: d=json.load(f)
+        return self._load_memory_snapshot(d)
+
+    def load_recovering(self):
+        """Startup recovery for a JSON memory paired with a durable event ledger.
+
+        A current JSON snapshot may contain newer non-sensor learning, so never
+        replace it with an older SQLite snapshot merely because one exists.
+        Recover a stale JSON only when its checkpoint is a verified insertion
+        prefix of the committed ledger. Keep the JSON untouched until save().
+        """
+        from pathlib import Path
+        default_ledger = Path(MEMORY_FILE).resolve().with_suffix('.events.sqlite3')
+        if not os.path.exists(MEMORY_FILE):
+            if not default_ledger.exists():
+                return False
+            # Only the canonical sibling is eligible for implicit recovery.
+            # Never start a blank learner over a damaged or unrelated ledger.
+            with sqlite3.connect(default_ledger.as_uri() + "?mode=ro", uri=True) as conn:
+                row = conn.execute("SELECT payload FROM learning_snapshot WHERE id=1").fetchone()
+                if row is None:
+                    raise RuntimeError("canonical ledger has no committed memory")
+                snapshot = json.loads(row[0])
+                identity = snapshot.get("ledger_identity")
+                if not isinstance(identity, str) or not identity:
+                    raise RuntimeError("canonical ledger has no identity")
+                self._check_ledger_identity(conn, identity)
+            if not self.load_durable_observation(default_ledger):
+                raise RuntimeError("canonical ledger recovery failed")
+            self._startup_recovered = True
+            return True
+        raw = Path(MEMORY_FILE).read_bytes()
+        data = json.loads(raw)
+        path = data.get("event_ledger_path")
+        if not path:
+            if default_ledger.exists():
+                from contextlib import closing
+                with closing(sqlite3.connect(default_ledger.as_uri() + "?mode=ro", uri=True)) as conn:
+                    conn.execute("BEGIN")
+                    table = conn.execute("SELECT 1 FROM sqlite_master WHERE name='initialization_origin' AND type='table'").fetchone()
+                    origin = conn.execute("SELECT digest, snapshot_digest FROM initialization_origin").fetchall() if table else []
+                    row = conn.execute("SELECT payload FROM learning_snapshot WHERE id=1").fetchone() if origin else None
+                    if not row or origin != [(hashlib.sha256(raw).hexdigest(), hashlib.sha256(row[0].encode("utf-8")).hexdigest())]:
+                        raise RuntimeError("unlinked canonical ledger exists; explicit recovery required before learning")
+                    snapshot = json.loads(row[0])
+                    identity = snapshot.get("ledger_identity")
+                    if not identity or snapshot.get("event_ledger_path") != str(default_ledger):
+                        raise RuntimeError("invalid initialization identity or path")
+                    self._check_ledger_identity(conn, identity)
+                result = self._load_memory_snapshot(snapshot)
+                self._durable_snapshot_token = hashlib.sha256(row[0].encode("utf-8")).hexdigest()
+                self._startup_recovered = True
+                return result
+            return self._load_memory_snapshot(data)
+        from pathlib import Path
+        from contextlib import closing
+        with closing(sqlite3.connect(Path(path).as_uri() + "?mode=ro", uri=True, timeout=30)) as conn:
+            conn.execute("BEGIN")
+            if not data.get("ledger_identity") and conn.execute("SELECT 1 FROM sqlite_master WHERE name='migration_origin'").fetchone():
+                origin = conn.execute("SELECT digest, snapshot_digest FROM migration_origin").fetchall()
+                migrated = conn.execute("SELECT payload FROM learning_snapshot WHERE id=1").fetchone()
+                if not migrated or origin != [(hashlib.sha256(raw).hexdigest(), hashlib.sha256(migrated[0].encode("utf-8")).hexdigest())]:
+                    raise RuntimeError("legacy migration origin mismatch")
+                upgraded = json.loads(migrated[0])
+                if upgraded.get("event_ledger_path") != path or not upgraded.get("ledger_identity"):
+                    raise RuntimeError("invalid migrated snapshot")
+                self._check_ledger_identity(conn, upgraded["ledger_identity"])
+                result = self._load_memory_snapshot(upgraded)
+                self._durable_snapshot_token = hashlib.sha256(migrated[0].encode("utf-8")).hexdigest()
+                self._startup_recovered = True
+                return result
+            self._check_ledger_identity(conn, data.get("ledger_identity"))
+            table = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='learning_snapshot'").fetchone()
+            row = conn.execute("SELECT payload FROM learning_snapshot WHERE id=1").fetchone() if table else None
+            current = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+            old = data.get("event_ledger_checkpoint_count")
+            ancestry = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='snapshot_ancestry'").fetchone()
+            known_ancestor = (row is not None and ancestry and data.get("ledger_identity") and
+                              conn.execute("SELECT 1 FROM snapshot_ancestry WHERE digest=?", (self._snapshot_digest(raw),)).fetchone())
+            if known_ancestor and self._snapshot_digest(raw) != self._snapshot_digest(row[0]):
+                committed = json.loads(row[0])
+                if committed.get("ledger_identity") != data.get("ledger_identity") or committed.get("event_ledger_path") != path:
+                    raise RuntimeError("durable recovery snapshot identity mismatch")
+                data = committed
+                recovered = True
+            elif row is not None and type(old) is int and 0 <= old < current:
+                # Prove that the older JSON belongs to this ledger, rather than
+                # accepting an unrelated database with a larger event count.
+                digest = hashlib.sha256()
+                for eid, fp in conn.execute("SELECT event_id, fingerprint FROM (SELECT event_id, fingerprint FROM events ORDER BY rowid LIMIT ?) ORDER BY event_id", (old,)):
+                    for field in (eid, fp):
+                        payload = ("" if field is None else field).encode("utf-8")
+                        digest.update(len(payload).to_bytes(8, "big"))
+                        digest.update(payload)
+                        digest.update(b"\x01" if field is None else b"\x00")
+                if digest.hexdigest() != data.get("event_ledger_checkpoint_digest"):
+                    raise RuntimeError("cannot prove stale JSON ledger ancestry")
+                committed = json.loads(row[0])
+                if committed.get("ledger_identity") != data.get("ledger_identity") or committed.get("event_ledger_path") != path or committed.get("event_ledger_checkpoint_count") != current:
+                    raise RuntimeError("durable recovery snapshot does not match ledger")
+                data = committed
+                recovered = True
+            else:
+                recovered = False
+        # Existing validation checks the complete ledger digest before mutation.
+        if row is not None:
+            committed = json.loads(row[0])
+            if (committed.get("ledger_identity") != data.get("ledger_identity") or committed.get("event_ledger_path") != path or
+                committed.get("event_ledger_checkpoint_count") != data.get("event_ledger_checkpoint_count") or
+                committed.get("event_ledger_checkpoint_digest") != data.get("event_ledger_checkpoint_digest")):
+                # Ordinary event writers may have advanced the ledger; do not
+                # authorize a durable writer against an inconsistent snapshot.
+                raise RuntimeError("durable snapshot / JSON checkpoint mismatch")
+        result = self._load_memory_snapshot(data)
+        if row is not None:
+            self._durable_snapshot_token = hashlib.sha256(row[0].encode("utf-8")).hexdigest()
+        self._startup_recovered = recovered
+        return result
+
+    def _load_memory_snapshot(self, d):
+        self._validate_event_ledger_snapshot(d)
         self.mem_len=d.get("mem_len",self.mem_len)
         self.hits=d.get("hits",0); self.chances=d.get("chances",0)
         self.lived=d.get("lived",0)
         self.mood=d.get("mood",0.0); self.mood_sum=d.get("mood_sum",0.0)
         self.reward_sum=d.get("reward_sum",0.0); self.reward_n=d.get("reward_n",0)
         self.hist=[tuple(x) for x in d.get("hist_tail",[])]
-        ls=d.get("last_signal"); self.last_signal=tuple(ls) if ls else None
+        self.explored=set(d.get("explored",[]))
+        self.episodes=deque(d.get("episodes",[])[-5000:], maxlen=5000)
+        self._restore_world(d.get("world_state", {}))
+        if isinstance(d.get("working_memory"), list):
+            self.working_memory.clear()
+            self.working_memory.extend(d["working_memory"])
+        ls=d.get("last_signal"); self.last_signal=tuple(ls) if ls is not None else None
         self.growth_curve=d.get("growth_curve",[])
+        self.last_action=d.get("last_action")
+        self.trace.clear()
+        self.trace.extend((tuple(sig), action) for sig, action in d.get("trace", []))
+        self.recent_reward.clear()
+        self.recent_reward.extend(d.get("recent_reward", []))
+        self._bin_sum=d.get("reward_bin_sum", 0.0)
+        self._bin_n=d.get("reward_bin_n", 0)
         self.word_link=defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
         for o,langs in d.get("word_link",{}).items():
             for l,w in langs.items():
                 for wd,c in w.items(): self.word_link[o][l][wd]=c
-        self.words_known=self._count_known()
         def s2sig(s): return tuple(s.split("~"))
         self.memory=defaultdict(lambda:defaultdict(int))
         for ks,nx in d.get("memory",{}).items():
@@ -2321,10 +4558,42 @@ class Baby:
         for name in self._SIMPLE_STATE:
             setattr(self, name, d.get(name, {}))
         # 목록형 상태는 목록으로 (옛 저장 호환)
-        for _nm in ("talk_topics","first_words"):
+        for _nm in ("sensory_word_experiences","talk_topics","first_words","teaching_events","unlabeled_observations","labeled_observations","observed_event_ids"):
             if not isinstance(getattr(self,_nm,None), list): setattr(self,_nm,[])
-        for _nm in ("grounding","metaphors","partner_said"):
+        ledger_path = d.get("event_ledger_path")
+        self._ledger_identity = d.get("ledger_identity")
+        if ledger_path:
+            self._event_ledger_path = ledger_path
+        # Older memories predate the durable replay ledger: recover retained IDs.
+        self.observed_event_ids = list(dict.fromkeys(
+            [v for v in self.observed_event_ids if isinstance(v, str) and v]
+            + [e.get("event_id") for e in self.labeled_observations
+               if isinstance(e, dict) and isinstance(e.get("event_id"), str) and e.get("event_id")]))
+        if not isinstance(self.observed_event_fingerprints, dict):
+            self.observed_event_fingerprints = {}
+        self.observed_event_fingerprints = {
+            k: v for k, v in self.observed_event_fingerprints.items()
+            if isinstance(k, str) and isinstance(v, str) and len(v) == 64
+            and all(ch in "0123456789abcdef" for ch in v)
+        }
+        # Migration: reconstruct fingerprints only for observations still present.
+        # Older evicted records remain deduplicated but cannot be content-verified.
+        for e in self.labeled_observations:
+            if not isinstance(e, dict) or not isinstance(e.get("event_id"), str):
+                continue
+            try:
+                fp = self._observation_fingerprint(e["features"], e["object"], e["word"],
+                                                   e["lang"], e["modality"], e["reported_source"])
+                self.observed_event_fingerprints.setdefault(e["event_id"], fp)
+            except (KeyError, TypeError, AttributeError):
+                pass
+        if self._event_ledger_path is not None:
+            # Persist any legacy JSON-only IDs before dropping the RAM index.
+            self.enable_disk_event_ledger(self._event_ledger_path)
+        for _nm in ("grounding","metaphors","partner_said","reobservation_requests"):
             if not isinstance(getattr(self,_nm,None), dict): setattr(self,_nm,{})
+        self.sentence_experiences = d.get("sentence_experiences", {})
+        self.pair_experiences = d.get("pair_experiences", [])
         # 세 단어 문법 학습 복원 (까먹지 않게)
         self.syntax3=defaultdict(lambda: defaultdict(int))
         for lg, dd in d.get("syntax3",{}).items():
@@ -2338,6 +4607,7 @@ class Baby:
         self.obj_attr=defaultdict(lambda: defaultdict(int))
         for o,a in d.get("obj_attr",{}).items():
             for k,c in a.items(): self.obj_attr[o][k]=c
+        self.words_known = self._count_known()
         return True
 
 
@@ -2433,6 +4703,7 @@ class AutoGrow:
                                 goals=b.pursue_goals(depth=2)
                                 for g in (goals.get("goals") or [])[:1]:
                                     self._log(f"🎯 스스로 목표: '{g['goal']}' ({g['why']})")
+                            b.save()
                         self._beat=time.time()
                     except Exception as e:
                         self._log(f"💥 탐험 중 문제: {type(e).__name__}: {str(e)[:80]}")
@@ -2479,8 +4750,10 @@ class AutoGrow:
                 "curious_auto":self.curious_auto,
                 "activity":list(reversed(self.activity))}   # 최신이 위로
 
-def _make():
-    b=Baby(mem_len=2); b.load()
+def _make(mem_len=2, restore=True):
+    b=Baby(mem_len=mem_len)
+    if restore:
+        b.load_recovering()
     for lg in ('en','ja'):
         b.world.enable_lang(lg)
     # 사전에서 초급 명사를 환경에 채운다(유아기엔 적게 시작).
@@ -2540,8 +4813,16 @@ def _make():
 _current={"baby":_make()}
 def get_baby():return _current["baby"]
 def reset_baby(mem_len=2):
-    if os.path.exists(MEMORY_FILE):os.remove(MEMORY_FILE)
-    _current["baby"]=Baby(mem_len=mem_len); return _current["baby"]
+    # Explicit reset discards the current learning state, but rebuilds the same
+    # dictionary-backed environment as first startup (not an empty World).
+    # A reset must not silently resurrect a canonical durable memory on restart.
+    from pathlib import Path
+    if Path(MEMORY_FILE).resolve().with_suffix('.events.sqlite3').exists() or getattr(get_baby(), '_event_ledger_path', None):
+        raise RuntimeError("durable memory reset requires explicit archival of the ledger and JSON")
+    if os.path.exists(MEMORY_FILE):
+        os.remove(MEMORY_FILE)
+    _current["baby"] = _make(mem_len=mem_len, restore=False)
+    return _current["baby"]
 auto=AutoGrow(get_baby)
 # 자동 성장은 사용자가 '자동 성장 시작' 버튼을 눌러야 시작된다.
 # (서버 켰다고 멋대로 돌지 않는다.)
