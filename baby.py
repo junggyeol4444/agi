@@ -1167,7 +1167,31 @@ class Baby:
         baseline = sum(f["exploration_weight"] for f in forecasts.values()) / len(ACTIONS)
         weights = {a: w * (1.0 + speech_drive[a]) * (1.0 + prospective[a] / baseline)
                    for a, w in weights.items()}
+        if OBS_SCHEMA == 4:
+            # 컴퓨터 세상: '내가 하면 뭔가 바뀌는' 행동에 끌린다(타고난 끌림, 보상 아님).
+            # 겪어 보니 아무것도 안 바뀌는 행동은 덜 하게 된다. 조금은 계속 해 본다.
+            effect = self.expected_change(forecasts)
+            weights = {a: w * (0.2 + effect[a]) for a, w in weights.items()}
         return random.choices(ACTIONS, weights=[weights[a] for a in ACTIONS], k=1)[0]
+
+    def expected_change(self, forecasts):
+        """행동마다 '겪어 본 바로는 지금 보이는 것이 얼마나 바뀌나'(0~1). 안 해 본 건 1."""
+        current = set(self.last_signal or ())
+        out = {}
+        for a in ACTIONS:
+            alts = forecasts.get(a, {}).get("alternatives") or []
+            if not alts or not current:
+                out[a] = 1.0
+                continue
+            change = 0.0
+            for alt in alts:
+                after = set(alt["signal"])
+                # 화면이 보여 주는 '안 바뀜/더 없음'이면 바뀐 게 없다
+                if "chg:same" in after or "chg:end" in after:
+                    continue
+                change += alt["weight"]
+            out[a] = min(1.0, change)
+        return out
 
     def plan_reliability(self, steps):
         """Learn from observed terminal attempts; unexecuted suffixes are not evidence."""

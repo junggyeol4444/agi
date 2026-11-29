@@ -560,7 +560,11 @@ class ComputerWorld:
             if target:
                 ans = self.person.answer(target)
                 self.history.append(s)
-                self.screen = Screen("answer", target, [target] + split_words(ans["text"]), (),
+                vocab = getattr(self.source, "vocab", set())
+                said = split_words(ans["text"])
+                # 대답 속 말 중 페이지가 있는 말은 눌러서 찾아볼 수 있다(대답 화면에 갇히지 않게)
+                links = {b for b in (strip_josa(t, vocab) for t in said) if b and b != target}
+                self.screen = Screen("answer", target, [target] + said, links,
                                      source="person", text=ans["text"])
                 self.last_answer = ans
                 effect = "new"
