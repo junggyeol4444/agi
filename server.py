@@ -192,6 +192,8 @@ class Handler(BaseHTTPRequestHandler):
             # 사람 반응(👍/👎) — 목소리의 좋음/아님처럼 타고난 신호로 받는다
             b=baby.get_baby()
             self._json({"ok":True,"learned":b.feedback(bool(data.get("good")), (data.get("text") or "").strip())})
+        elif self.path=="/growth":
+            self._json({"ok":True,"growth":baby.get_baby().growth_view()})
         elif self.path=="/meaning":
             b=baby.get_baby()
             self._json({"ok":True,"meaning":b.meaning_of((data.get("word") or "").strip())})

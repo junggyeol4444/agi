@@ -1692,6 +1692,40 @@ class Baby:
                 "say": (f"{top[0][0]} 같아" if top else "처음 보는 거야") if modality == "vision"
                        else (f"{top[0][0]} 소리 같아" if top else "처음 듣는 소리야")}
 
+    def growth_view(self):
+        """화면용: 평생 기억, 말 배운 것, 부탁 기록 — 지금까지 겪어서 생긴 것."""
+        with self.lock:
+            m, f = self._language()
+            endings = sorted(((m.productivity(x), x) for x in m.suffix_stems), reverse=True)[:12]
+            frames = []
+            for key, v in f.values.items():
+                if not isinstance(key, str):
+                    continue
+                n = sum(a + b - (3 if o == "ignore" else 2) for o, (a, b) in v.items())
+                if n <= 0:
+                    continue
+                frames.append({"틀": key, "겪은 횟수": int(n),
+                               "믿음": {self._OPT_KO[o]: round(a / (a + b), 2) for o, (a, b) in v.items()}})
+            frames.sort(key=lambda r: -r["겪은 횟수"])
+            tones = sorted(((g - b, w, g, b) for w, (g, b) in f.tone_words.items() if g + b >= 2), reverse=True)
+            pages = getattr(self, "read_pages", {})
+            top = max(pages, key=lambda k: pages[k].get("times", 0)) if pages else None
+            tried = [h for h in f.history if h[3] is not None]
+            half = len(tried) // 2
+            rate = lambda rows: round(sum(1 for h in rows if h[3]) / len(rows), 2) if rows else None
+            return {
+                "기억": self.memory_size(), "읽은 페이지": len(pages), "나이(걸음)": self.lived,
+                "말": {"스스로 찾은 끝부분": [{"끝부분": x, "붙어 본 단어 수": n} for n, x in endings if n >= 2],
+                       "말 틀": frames[:10],
+                       "좋은 반응 단어": [w for d, w, g, b in tones if d > 0][:6],
+                       "아닌 반응 단어": [w for d, w, g, b in tones[::-1] if d < 0][:6],
+                       "말 알아듣기 맞힌 비율(앞 절반→뒤 절반)": [rate(tried[:half]), rate(tried[half:])],
+                       "지어낸 문장": self.compose_sentence(top) if top else None},
+                "지금 찾는 것": (self.current_goal or {}).get("word"),
+                "부탁 기록": list(self.goal_history[-10:]),
+                "최근 한 일": list(self.computer_log[-15:]),
+            }
+
     def _semantic_fresh(self):
         """단어 나누기가 많이 늘었으면 읽은 글로 뜻을 다시 정리한다."""
         m, _ = self._language()

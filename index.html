@@ -57,6 +57,8 @@
 </div>
 <script>
 const STEPS = [
+  { n:10, name:"🧠 자라는 모습", age:"기억·말·부탁 보기",
+    desc:"아이가 겪어서 생긴 것을 그대로 보여줘요: 평생 기억 크기, 스스로 찾은 말 조각, 말 틀을 듣고 무엇을 해야 하는지 배운 정도, 반응 단어, 지어낸 문장, 부탁 기록. 아래 '도구'에는 화면 버튼이 없던 기능도 모았어요." },
   { n:9, name:"🌱 자동 성장", age:"알아서 살고 배움 (메인)",
     desc:"켜면 스스로 살아가며, 모르는 걸 알아서 찾아 배우고, 추론하고, 의심해요. 아래에 지금 무엇을 하는지 실시간으로 보여줘요. 당신은 가끔 말만 걸면 돼요." },
   { n:1, name:"유아기", age:"갓 태어남 · 보고 듣기",
@@ -226,6 +228,31 @@ function _appendChat(who, text, cls){
     ? `<b style="color:#7aa2f7">나:</b> ${text}`
     : `<b style="color:#9ece6a">아이:</b> ${text}` + (cls?` <span class="hint">(${cls})</span>`:"");
   log.appendChild(d); log.scrollTop=log.scrollHeight;
+}
+function v1(){ return (document.getElementById("i_tool")||{}).value?.trim()||""; }
+function v2(){ return (document.getElementById("i_tool2")||{}).value?.trim()||""; }
+function _pretty(x){ return JSON.stringify(x,null,1).replace(/[{}"\[\],]/g,"").replace(/\n\s*\n/g,"\n"); }
+async function tool(path, body){
+  const o=document.getElementById("o_tool"); o.textContent="…";
+  try{ const r=await post(path, body); o.textContent=_pretty(r).slice(0,4000); }catch(e){ o.textContent="오류: "+e; }
+}
+async function toolSpeak(){
+  const o=document.getElementById("o_tool");
+  const r=await post("/speak",{obj:v1()});
+  if(r.ok&&r.wav_b64){ new Audio("data:audio/wav;base64,"+r.wav_b64).play(); o.textContent=`🔊 ${r.obj}`+(r.babble?" (옹알이)":""); }
+  else o.textContent=_pretty(r);
+}
+async function toolReset(){
+  if(!confirm("정말 처음부터 시작할까요? 지금까지의 기억(평생 기억 장부 포함)이 지워져요.")) return;
+  tool("/reset",{});
+}
+async function loadGrowth(){
+  const o=document.getElementById("o_growth"); o.textContent="…";
+  const r=await post("/growth",{}); o.textContent=_pretty(r.growth||r).slice(0,6000);
+}
+async function loadMeaning(){
+  const w=document.getElementById("i_mean").value.trim(); if(!w) return;
+  const r=await post("/meaning",{word:w}); document.getElementById("o_mean").textContent=_pretty(r.meaning||r);
 }
 // 카메라: 작은 그림 한 장(64x64)만 보낸다
 async function senseCamera(){
@@ -466,6 +493,38 @@ async function toggleSet(key, el){
   el.classList.toggle("on", on);
 }
 const CONTENT = {
+  10: `
+    <div class="card">
+      <div class="label">🧠 자라는 모습</div>
+      <div class="row"><button class="go" onclick="loadGrowth()">새로 보기</button></div>
+      <div class="out" id="o_growth" style="white-space:pre-wrap"></div>
+    </div>
+    <div class="card">
+      <div class="label">📚 뜻 묻기 — 겪어서 배운 뜻</div>
+      <div class="hint">읽은 설명, 함께 나온 말, 넓은 말 후보, 비슷한 말, 생김새가 비슷한 말, 들은 말(확인 여부)을 보여줘요.</div>
+      <div class="row"><input id="i_mean" placeholder="단어 (예: 고양이)"><button onclick="loadMeaning()">뜻 보기</button></div>
+      <div class="out" id="o_mean" style="white-space:pre-wrap"></div>
+    </div>
+    <div class="card">
+      <div class="label">🧰 도구 — 버튼이 없던 기능</div>
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <input id="i_tool" placeholder="단어(필요한 것만)" style="max-width:180px">
+        <input id="i_tool2" placeholder="다음 단어(교정용)" style="max-width:150px">
+        <button onclick="tool('/why',{word:v1()})">왜?</button>
+        <button onclick="tool('/infer',{word:v1()})">추론</button>
+        <button onclick="tool('/hypothesis',{word:v1()})">가설</button>
+        <button onclick="tool('/think',{word:v1()})">생각</button>
+        <button onclick="tool('/sentence',{obj:v1()})">문장 만들기</button>
+        <button onclick="toolSpeak()">소리내기</button>
+        <button onclick="tool('/correct',{w1:v1(),w2:v2(),lang:'ko'})">교정(w1 다음 w2)</button>
+        <button onclick="tool('/curious',{})">궁금한 것</button>
+        <button onclick="tool('/doubts',{})">의심하는 것</button>
+        <button onclick="tool('/explore',{depth:1})">탐험</button>
+        <button onclick="tool('/pursue',{depth:1})">목표 좇기</button>
+        <button onclick="toolReset()" style="border-color:#a33">처음부터(기억 지움)</button>
+      </div>
+      <div class="out" id="o_tool" style="white-space:pre-wrap"></div>
+    </div>`,
   7: `
     <div class="card"><div class="hint" style="margin-bottom:6px">이 단계도 아이가 <b>알아서</b> 해요. 여기선 아이가 스스로 평가하고 계획한 걸 보여줘요.</div></div>
     <div class="card"><div class="label">🪞 자기평가 (뭘 알고 뭘 모르나 — 스스로)</div><div class="out" id="m_assess">불러오는 중…</div></div>
