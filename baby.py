@@ -1,4 +1,4 @@
-import random, json, os, time, threading, hashlib, sqlite3
+import random, json, os, time, threading, hashlib, sqlite3, copy as _copy
 from collections import Counter, defaultdict, deque
 try:
     import vision
@@ -682,6 +682,16 @@ class Baby:
 
     def sensory_representation(self, features, *, stream=None, contexts=None):
         """Sparse distributional representation; no catalogue or word labels."""
+        frozen = getattr(self, "_frozen_choice", None)
+        if frozen is not None and stream is None and contexts is None:
+            # Key by iteration order: summation order must match the uncached path.
+            key = ("representation", tuple(features))
+            if key not in frozen:
+                frozen[key] = self._sensory_representation_uncached(features)
+            return dict(frozen[key])
+        return self._sensory_representation_uncached(features, stream=stream, contexts=contexts)
+
+    def _sensory_representation_uncached(self, features, *, stream=None, contexts=None):
         if contexts is None:
             contexts = self.sensory_contexts if stream is None else self.reported_sensory_contexts.get(stream, {})
         vector = defaultdict(float)
@@ -947,16 +957,34 @@ class Baby:
         This is an initial episodic mechanism, not a learned semantic model.
         """
         observed = self.last_signal if signal is None else signal
+        frozen = getattr(self, "_frozen_choice", None)
+        if frozen is not None:
+            key = ("forecast", None if observed is None else tuple(observed))
+            if key not in frozen:
+                frozen[key] = self._experience_forecasts_uncached(observed)
+            return _copy.deepcopy(frozen[key])
+        return self._experience_forecasts_uncached(observed)
+
+    def _episode_statistics(self):
+        """Episode-wide derived evidence; reused only while learning state is frozen."""
+        frozen = getattr(self, "_frozen_choice", None)
+        if frozen is not None and "statistics" in frozen:
+            return frozen["statistics"]
+        profiles, profile_support = self.experiential_concept_profiles(with_support=True)
+        stats = (profiles, profile_support, self.representation_mix(),
+                 self.experiential_context_discriminators(), self.experiential_revision_weights())
+        if frozen is not None:
+            frozen["statistics"] = stats
+        return stats
+
+    def _experience_forecasts_uncached(self, observed):
         current = set(observed or ())
         votes = {a: defaultdict(float) for a in ACTIONS}
         state_votes = {a: [] for a in ACTIONS}
         direct_votes = {a: defaultdict(float) for a in ACTIONS}
         transfer_votes = {a: defaultdict(float) for a in ACTIONS}
-        profiles, profile_support = self.experiential_concept_profiles(with_support=True)
-        mix = self.representation_mix()
-        discriminators = self.experiential_context_discriminators()
+        profiles, profile_support, mix, discriminators, revision = self._episode_statistics()
         channels = {a: [defaultdict(float), defaultdict(float)] for a in ACTIONS}
-        revision = self.experiential_revision_weights()
         for index, ep in enumerate(self.episodes):
             action = ep.get("executed_action")
             if ep.get("source") != "simulated_environment" or ep.get("observation_schema") != 3 or action not in votes:
@@ -1132,7 +1160,7 @@ class Baby:
                 for e in self.episodes if e.get("tick", -1) > last
                 and e.get("source") == "simulated_environment"
                 and e.get("observation_schema") == 3
-                and e.get("executed_action") == action and not e.get("reference_media"))
+                and e.get("executed_action") == action)
             result[action] = max(result[action], strengths[1] / (1.0 + observations))
         return result
 
@@ -1168,12 +1196,21 @@ class Baby:
 
     def plan_reliability(self, steps):
         """Learn from observed terminal attempts; unexecuted suffixes are not evidence."""
+        frozen = getattr(self, "_frozen_choice", None)
+        if frozen is not None:
+            key = ("plan", json.dumps(steps, sort_keys=True, ensure_ascii=False))
+            if key not in frozen:
+                frozen[key] = self._plan_reliability_uncached(steps)
+            return frozen[key]
+        return self._plan_reliability_uncached(steps)
+
+    def _plan_reliability_uncached(self, steps):
         hits = misses = 0.0
         local_hits = local_misses = 0.0
         history = list(self.episodes)
         for i, e in enumerate(history):
             p = e.get("experiential_plan") or {}
-            if e.get("source") != "simulated_environment" or e.get("reference_media"):
+            if e.get("source") != "simulated_environment":
                 continue
             if p.get("outcome") not in ("completed", "failed", "pending"):
                 continue
@@ -1212,7 +1249,6 @@ class Baby:
                 observed = history[i - n + 1 + j]
                 ep = observed.get("experiential_plan") or {}
                 if (observed.get("source") != "simulated_environment"
-                        or observed.get("reference_media")
                         or observed.get("tick") != e["tick"] - n + 1 + j
                         or observed.get("executed_action") != earlier["action"]
                         or observed.get("before") is None
@@ -1273,7 +1309,6 @@ class Baby:
             remaining = plan.get("remaining", [])
             if (previous.get("source") == "simulated_environment"
                     and previous.get("tick") == self.lived
-                    and not previous.get("reference_media")
                     and plan.get("matched") and remaining
                     and set(remaining[0]["before"]) == set(self.last_signal or ())):
                 step = remaining[0]
@@ -1291,7 +1326,6 @@ class Baby:
             old = previous.get("experiential_plan") or {}
             if (previous.get("source") == "simulated_environment"
                     and previous.get("tick") == self.lived
-                    and not previous.get("reference_media")
                     and not old.get("matched") and old.get("destination")
                     and set(previous.get("after") or ()) == set(self.last_signal or ())):
                 repair_target = set(old["destination"])
@@ -1376,8 +1410,14 @@ class Baby:
         if last_sim is not None and last_sim.get("observation_schema") != 3:
             self.last_signal = None
         mood_before = self.mood
-        action, planned_steps, plan_origin = self.select_experiential_plan()
-        forecast = self.experience_forecasts()[action]
+        # Nothing is learned between here and world.step: reuse identical
+        # derived evidence instead of recomputing it for every imagined branch.
+        self._frozen_choice = {}
+        try:
+            action, planned_steps, plan_origin = self.select_experiential_plan()
+            forecast = self.experience_forecasts()[action]
+        finally:
+            self._frozen_choice = None
         guess = tuple(forecast["prediction"]) if forecast["prediction"] is not None else None
         prev=self.last_signal
         years=self.lived/TICKS_PER_YEAR
@@ -1470,10 +1510,11 @@ class Baby:
         if plan_origin == "continued" and self.episodes:
             full_path = self.episodes[-1].get("experiential_plan", {}).get("full_path", planned_steps)
         outcome = None
+        # Plans predict the simulator signal only. Reference-media features were
+        # removed from `actual` above, so the simulator part is still a real
+        # executed observation and can confirm or refute the plan.
         if planned_steps:
-            if reference_media:
-                outcome = "unobserved"
-            elif set(planned_steps[0]["after"]) != set(actual):
+            if set(planned_steps[0]["after"]) != set(actual):
                 outcome = "failed"
             elif len(planned_steps) == 1:
                 outcome = "completed"
@@ -1485,13 +1526,13 @@ class Baby:
             "experiential_plan": {"source": "imagined", "origin": plan_origin,
                 "full_path": full_path, "outcome": outcome,
                 "executed_steps": (len(full_path) - len(planned_steps) + 1)
-                    if planned_steps and not reference_media else None,
+                    if planned_steps else None,
                 "expected": planned_steps[0]["after"] if planned_steps else None,
                 "destination": planned_steps[-1]["after"] if planned_steps else None,
-                "matched": bool(planned_steps and not reference_media and
+                "matched": bool(planned_steps and
                     set(planned_steps[0]["after"]) == set(actual)),
-                "destination_reached": (set(planned_steps[-1]["after"]) == set(actual)) if planned_steps and not reference_media else None,
-                "remaining": planned_steps[1:] if planned_steps and not reference_media and
+                "destination_reached": (set(planned_steps[-1]["after"]) == set(actual)) if planned_steps else None,
+                "remaining": planned_steps[1:] if planned_steps and
                     set(planned_steps[0]["after"]) == set(actual) else []},
             "before":list(prev) if prev is not None else None,
             "after":list(actual),
@@ -1634,8 +1675,9 @@ class Baby:
             return None
         e = self.episodes[-1]
         if (e.get("source") != "simulated_environment" or e.get("tick") != self.lived
-                or e.get("executed_action") not in ACTIONS or e.get("reference_media")):
+                or e.get("executed_action") not in ACTIONS):
             return None
+        # e["after"] excludes reference-media features, so it is the simulator context.
         return {"source": e["source"], "tick": e["tick"],
                 "action": e["executed_action"], "signal": list(e["after"])}
 
