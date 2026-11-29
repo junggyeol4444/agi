@@ -183,7 +183,7 @@ class FrameLearner:
         return {"values": {k if isinstance(k, str) else "\x00".join(k): v for k, v in self.values.items()},
                 "heard": dict(self.heard),
                 "tone_words": {k: v for k, v in self.tone_words.items()},
-                "history": self.history[-2000:]}
+                "history": self.history}
 
     def restore(self, d):
         if not isinstance(d, dict):

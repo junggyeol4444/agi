@@ -1449,6 +1449,8 @@ class Baby:
         return random.choices([f[1] for f in found], weights=[f[0] for f in found], k=1)[0]
 
     def _clog(self, line):
+        t = getattr(self, "computer_log_total", 0)
+        self.computer_log_total = (t if isinstance(t, int) else len(self.computer_log)) + 1
         self.computer_log.append(f"[{self.lived}] {line}")
         if len(self.computer_log) > 60:
             self.computer_log = self.computer_log[-60:]
@@ -1460,8 +1462,6 @@ class Baby:
         self.goal_history.append({"word": g["word"], "since": g.get("since"), "done": self.lived,
                                   "steps": self.lived - (g.get("since") or self.lived),
                                   "found": found, "how": how, "from": g.get("from")})
-        if len(self.goal_history) > 200:
-            self.goal_history = self.goal_history[-200:]
         self._clog(("✅ 찾음: " if found else "⏹ 포기: ") + f"'{g['word']}' ({self.lived - (g.get('since') or self.lived)}걸음, {how})")
         env = getattr(self, "_env", None)
         if env is not None and getattr(env.person, "waiting_for", None) == g["word"]:
@@ -1524,7 +1524,6 @@ class Baby:
             if page and rec["text"] not in (None, "몰라"):
                 rec["matches_reading"] = (rec["text"] == page.get("text"))
             self.heard_answers.setdefault(word, []).append(rec)
-            self.heard_answers[word] = self.heard_answers[word][-10:]
             self._clog(f"👂 '{word}' 물어봄 — 들은 말: {str(rec['text'])[:40]}")
         ev = env.last_event
         if ev:
@@ -2039,8 +2038,6 @@ class Baby:
                                      "word": word, "lang": lang,
                                      "source": "explicit_human_teaching",
                                      "counted_encounters": 1})
-        if len(self.teaching_events) > 5000:
-            del self.teaching_events[:-5000]
         self.words_known = self._count_known()
         return self.word_link[obj][lang][word]
     def recognize_features(self, signal, modality="vision", lang="ko", min_encounters=2):
@@ -3135,8 +3132,6 @@ class Baby:
         if self._event_ledger_path is None:
             self.observed_event_ids.append(event_id)
             self.observed_event_fingerprints[event_id] = fingerprint
-        if len(self.labeled_observations) > 5000:
-            del self.labeled_observations[:-5000]
         self.words_known = self._count_known()
         if pending is not None:
             pending["status"] = "observed"
@@ -4533,7 +4528,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "pending_utterance", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
@@ -4973,6 +4968,11 @@ class AutoGrow:
             age=int(b.lived/TICKS_PER_YEAR); known=b._count_known()
         except Exception:
             age=0; known=0
+        if SETTINGS.get('world') == 'computer':
+            goal = (getattr(b, "current_goal", None) or {}).get("word")
+            names = ", ".join(c[0] for c in curious_now[:3]) or "없음"
+            return (f"💻 사는 중 — {b.lived}걸음, 읽은 페이지 {len(getattr(b, 'read_pages', {}))}개, "
+                    f"궁금: {names}" + (f", 찾는 중: '{goal}'" if goal else ""))
         if not curious_now:
             return f"🍼 살아가는 중 — 나이 {age}살, 아는 단어 {known}개 (세상을 둘러보는 중 — 아직 확실히 모르는 걸 모으고 있어요)"
         names = ", ".join(c[0] for c in curious_now[:3])
@@ -4996,12 +4996,15 @@ class AutoGrow:
                         # 컴퓨터 세상에서 한 일(읽음·물어봄·부탁·찾음)을 그대로 보여준다
                         with b.lock:
                             _cl = list(getattr(b, "computer_log", []))
+                            _total = getattr(b, "computer_log_total", len(_cl))
+                            _total = _total if isinstance(_total, int) else len(_cl)
                         _seen = getattr(self, "_clog_seen", None)
-                        if _seen is None or _seen > len(_cl):
-                            _seen = max(0, len(_cl) - 5)
-                        for _line in _cl[_seen:][-10:]:
+                        if _seen is None or _seen > _total:
+                            _seen = max(0, _total - 5)
+                        _new = min(len(_cl), _total - _seen)
+                        for _line in (_cl[-_new:] if _new else [])[-10:]:
                             self._log(_line)
-                        self._clog_seen = len(_cl)
+                        self._clog_seen = _total
                     if time.time()-getattr(self,"_beat",0.0) >= 3.0:
                         with b.lock:
                             curious_now = b.what_im_curious(5) if hasattr(b,"what_im_curious") else []
