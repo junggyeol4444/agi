@@ -232,10 +232,8 @@ with tempfile.TemporaryDirectory() as td:
     s = b.compose_sentence(title)
     assert s is None or (isinstance(s, str) and s.strip())
     q, frame = b._compose_question(title)
-    if frame:
-        assert title in q and "_" not in q and frame in b._language()[1].question_frames()
-    else:
-        assert q == title
+    assert frame, "no question phrasing learned from people in 400 steps"
+    assert title in q and "_" not in q and frame in b._language()[1].question_frames()
     assert b._compose_question("") == (None, None)
     g = b.growth_view()
     assert {"기억", "읽은 페이지", "나이(걸음)", "말"} <= set(g) and g["읽은 페이지"] == len(b.read_pages)
