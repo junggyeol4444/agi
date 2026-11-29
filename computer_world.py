@@ -23,7 +23,7 @@
 import random
 import re
 
-ACTIONS = ["read", "follow", "back", "search", "ask", "wait"]
+ACTIONS = ["read", "follow", "back", "search", "ask", "wait", "run"]
 CHUNK = 4            # 한 번에 보이는 단어 수
 HOME_LINKS = 8       # 시작 화면에 보이는 링크 수
 MAX_RESULTS = 6
@@ -52,8 +52,9 @@ def strip_josa(token, vocab):
 
 
 class Screen:
-    def __init__(self, kind, title=None, words=None, links=None, source=None, text=None):
+    def __init__(self, kind, title=None, words=None, links=None, source=None, text=None, targets=None):
         self.kind = kind
+        self.targets = dict(targets or {})   # 링크 이름 -> ("folder"|"file", 경로) — 파일 화면용
         self.title = title
         self.words = list(words or [])
         self.links = set(links or ())
@@ -73,12 +74,14 @@ class Screen:
     def snapshot(self):
         return {"kind": self.kind, "title": self.title, "words": self.words,
                 "links": sorted(self.links), "source": self.source,
-                "text": self.text, "cursor": self.cursor}
+                "text": self.text, "cursor": self.cursor,
+                "targets": {k: list(v) for k, v in self.targets.items()}}
 
     @classmethod
     def restore(cls, d):
         s = cls(d.get("kind", "home"), d.get("title"), d.get("words"), d.get("links"),
-                d.get("source"), d.get("text"))
+                d.get("source"), d.get("text"),
+                {k: tuple(v) for k, v in (d.get("targets") or {}).items()})
         s.cursor = int(d.get("cursor", 0))
         return s
 
@@ -202,6 +205,112 @@ class RealSource:
             return []
         self.vocab.update(found)
         return found
+
+
+# ───────────────────────── 파일·프로그램(자비스) ─────────────────────────
+FILES_LINK = "내파일"
+TEXT_EXT = (".txt", ".md", ".py", ".csv", ".json", ".log", ".ini", ".html")
+
+
+class SimFiles:
+    """시뮬레이션 파일: 사전 분류별 폴더, 단어별 파일(내용=뜻풀이), 프로그램 몇 개."""
+    kind = "simulation"
+
+    def __init__(self, entries):
+        self.tree = {"": []}
+        self.files = {}
+        for e in entries:
+            cat = (e.get("category") or "기타").split(">")[-1].strip() or "기타"
+            folder = cat
+            if folder not in self.tree:
+                self.tree[folder] = []
+                self.tree[""].append(folder)
+            name = e["word"] + ".txt"
+            self.tree[folder].append(name)
+            self.files[folder + "/" + name] = e.get("definition") or ""
+        self.tree["프로그램"] = ["시계.exe", "주사위.exe"]
+        self.tree[""].append("프로그램")
+        self.programs = {"프로그램/시계.exe", "프로그램/주사위.exe"}
+
+    def list(self, path):
+        return self.tree.get(path)
+
+    def read(self, path):
+        return self.files.get(path)
+
+    def is_program(self, path):
+        return path in self.programs
+
+    def run(self, path, tick, rng):
+        if path.endswith("시계.exe"):
+            return f"지금은 {tick}걸음째"
+        if path.endswith("주사위.exe"):
+            return f"주사위 {rng.randint(1, 6)}"
+        return None
+
+
+class RealFiles:
+    """진짜 파일: config.ALLOWED_FOLDERS 안만 본다(읽기만). 프로그램은 ALLOWED_PROGRAMS만."""
+    kind = "files"
+
+    def __init__(self, roots, programs=(), max_bytes=20000):
+        import os
+        self.os = os
+        self.roots = {os.path.basename(os.path.normpath(r)) or r: os.path.abspath(r)
+                      for r in roots if os.path.isdir(r)}
+        self.programs = {os.path.abspath(p) for p in programs}
+        self.max_bytes = max_bytes
+
+    def _abs(self, path):
+        os = self.os
+        if not path:
+            return None
+        root, _, rest = path.partition("/")
+        base = self.roots.get(root)
+        if base is None:
+            return None
+        full = os.path.abspath(os.path.join(base, rest)) if rest else base
+        if os.path.commonpath([full, base]) != base:      # 허락한 폴더 밖은 못 본다
+            return None
+        return full
+
+    def list(self, path):
+        if path == "":
+            return sorted(self.roots)
+        full = self._abs(path)
+        if full is None or not self.os.path.isdir(full):
+            return None
+        try:
+            return sorted(self.os.listdir(full))[:200]
+        except OSError:
+            return None
+
+    def read(self, path):
+        full = self._abs(path)
+        if full is None or not self.os.path.isfile(full):
+            return None
+        if not full.lower().endswith(TEXT_EXT):
+            return "(글이 아닌 파일)"
+        try:
+            with open(full, "r", encoding="utf-8", errors="replace") as f:
+                return f.read(self.max_bytes)
+        except OSError as e:
+            return f"(못 엶: {type(e).__name__})"
+
+    def is_program(self, path):
+        full = self._abs(path)
+        return full is not None and full in self.programs
+
+    def run(self, path, tick, rng):
+        import subprocess
+        full = self._abs(path)
+        if full is None or full not in self.programs:
+            return None
+        try:
+            r = subprocess.run([full], capture_output=True, text=True, timeout=10)
+            return (r.stdout or r.stderr or "(출력 없음)")[:2000]
+        except Exception as e:
+            return f"(실행 못 함: {type(e).__name__})"
 
 
 # ───────────────────────── 사람 ─────────────────────────
@@ -331,8 +440,11 @@ class ComputerWorld:
     last_vision = last_audio = None
     last_vision_source = last_audio_source = None
 
-    def __init__(self, source, person=None, seed=None):
+    def __init__(self, source, person=None, seed=None, files=None):
         self.rng = random.Random(seed)
+        self.files = files
+        self.run_guard = lambda path: True    # 진짜 PC에서는 엔진이 '사람이 부탁했을 때만'으로 바꾼다
+        self.tick = 0
         self.source = source
         self.person = person if person is not None else SimPerson(source, self.rng)
         self.history = []
@@ -346,9 +458,37 @@ class ComputerWorld:
     def _home(self):
         titles = self.source.titles()
         shown = self.rng.sample(titles, min(HOME_LINKS, len(titles))) if titles else []
-        return Screen("home", None, shown, shown, source="home")
+        targets = {}
+        if self.files is not None:
+            shown = [FILES_LINK] + shown
+            targets[FILES_LINK] = ("folder", "")
+        return Screen("home", None, shown, shown, source="home", targets=targets)
+
+    def _open_folder(self, path):
+        entries = self.files.list(path)
+        if entries is None:
+            return Screen("error", path or FILES_LINK, [path or FILES_LINK], (), source="files")
+        targets = {}
+        for name in entries:
+            child = f"{path}/{name}" if path else name
+            kind = "folder" if self.files.list(child) is not None else "file"
+            targets[name] = (kind, child)
+        title = path.split("/")[-1] if path else FILES_LINK
+        return Screen("folder", title, list(entries), list(entries), source=f"files:{path}", targets=targets)
+
+    def _open_file(self, path):
+        text = self.files.read(path)
+        name = path.split("/")[-1]
+        if text is None:
+            return Screen("error", name, [name], (), source="files")
+        title = name.rsplit(".", 1)[0]
+        return Screen("file", title, [title] + split_words(text), (), source=f"file:{path}", text=text,
+                      targets={"__path__": ("file", path)})
 
     def _open(self, title):
+        target = self.screen.targets.get(title) if getattr(self, "screen", None) else None
+        if target is not None and self.files is not None:
+            return self._open_folder(target[1]) if target[0] == "folder" else self._open_file(target[1])
         p = self.source.page(title)
         if not p:
             return Screen("error", title, [title], (), source=None)
@@ -424,11 +564,22 @@ class ComputerWorld:
                                      source="person", text=ans["text"])
                 self.last_answer = ans
                 effect = "new"
+        elif action == "run":
+            # 지금 보는 파일이 실행해도 되는 프로그램일 때만(허락 목록)
+            path = s.targets.get("__path__", (None, None))[1] if s.kind == "file" else None
+            if (path and self.files is not None and self.files.is_program(path)
+                    and self.run_guard(path)):
+                out = self.files.run(path, self.tick, self.rng)
+                if out is not None:
+                    self.history.append(s)
+                    self.screen = Screen("output", s.title, split_words(out), (), source=f"run:{path}", text=out)
+                    effect = "new"
         # wait: 아무것도 안 바뀜
         if len(self.history) > 50:
             self.history = self.history[-50:]
         self.last_effect = effect
-        if self.screen.kind in ("page", "answer") and effect in ("new", "more"):
+        self.tick += 1
+        if self.screen.kind in ("page", "answer", "file", "output") and effect in ("new", "more"):
             self.last_read = {"title": self.screen.title, "kind": self.screen.kind,
                               "words": self.screen.visible(), "text": self.screen.text,
                               "source": self.screen.source,

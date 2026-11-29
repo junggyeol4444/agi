@@ -1383,13 +1383,27 @@ class Baby:
         env = getattr(self, "_env", None)
         if env is None or getattr(env.source, "kind", None) != want:
             import computer_world as cw
+            files = None
             if want == "internet":
                 src = cw.RealSource(seed_titles=self._computer_seed_words)
                 person = cw.RealPerson()
+                try:
+                    import config
+                    if getattr(config, "ALLOWED_FOLDERS", None):
+                        files = cw.RealFiles(config.ALLOWED_FOLDERS, getattr(config, "ALLOWED_PROGRAMS", ()))
+                except Exception as e:
+                    print("허락한 폴더를 못 엶:", e)
             else:
                 src = cw.SimSource(_sim_entries())
                 person = None
-            env = cw.ComputerWorld(src, person=person, seed=self.lived)
+                files = cw.SimFiles(_sim_entries())
+            env = cw.ComputerWorld(src, person=person, seed=self.lived, files=files)
+            if want == "internet":
+                # 진짜 PC 프로그램은 사람이 그걸 부탁했을 때만 실행한다
+                def guard(path, me=self):
+                    g = getattr(me, "current_goal", None) or {}
+                    return g.get("from") == "human" and bool(g.get("word")) and g["word"] in path
+                env.run_guard = guard
             st = getattr(self, "computer_env_state", None) or {}
             if st.get("kind") == want:
                 env.restore(st.get("state"))
@@ -1488,7 +1502,7 @@ class Baby:
             if (env.screen.resolve(token) or word in vocab) and word not in self.read_pages:
                 self._wonder(word)
         read = env.last_read
-        if read and read["kind"] == "page" and read.get("first_chunk"):
+        if read and read["kind"] in ("page", "file", "output") and read.get("first_chunk"):
             title, text = read["title"], read.get("text") or ""
             rp = self.read_pages.setdefault(title, {"text": text, "source": read.get("source"),
                                                     "times": 0, "first_tick": tick})
@@ -1541,7 +1555,7 @@ class Baby:
             self.pending_utterance = {}
         goal = (self.current_goal or {}).get("word")
         if goal:
-            if env.screen.kind == "page" and env.screen.title == goal:
+            if env.screen.kind in ("page", "file", "output") and env.screen.title == goal:
                 self._finish_goal(True, action)
             elif tick - (self.current_goal.get("since") or tick) >= self.GOAL_PATIENCE:
                 self._finish_goal(False, "오래 못 찾음")

@@ -56,3 +56,11 @@ VIRUSTOTAL_USE_BROWSER = True
 # VirusTotal 검사 자체를 켤지/끌지. 너무 느리면 False로 끄면 된다
 # (그래도 위험파일·유튜브·생IP·의심도메인·URLhaus 정적 필터는 계속 동작).
 VIRUSTOTAL_ENABLE = True
+
+# ── 자비스: 아기가 볼 수 있는 파일·실행할 수 있는 프로그램 (네가 직접 적는 곳) ──
+# 적어 둔 폴더 안만 본다(읽기만 — 지우기·고치기 없음). 비워 두면 내 PC 파일은 안 본다.
+#   예) 윈도우: ALLOWED_FOLDERS = [r"C:\Users\나\Documents\AGI에게_보여줄_것"]
+ALLOWED_FOLDERS = []
+# 적어 둔 프로그램만 실행한다(전체 경로). 아기는 '사람이 부탁한 것'일 때만 실행한다.
+#   예) ALLOWED_PROGRAMS = [r"C:\Windows\System32\notepad.exe"]
+ALLOWED_PROGRAMS = []
