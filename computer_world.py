@@ -346,7 +346,7 @@ class SimPerson:
     kind = "simulation"
     PATIENCE = 30
 
-    def __init__(self, source, rng, talk_rate=0.08, wrong_rate=0.1, unknown_rate=0.1):
+    def __init__(self, source, rng, talk_rate=0.2, wrong_rate=0.1, unknown_rate=0.1):
         self.source, self.rng = source, rng
         self.talk_rate, self.wrong_rate, self.unknown_rate = talk_rate, wrong_rate, unknown_rate
         self.pending = None           # {"intent", "word", "age"} — 아기는 못 본다
@@ -405,6 +405,10 @@ class SimPerson:
                     return self._tone(False)
             elif p["intent"] == "question" and said is not None:
                 self.pending = None
+                page = self.source.page(p["word"])
+                if said.strip() == "몰라" and page:
+                    # 모른다고 하면 사람은 꾸짖지 않고 알려 준다(아기가 배우는 큰 길)
+                    return {"type": "teach", "word": p["word"], "text": page["text"]}
                 return self._tone(self._answer_ok(p["word"], said))
             if p["age"] >= (12 if p["intent"] == "mention" else self.PATIENCE):
                 self.pending = None

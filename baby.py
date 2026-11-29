@@ -1576,6 +1576,8 @@ class Baby:
                 self._hear_utterance(ev.get("text", ""), getattr(env.person, "kind", None), env)
             elif kind == "tone":
                 self._hear_tone(ev.get("text", ""), bool(ev.get("good")))
+            elif kind == "teach":
+                self._hear_teaching(ev, getattr(env.person, "kind", None))
         pend = getattr(self, "pending_utterance", None) or {}
         if pend and tick - pend.get("tick", tick) >= self.UTTERANCE_PATIENCE:
             # 반응이 끝내 없었다: 해 본 것이 맞았는지 모른 채 끝 → 맞지 않았던 것으로 배운다
@@ -1647,11 +1649,12 @@ class Baby:
         heard = [a for a in self.heard_answers.get(word, []) if a.get("text") not in (None, "몰라")]
         if heard:
             return heard[-1]["text"], "👂 들은 것(확인 안 됨)"
+        # 모르면 지어내기 전에, 남이 모를 때 하던 말부터(모른다고 하면 알려 준다)
+        if any(a.get("text") == "몰라" for v in self.heard_answers.values() for a in v):
+            return "몰라", "👂 남이 모를 때 하던 말을 흉내"
         made = self.compose_sentence(word)
         if made:
             return made, "🗣 배운 말로 지어냄(확인 안 됨)"
-        if any(a.get("text") == "몰라" for v in self.heard_answers.values() for a in v):
-            return "몰라", "👂 남이 모를 때 하던 말을 흉내"
         return word, "되풀이"
 
     def compose_sentence(self, word, min_len=3):
@@ -1844,6 +1847,29 @@ class Baby:
                 env.agent_say(reply)
         self._clog(f"🗣 '{text}' → {self._OPT_KO[option]}" + (f": {str(reply)[:30]}" if option == "answer" else ""))
         return {"say": reply, "source": where, "mind": mind}
+
+    def _hear_teaching(self, ev, who):
+        """모른다고 했더니 사람이 알려 줬다: 들은 설명으로 기억하고(확인은 읽어서),
+        그 말에 '대답'으로 응한 게 맞았다는 것도 배운다(사람이 그 단어에 대해 말을 이어 감)."""
+        word, text = ev.get("word"), ev.get("text") or ""
+        if not word:
+            return
+        m, f = self._language()
+        m.observe(text)
+        for sent in re.split(r"[.!?]\s*", text):
+            if sent.strip():
+                self._speech.observe(m.segments(sent))
+        rec = {"text": text, "tick": self.lived, "from": who, "taught": True}
+        page = self.read_pages.get(word)
+        if page:
+            rec["matches_reading"] = (text == page.get("text"))
+        self.heard_answers.setdefault(word, []).append(rec)
+        self._wonder(word)
+        pend = getattr(self, "pending_utterance", None) or {}
+        if pend and pend.get("word") == word:
+            f.update(pend["frame"], pend["option"], pend["option"] == "answer", self.lived)
+            self.pending_utterance = {}
+        self._clog(f"📚 '{word}' — 사람이 알려 줌: {text[:40]}")
 
     def _hear_tone(self, text, good):
         """사람 목소리의 좋음/아님(타고난 신호). 같이 들린 말도 배운다."""

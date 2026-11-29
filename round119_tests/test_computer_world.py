@@ -163,6 +163,18 @@ with tempfile.TemporaryDirectory() as td:
     w.step("run"); assert w.screen.kind == "output" and "걸음째" in w.screen.text
     print("sim files and programs ok", flush=True)
 
+    # 12b) saying "몰라" to a question gets taught, not scolded; the baby keeps it as heard
+    sp = cw.SimPerson(w.source, random.Random(1))
+    sp.pending = {"intent": "question", "word": "사과", "age": 0}
+    sp.hear("몰라"); ev = sp.maybe_talk(w.screen)
+    assert ev["type"] == "teach" and ev["text"] == w.source.page("사과")["text"] and sp.pending is None
+    b.pending_utterance = {"frame": "_ ~는 뭐야", "word": "사과", "option": "answer", "tick": b.lived, "text": "사과는 뭐야?"}
+    n_before = len(b.heard_answers.get("사과", []))
+    b._hear_teaching(ev, "simulation")
+    assert b.heard_answers["사과"][-1]["taught"] and len(b.heard_answers["사과"]) == n_before + 1
+    assert b._language()[1].history[-1][2:] == ("answer", True) and not b.pending_utterance
+    print("taught when it said it did not know ok", flush=True)
+
     # 13) real files: only inside the allowed folder, read only, nothing written
     root = pathlib.Path(td) / "허락"; (root / "속").mkdir(parents=True)
     (root / "메모.txt").write_text("사과는 과일이다.", encoding="utf-8")
