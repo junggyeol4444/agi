@@ -19,6 +19,7 @@ def main():
         d = Path(td)
         shutil.copy(engine, d / "baby.py")
         shutil.copy(ROOT / "audio.py", d / "audio.py")
+        shutil.copy(ROOT / "long_memory.py", d / "long_memory.py")   # round 120: lifelong memory
         shutil.copy(TEST, d / TEST.name)
         r = subprocess.run([sys.executable, "-B", TEST.name], cwd=d, text=True,
                            encoding="utf-8", errors="replace", stdout=subprocess.PIPE,

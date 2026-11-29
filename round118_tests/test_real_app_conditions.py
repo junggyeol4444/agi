@@ -12,8 +12,7 @@ present on every step. This test reproduces that condition and checks that:
 Run from a directory that contains baby.py and audio.py (see run_round118.py).
 Uses a temporary memory file; never touches the user's memory.
 """
-from collections import Counter, deque
-import copy
+from collections import Counter
 import json
 import pathlib
 import random
@@ -57,7 +56,31 @@ with tempfile.TemporaryDirectory() as td:
     print("cache equivalence ok: forecasts, imagined paths", len(paths), flush=True)
 
     # 2) Plans are evaluated even though every step carries reference media.
+    #    3) is checked at the moment each experience is learned (round 120:
+    #    statistics are added per experience, not rebuilt from a sliced list).
+    seen = {"fail_down": 0, "pend_up": 0}
+    _, stats = b._ltm()
+    orig_add = stats.add
+    def add_with_check(ep):
+        p = ep.get("experiential_plan") or {}
+        path, n = p.get("full_path") or [], p.get("executed_steps")
+        check = None
+        if type(n) is int and path and ep.get("reference_media"):
+            if p.get("outcome") == "failed" and p.get("origin") in ("formed", "repaired"):
+                check = ("fail", path[:1], b.plan_reliability(path[:1]))
+            elif p.get("outcome") == "pending" and 1 <= n < len(path):
+                check = ("pend", path[:n], b.plan_reliability(path[:n]), b.plan_reliability(path))
+        orig_add(ep)
+        if check and check[0] == "fail":
+            assert b.plan_reliability(check[1]) < check[2], ("failed prefix did not reduce reliability", ep["tick"])
+            seen["fail_down"] += 1
+        elif check:
+            assert b.plan_reliability(check[1]) > check[2]
+            assert b.plan_reliability(path) == check[3]
+            seen["pend_up"] += 1
+    stats.add = add_with_check
     b.live(80)
+    stats.add = orig_add
     history = list(b.episodes)
     media = sum(1 for e in history if e.get("reference_media"))
     outcomes = Counter((e.get("experiential_plan") or {}).get("outcome") for e in history)
@@ -68,40 +91,10 @@ with tempfile.TemporaryDirectory() as td:
     assert media == len(history), "app condition (reference media on every step) not reproduced"
     assert "unobserved" not in outcomes, "plans with reference media still left unobserved"
     assert outcomes["failed"] and executed, "no evaluated plan under app conditions"
-
-    # 3a) An observed failed first step lowers reliability of that prefix.
-    failures = 0
-    for i, e in enumerate(history):
-        p = e.get("experiential_plan") or {}
-        path = p.get("full_path", [])
-        if (p.get("outcome") != "failed" or p.get("origin") not in ("formed", "repaired")
-                or not e.get("reference_media") or len(path) < 1):
-            continue
-        assert p.get("executed_steps") == 1
-        before, after = copy.copy(b), copy.copy(b)
-        before.episodes = deque(history[:i], maxlen=b.episodes.maxlen)
-        after.episodes = deque(history[:i + 1], maxlen=b.episodes.maxlen)
-        prior, updated = before.plan_reliability(path[:1]), after.plan_reliability(path[:1])
-        assert updated < prior, ("failed prefix did not reduce reliability", e["tick"], prior, updated)
-        failures += 1
-    assert failures, "no qualifying failed plan with reference media"
-    print("failed prefixes lowering reliability", failures, flush=True)
-
-    # 3b) A matched pending step raises only the executed prefix.
-    successes = 0
-    for i, e in enumerate(history):
-        p = e.get("experiential_plan") or {}
-        path, n = p.get("full_path", []), p.get("executed_steps")
-        if p.get("outcome") != "pending" or type(n) is not int or not 1 <= n < len(path):
-            continue
-        before, after = copy.copy(b), copy.copy(b)
-        before.episodes = deque(history[:i], maxlen=b.episodes.maxlen)
-        after.episodes = deque(history[:i + 1], maxlen=b.episodes.maxlen)
-        assert after.plan_reliability(path[:n]) > before.plan_reliability(path[:n])
-        assert after.plan_reliability(path) == before.plan_reliability(path)
-        successes += 1
-    assert successes, "no matched pending prefix under app conditions"
-    print("matched pending prefixes", successes, flush=True)
+    assert seen["fail_down"], "no qualifying failed plan with reference media"
+    assert seen["pend_up"], "no matched pending prefix under app conditions"
+    print("failed prefixes lowering reliability", seen["fail_down"], flush=True)
+    print("matched pending prefixes", seen["pend_up"], flush=True)
 
     # 4) Injected input is not plan evidence.
     query = next((e.get("experiential_plan") or {})["full_path"][:1] for e in reversed(history)

@@ -64,6 +64,9 @@ def set_setting(key, value):
     return True
 
 MEMORY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "baby_memory.json")
+def long_memory_path():
+    """평생 기억 장부(SQLite). 저장 파일 옆에 둔다."""
+    return os.path.splitext(MEMORY_FILE)[0] + ".experiences.sqlite3"
 
 # ── 나이 환산 (네가 정한 것) ──
 #  1틱 = AGI가 인간 "1일"치를 배우는 양.  AGI 1살 = 365틱.
@@ -111,6 +114,7 @@ LIGHT=["dark","dim","bright"]; SOUND=["quiet","soft","loud"]
 ACTIONS=["gaze","reach","still","cry"]   # 본다 / 뻗는다 / 가만히 / 운다
 LEGACY_ACTIONS=list(ACTIONS)
 IMAGINE_TOP=3   # 컴퓨터 세상에서 행동 하나당 떠올리는 결과 수
+RECENT_EPISODES=300   # 저장 파일에 같이 두는 최근 경험 수(평생 기억은 장부에 전부)
 # 관측 형식 번호. 세상이 바뀌면 번호도 바뀌어 옛 경험과 섞이지 않는다.
 OBS_SCHEMA=3
 def apply_world_mode(mode):
@@ -680,8 +684,9 @@ class Baby:
         self._bin_sum=0.0; self._bin_n=0; self._bin_size=200
         self.last_signal=None
         self.last_action=None
-        # Bounded episodic observations: what happened, when and how it was sensed.
-        self.episodes=deque(maxlen=5000)
+        # 최근 경험(작업 기억). 평생 기억은 전부 장부(long_memory)에 남는다.
+        self.episodes=deque(maxlen=RECENT_EPISODES)
+        self._long=None
         self.action_effects={}
         self.sensory_word_experiences=[]
         self.media_reference_keys = {}
@@ -818,33 +823,23 @@ class Baby:
 
         Each observed action contributes at most one trial per source. A neutral
         Beta(1,1) prior expresses uncertainty, not an experienced outcome.
-        Legacy episodes without issued alternatives contribute nothing.
+        Evidence comes from every remembered experience, grouped by context.
         """
         totals = {a: {k: [0.0, 0] for k in ("direct", "transfer")} for a in ACTIONS}
         current = None if signal is None else set(signal)
         borrowed = {a: {k: [0.0, 0.0] for k in ("direct", "transfer")} for a in ACTIONS}
-        for ep in self.episodes:
-            action = ep.get("executed_action")
-            if (ep.get("source") != "simulated_environment" or
-                    ep.get("observation_schema") != OBS_SCHEMA or action not in totals or
-                    ep.get("after") is None):
-                continue
-            actual = set(ep["after"])
-            # Contextual evidence uses only the pre-action observation.
-            previous = ep.get("before")
-            weight = (1.0 if current is None or (previous is not None and current == set(previous))
-                      else self.sensory_similarity(current, set(previous or ())))
+        _, stats = self._ltm()
+        for action, g in stats.groups_for(OBS_SCHEMA, totals):
+            previous = set(g.before)
+            exact = current is None or current == previous
+            weight = 1.0 if exact else self.sensory_similarity(current, previous)
             if not weight:
                 continue
-            target = totals if current is None or (previous is not None and current == set(previous)) else borrowed
+            target = totals if exact else borrowed
             for kind, pair in target[action].items():
-                candidates = ep.get("action_forecast_evidence") or []
-                mass = sum(c.get(kind + "_support", 0) for c in candidates)
-                if mass > 0:
-                    pair[0] += weight * sum(c.get(kind + "_support", 0) for c in candidates
-                                   if set(c["signal"]) == actual) / mass
-                    pair[1] += weight
-        # Similar contexts supply provisional evidence, not independent local trials.
+                if g.rel_n[kind]:
+                    pair[0] += weight * g.rel_sum[kind]
+                    pair[1] += weight * g.rel_n[kind]
         for action, kinds in totals.items():
             for kind, pair in kinds.items():
                 hits, trials = borrowed[action][kind]
@@ -859,33 +854,13 @@ class Baby:
         """Provisional functional representations from observed transitions.
 
         A feature is represented by action-conditioned changes observed alongside
-        it. These are associations, not causal or semantic labels. Rebuilt from
-        retained episodes so counterexamples and restoration use the same evidence.
+        it. These are associations, not causal or semantic labels. Counts are
+        added once per experience and cover every remembered experience.
         """
-        profiles = defaultdict(lambda: defaultdict(float))
-        support = defaultdict(lambda: defaultdict(int))
-        for ep in self.episodes:
-            action = ep.get("executed_action")
-            if (ep.get("source") != "simulated_environment" or
-                    ep.get("observation_schema") != OBS_SCHEMA or action not in ACTIONS or
-                    ep.get("before") is None or ep.get("after") is None):
-                continue
-            before, after = set(ep["before"]), set(ep["after"])
-            for token in before:
-                row = profiles[token]
-                support[token][action] += 1
-                row[(action, "self", token in after)] += 1
-                for other in (before | after) - {token}:
-                    row[(action, other, other in before, other in after)] += 1
-        # Normalize within each experienced action: sampling one action more
-        # often must not by itself change the represented consequences.
-        result = {}
-        for token, row in profiles.items():
-            totals = defaultdict(float)
-            for key, count in row.items():
-                totals[key[0]] += count
-            result[token] = {key: count / totals[key[0]] for key, count in row.items()}
-        return (result, {k: dict(v) for k, v in support.items()}) if with_support else result
+        _, stats = self._ltm()
+        result, support = stats.normalized_profiles(OBS_SCHEMA)
+        result = {t: {k: v for k, v in row.items() if k[0] in ACTIONS} for t, row in result.items()}
+        return (result, support) if with_support else result
 
     def experiential_context_similarity(self, left, right, profiles, mix=0.5, support=None, action=None):
         """Combine perceptual association with learned functional evidence."""
@@ -933,23 +908,8 @@ class Baby:
 
     def representation_mix(self):
         """Learn relative predictive usefulness from issued transfer hypotheses."""
-        scores = {a: [[1.0, 2.0], [1.0, 2.0]] for a in ACTIONS}
-        for ep in self.episodes:
-            action = ep.get("executed_action")
-            if (ep.get("source") != "simulated_environment" or
-                    ep.get("observation_schema") != OBS_SCHEMA or action not in scores or
-                    ep.get("after") is None):
-                continue
-            candidates = ep.get("action_forecast_evidence") or []
-            actual = set(ep["after"])
-            for i, key in enumerate(("perceptual_transfer", "functional_transfer")):
-                total = sum(c.get(key, 0) for c in candidates)
-                if total:
-                    scores[action][i][0] += sum(c.get(key, 0) for c in candidates
-                        if set(c["signal"]) == actual) / total
-                    scores[action][i][1] += 1.0
-        rates = {a: [hits / trials for hits, trials in v] for a, v in scores.items()}
-        return {a: v[1] / sum(v) for a, v in rates.items()}
+        _, stats = self._ltm()
+        return stats.representation_mix(OBS_SCHEMA, ACTIONS)
 
     def experiential_context_discriminators(self):
         """Learn which observed features distinguish action consequences.
@@ -957,109 +917,17 @@ class Baby:
         Compare change distributions with and without each feature. No semantic
         labels or hidden environment state enter this representation.
         """
-        totals = defaultdict(Counter)
-        present = defaultdict(lambda: defaultdict(Counter))
-        joint = defaultdict(lambda: defaultdict(Counter))
-        from itertools import combinations
-        for ep in self.episodes:
-            action = ep.get("executed_action")
-            if (ep.get("source") != "simulated_environment" or
-                    ep.get("observation_schema") != OBS_SCHEMA or action not in ACTIONS or
-                    ep.get("before") is None or ep.get("after") is None):
-                continue
-            before, after = set(ep["before"]), set(ep["after"])
-            delta = (tuple(sorted(before - after)), tuple(sorted(after - before)))
-            totals[action][delta] += 1
-            for token in before:
-                present[action][token][delta] += 1
-            for pair in combinations(sorted(before), 2):
-                joint[action][pair][delta] += 1
-        result = {}
-        for action, rows in present.items():
-            result[action] = {}
-            for token, yes in rows.items():
-                no = totals[action] - yes
-                n, m = sum(yes.values()), sum(no.values())
-                if n and m:
-                    distance = sum(abs(yes[k]/n - no[k]/m) for k in yes.keys() | no.keys()) / 2
-                    result[action][token] = distance * min(n/(n+2), m/(m+2))
-            # Learn interactions only when all four observed configurations exist.
-            # Parity is a generic two-feature contrast, not an environment rule.
-            for pair, both in joint[action].items():
-                a, b = pair
-                only_a = rows[a] - both
-                only_b = rows[b] - both
-                neither = totals[action] - (both + only_a + only_b)
-                if not all((both, only_a, only_b, neither)):
-                    continue
-                odd, even = only_a + only_b, both + neither
-                n, m = sum(odd.values()), sum(even.values())
-                distance = sum(abs(odd[k]/n - even[k]/m) for k in odd.keys() | even.keys()) / 2
-                strength = distance * min(n/(n+2), m/(m+2))
-                extra = strength - max(result[action].get(a, 0), result[action].get(b, 0))
-                if extra > 0:
-                    result[action][pair] = extra
-        return result
+        _, stats = self._ltm()
+        return {a: v for a, v in stats.discriminators(OBS_SCHEMA).items() if a in ACTIONS}
 
     def experiential_revision_weights(self):
-        """Retain episodes but reduce influence after contradictory observations.
+        """Retain experiences but reduce influence after contradictory observations.
 
-        Only executed observations in the same sensory context and action
-        can revise an earlier outcome. Unrelated contexts and injected inputs
-        do not age evidence. This is a provisional plasticity mechanism, not
-        a claim that a changed outcome proves a changed causal law.
+        Weights are kept per context group (see long_memory.LearningStats._refresh):
+        a Bayesian change-point average over each group's whole outcome history.
         """
-        # Compare stationary and recursively segmented categorical histories.
-        # Integrate unknown outcome probabilities using a symmetric Dirichlet
-        # prior; average over all possible boundaries instead of choosing one.
-        import math
-        groups = defaultdict(list)
-        weights = {}
-        for index, ep in enumerate(self.episodes):
-            action = ep.get("executed_action")
-            if (ep.get("source") != "simulated_environment" or
-                    ep.get("observation_schema") != OBS_SCHEMA or action not in ACTIONS or
-                    ep.get("before") is None or ep.get("after") is None):
-                continue
-            groups[action, frozenset(ep["before"])].append((index, frozenset(ep["after"])))
-        for group in groups.values():
-            n = len(group)
-            total = Counter(outcome for _, outcome in group)
-            k = len(total)
-            if n < 2 or k < 2:
-                continue
-            def evidence(counts, size):
-                return math.lgamma(k) - math.lgamma(k + size) + sum(math.lgamma(v + 1) for v in counts.values())
-            # Compare a stationary model with a recursively segmented history.
-            # Each prefix can itself contain a change; retain uncertainty over
-            # the last boundary rather than discarding older episodes.
-            def logsum(values):
-                peak = max(values)
-                return peak + math.log(sum(math.exp(v-peak) for v in values))
-            # Prefix evidence uses the same symmetric categorical prior.
-            # Bound the candidate grid for long histories, not the memory itself.
-            stride = max(1, (n + 63) // 64)
-            boundaries = [0] + list(range(stride, n, stride)) + [n]
-            prefix = [0.0]
-            for end_pos, end in enumerate(boundaries[1:], 1):
-                counts = Counter(outcome for _, outcome in group[:end])
-                terms = [evidence(counts, end)]
-                for start_pos, start in enumerate(boundaries[1:end_pos], 1):
-                    segment = Counter(outcome for _, outcome in group[start:end])
-                    terms.append(prefix[start_pos] + evidence(segment, end-start)
-                                 - math.log(end_pos-1))
-                prefix.append(logsum(terms) - (math.log(2) if end_pos > 1 else 0.0))
-            peak = max(terms)
-            masses = [math.exp(v-peak) for v in terms]
-            norm = sum(masses)
-            cumulative = 0.0
-            pos = 0
-            for j, (index, _) in enumerate(group):
-                while pos < len(masses) and boundaries[pos] <= j:
-                    cumulative += masses[pos]
-                    pos += 1
-                weights[index] = cumulative / norm
-        return weights
+        _, stats = self._ltm()
+        return {(a, g.before): dict(g.rev_mass) for a, g in stats.groups_for(OBS_SCHEMA, ACTIONS)}
 
     def experience_forecasts(self, signal=None):
         """Retrieve action-conditioned alternatives from executed experiences only.
@@ -1078,13 +946,13 @@ class Baby:
         return self._experience_forecasts_uncached(observed)
 
     def _episode_statistics(self):
-        """Episode-wide derived evidence; reused only while learning state is frozen."""
+        """Derived evidence over all remembered experiences; reused within a step."""
         frozen = getattr(self, "_frozen_choice", None)
         if frozen is not None and "statistics" in frozen:
             return frozen["statistics"]
         profiles, profile_support = self.experiential_concept_profiles(with_support=True)
         stats = (profiles, profile_support, self.representation_mix(),
-                 self.experiential_context_discriminators(), self.experiential_revision_weights())
+                 self.experiential_context_discriminators(), None)
         if frozen is not None:
             frozen["statistics"] = stats
         return stats
@@ -1092,53 +960,48 @@ class Baby:
     def _experience_forecasts_uncached(self, observed):
         current = set(observed or ())
         votes = {a: defaultdict(float) for a in ACTIONS}
-        state_votes = {a: [] for a in ACTIONS}
+        state_mass = {a: 0.0 for a in ACTIONS}        # sum of similarity/(1+|mood-m|)
+        state_known = {a: 0.0 for a in ACTIONS}       # sum of similarity with known mood
         direct_votes = {a: defaultdict(float) for a in ACTIONS}
         transfer_votes = {a: defaultdict(float) for a in ACTIONS}
-        profiles, profile_support, mix, discriminators, revision = self._episode_statistics()
+        profiles, profile_support, mix, discriminators, _ = self._episode_statistics()
         channels = {a: [defaultdict(float), defaultdict(float)] for a in ACTIONS}
-        for index, ep in enumerate(self.episodes):
-            action = ep.get("executed_action")
-            if ep.get("source") != "simulated_environment" or ep.get("observation_schema") != OBS_SCHEMA or action not in votes:
-                continue
-            before, after = ep.get("before"), ep.get("after")
-            if before is None or after is None or observed is None:
-                continue
-            old = set(before)
-            perceptual = 1.0 if old == current else self.sensory_similarity(old, current)
-            functional = 1.0 if old == current else self.experiential_context_similarity(old, current, profiles, mix=1.0, support=profile_support, action=action)
-            # Discount transfer across learned consequence boundaries, while
-            # preserving uncertainty and allowing contradictory evidence.
-            if old != current:
-                relevance = discriminators.get(action, {})
-                difference = old ^ current
-                interaction = sum(w for pair, w in relevance.items()
-                                  if isinstance(pair, tuple) and len(difference.intersection(pair)) == 1)
-                discount = 1.0 / (1.0 + sum(relevance.get(t, 0.0) for t in difference) + interaction)
-                perceptual *= discount
-                functional *= discount
-            perceptual *= revision.get(index, 1.0)
-            functional *= revision.get(index, 1.0)
-            similarity = (1 - mix[action]) * perceptual + mix[action] * functional
-            if similarity:
-                # Transfer observed changes rather than copying an entire old scene.
-                # Preserve novel context provisionally; this is a hypothesis,
-                # not a new observation. Direct experiences can contradict it.
-                if current != old:
-                    removed = old - set(after)
-                    added = set(after) - old
-                    transferred = (current - removed) | added
-                    outcome = tuple(sorted(transferred))
-                else:
-                    outcome = tuple(sorted(set(after)))
-                if current != old:
-                    channels[action][0][outcome] += perceptual
-                    channels[action][1][outcome] += functional
-                votes[action][outcome] += similarity
-                evidence = direct_votes if current == old else transfer_votes
-                evidence[action][outcome] += similarity
-                if ep.get("mood_before_action") is not None:
-                    state_votes[action].append((similarity, ep["mood_before_action"]))
+        _, stats = self._ltm()
+        if observed is not None:
+            # One pass over context groups (every remembered experience is in a group).
+            for action, g in stats.groups_for(OBS_SCHEMA, votes):
+                old = set(g.before)
+                perceptual = 1.0 if old == current else self.sensory_similarity(old, current)
+                functional = 1.0 if old == current else self.experiential_context_similarity(old, current, profiles, mix=1.0, support=profile_support, action=action)
+                if old != current:
+                    relevance = discriminators.get(action, {})
+                    difference = old ^ current
+                    interaction = sum(w for pair, w in relevance.items()
+                                      if isinstance(pair, tuple) and len(difference.intersection(pair)) == 1)
+                    discount = 1.0 / (1.0 + sum(relevance.get(t, 0.0) for t in difference) + interaction)
+                    perceptual *= discount
+                    functional *= discount
+                base = (1 - mix[action]) * perceptual + mix[action] * functional
+                if not base:
+                    continue
+                for after, mass in g.rev_mass.items():
+                    if not mass:
+                        continue
+                    similarity = base * mass
+                    if current != old:
+                        removed = old - set(after)
+                        added = set(after) - old
+                        outcome = tuple(sorted((current - removed) | added))
+                        channels[action][0][outcome] += perceptual * mass
+                        channels[action][1][outcome] += functional * mass
+                    else:
+                        outcome = tuple(sorted(set(after)))
+                    votes[action][outcome] += similarity
+                    (direct_votes if current == old else transfer_votes)[action][outcome] += similarity
+                if g.rev_known:
+                    state_known[action] += base * g.rev_known
+                    state_mass[action] += base * sum(w / (1.0 + abs(self.mood - m / 100.0))
+                                                     for m, w in g.rev_mood.items())
         result = {}
         reliability = self.action_forecast_reliability(current)
         for action, outcomes in votes.items():
@@ -1148,12 +1011,8 @@ class Baby:
                           for outcome in outcomes}
             calibrated_total = sum(calibrated.values())
             alternatives = sorted(calibrated.items(), key=lambda x: (-x[1], x[0]))
-            # Higher evidence reduces the drive to sample the same context.
-            # No evidence is not a prediction, nor a reward/punishment.
-            # Context coverage includes the experienced internal state. A new
-            # internal state opens exploration without assigning a preferred outcome.
-            state_support = sum(w / (1.0 + abs(self.mood - m)) for w, m in state_votes[action])
-            legacy_support = max(0.0, support - sum(w for w, _ in state_votes[action]))
+            state_support = state_mass[action]
+            legacy_support = max(0.0, support - state_known[action])
             result[action] = {"support": support, "state_support": state_support,
                 "exploration_weight": 1.0 / (1.0 + legacy_support + state_support),
                 "reliability": reliability[action], "representation_mix": mix[action],
@@ -1272,11 +1131,8 @@ class Baby:
                 continue
             strengths = sorted((v[0] for v in words.values()), reverse=True)
             last = max(v[1] for v in words.values())
-            observations = sum(self.sensory_similarity(current, e["after"])
-                for e in self.episodes if e.get("tick", -1) > last
-                and e.get("source") == "simulated_environment"
-                and e.get("observation_schema") == OBS_SCHEMA
-                and e.get("executed_action") == action)
+            observations = sum(count * self.sensory_similarity(current, list(after))
+                for after, count in self._ltm()[1].reobservations_after(OBS_SCHEMA, action, last).items())
             result[action] = max(result[action], strengths[1] / (1.0 + observations))
         return result
 
@@ -1321,94 +1177,35 @@ class Baby:
         return self._plan_reliability_uncached(steps)
 
     def _plan_reliability_uncached(self, steps):
+        """Verified plan evidence is indexed once by its action/change signature."""
         hits = misses = 0.0
         local_hits = local_misses = 0.0
-        history = list(self.episodes)
-        for i, e in enumerate(history):
-            p = e.get("experiential_plan") or {}
-            if e.get("source") != "simulated_environment":
-                continue
-            if p.get("outcome") not in ("completed", "failed", "pending"):
-                continue
-            old = p.get("full_path", [])
-            candidate = steps
-            if not old or not candidate:
-                continue
-            n = p.get("executed_steps")
-            # Legacy records: infer only an unambiguous executed prefix.
-            if n is None:
-                if p.get("origin") in ("formed", "repaired"):
-                    n = 1
-                elif p.get("origin") == "continued":
-                    possible = [i + 1 for i, step in enumerate(old)
-                                if i > 0 and
-                                step["action"] == e.get("executed_action")
-                                and set(step["before"]) == set(e.get("before") or ())
-                                and set(step["after"]) == set(p.get("expected") or ())]
-                    if len(possible) != 1:
-                        continue
-                    n = possible[0]
-            if type(n) is not int or not 1 <= n <= len(old) or len(candidate) < n:
-                continue
-            terminal = old[n - 1]
-            if (e.get("before") is None or e.get("after") is None
-                    or terminal["action"] != e.get("executed_action")
-                    or set(terminal["before"]) != set(e["before"])
-                    or set(terminal["after"]) != set(p.get("expected") or ())):
-                continue
-            # Validate the earlier executed steps against actual contiguous
-            # observations. A stored imagined path alone is not experience.
-            if i < n - 1 or type(e.get("tick")) is not int:
-                continue
-            verified = True
-            for j, earlier in enumerate(old[:n - 1]):
-                observed = history[i - n + 1 + j]
-                ep = observed.get("experiential_plan") or {}
-                if (observed.get("source") != "simulated_environment"
-                        or observed.get("tick") != e["tick"] - n + 1 + j
-                        or observed.get("executed_action") != earlier["action"]
-                        or observed.get("before") is None
-                        or observed.get("after") is None
-                        or set(observed["before"]) != set(earlier["before"])
-                        or set(observed["after"]) != set(earlier["after"])
-                        or ep.get("outcome") != "pending"
-                        or ep.get("full_path") != old
-                        or ep.get("matched") is not True):
-                    verified = False
-                    break
-            if not verified:
-                continue
-            matched = set(terminal["after"]) == set(e["after"])
-            if p["outcome"] == "failed":
-                if matched:
+        if not steps:
+            return 0.5
+        _, stats = self._ltm()
+        import long_memory
+        for n in range(1, len(steps) + 1):
+            candidate = steps[:n]
+            for rec in stats.plan_records(OBS_SCHEMA, long_memory.LearningStats.signature(candidate)):
+                if rec["n"] != n:
                     continue
-            else:
-                # A matched intermediate step is evidence only for its
-                # observed prefix, never for an unexecuted continuation.
-                if not matched or len(candidate) != n:
-                    continue
-                if (p["outcome"] == "completed") != (n == len(old)):
-                    continue
-            old, candidate = old[:n], candidate[:n]
-            weight = 1.0
-            for x, y in zip(old, candidate):
-                xb, xa = set(x["before"]), set(x["after"])
-                yb, ya = set(y["before"]), set(y["after"])
-                if x["action"] != y["action"] or (xa-xb, xb-xa) != (ya-yb, yb-ya):
-                    weight = 0.0
-                    break
-                if xb != yb:
-                    weight *= self.sensory_similarity(xb, yb)
-            exact = weight > 0 and all(x["action"] == y["action"] and
-                        set(x["before"]) == set(y["before"]) and
-                        set(x["after"]) == set(y["after"]) for x, y in zip(old, candidate))
-            if exact:
-                local_hits += matched
-                local_misses += p["outcome"] == "failed"
-            else:
-                hits += weight * matched
-                misses += weight * (p["outcome"] == "failed")
-        # Borrowed evidence is provisional and fades with direct experience.
+                if not rec["failed"] and len(steps) != n:
+                    continue      # a matched step is evidence only for its executed prefix
+                old = rec["path"]
+                weight = 1.0
+                for x, y in zip(old, candidate):
+                    xb, yb = set(x["before"]), set(y["before"])
+                    if xb != yb:
+                        weight *= self.sensory_similarity(xb, yb)
+                exact = weight > 0 and all(x["action"] == y["action"] and
+                            set(x["before"]) == set(y["before"]) and
+                            set(x["after"]) == set(y["after"]) for x, y in zip(old, candidate))
+                if exact:
+                    local_hits += rec["matched"]
+                    local_misses += rec["failed"]
+                else:
+                    hits += weight * rec["matched"]
+                    misses += weight * rec["failed"]
         borrowed = hits + misses
         scale = 1.0 / ((1.0 + borrowed) * (1.0 + local_hits + local_misses))
         return (1 + local_hits + scale * hits) / (2 + local_hits + local_misses + scale * borrowed)
@@ -1469,8 +1266,7 @@ class Baby:
 
     def developmental_status(self):
         return {"policy": "experience_coverage_and_disagreement", "forecasts": self.experience_forecasts(),
-                "retained_executed_experiences": sum(e.get("source") == "simulated_environment"
-                    and e.get("executed_action") in ACTIONS for e in self.episodes),
+                "retained_executed_experiences": self._ltm()[1].counts.get(OBS_SCHEMA, 0),
                 "legacy_reward_used_for_choice": False,
                 "learned_sensory_tokens": len(self.sensory_contexts)}
 
@@ -1513,9 +1309,67 @@ class Baby:
                               "world_before": None, "world_after": None,
                               "prediction_before_action": None, "prediction_correct": None,
                               "vision_source": None, "audio_source": None, "word_source": None})
+        self._remember(self.episodes[-1])
         return {"t": self.lived, "seen": actual.copy(), "guess": None,
                 "status": "observed", "action": None, "reward": None,
                 "mood": round(self.mood, 3), "feeling": self.last_feeling}
+
+    # ───────────── 평생 기억 ─────────────
+    def _ltm(self):
+        """(장부, 학습 통계). 처음 쓸 때 장부를 열고, 있던 기억으로 통계를 다시 쌓는다."""
+        lm = getattr(self, "_long", None)
+        if lm is None:
+            import long_memory
+            path = long_memory_path()
+            store = long_memory.ExperienceStore(path)
+            stats = long_memory.LearningStats()
+            if store.count() and self.lived == 0 and not getattr(self, "_legacy_episodes", None):
+                # 새로 태어난 아기인데 장부가 남아 있다 → 지우지 않고 옆으로 옮겨 보관
+                store.close()
+                import time as _t
+                for suffix in ("", "-wal", "-shm"):
+                    if os.path.exists(path + suffix):
+                        os.replace(path + suffix, path + f".보관-{int(_t.time())}" + suffix)
+                store = long_memory.ExperienceStore(path)
+            if store.count():
+                if store.max_tick() > self.lived:
+                    store.drop_after(self.lived)      # 저장 전에 꺼진 만큼만 되돌림(저장 파일과 맞춤)
+                for ep in store.iter_all():
+                    stats.add(ep)
+            else:
+                legacy = getattr(self, "_legacy_episodes", None) or list(self.episodes)
+                for ep in legacy:                      # 장부 없던 때의 기억을 옮긴다
+                    store.append(ep, title=ep.get("screen_title"))
+                    stats.add(ep)
+                store.commit()
+            self._legacy_episodes = None
+            self._long = lm = (store, stats)
+        return lm
+
+    def _remember(self, ep):
+        """겪은 걸 평생 기억에 넣는다(지우지 않음)."""
+        store, stats = self._ltm()
+        store.append(ep, title=ep.get("screen_title"))
+        stats.add(ep)
+
+    def _close_long_memory(self):
+        lm = getattr(self, "_long", None)
+        if lm is not None:
+            try:
+                lm[0].close()
+            except Exception:
+                pass
+        self._long = None
+
+    def recall(self, word=None, *, title=None, action=None, since=None, until=None, limit=20):
+        """기억 꺼내기: 단어·화면·행동·시간으로 바로 찾는다."""
+        return self._ltm()[0].recall(word=word, title=title, action=action,
+                                     since=since, until=until, limit=limit)
+
+    def memory_size(self):
+        store, stats = self._ltm()
+        return {"remembered": store.count(), "executed": dict(stats.counts),
+                "context_groups": len(stats.groups), "file": store.path}
 
     # ───────────── 컴퓨터 세상 (몸 없는 컴퓨터로 사는 것) ─────────────
     def _active_world(self):
@@ -1909,8 +1763,10 @@ class Baby:
         if computer:
             self.episodes[-1]["environment"] = "computer:" + getattr(w.source, "kind", "?")
             self.episodes[-1]["focus"] = w.focus
+            self.episodes[-1]["screen_title"] = w.screen.title
             if goal_steps:
                 self.episodes[-1]["experiential_plan"]["goal"] = self.current_goal.get("word")
+        self._remember(self.episodes[-1])
         self.last_signal=actual; self.last_action=action; self.lived+=1
         if computer:
             self._after_computer_step(w, action)
@@ -3050,6 +2906,7 @@ class Baby:
                 'target': list(target), 'capture_session': capture_session, 'forecast': self._freeze_sensory_forecast(self.cross_sensory_forecast(signal, modality, source, target), ':'.join(target))}
         self.episodes.append({**record, "source": "externally_reported_sensor", "action": None,
                               "object": None, "heard_word": None, "after": list(signal), "reward": 0.0})
+        self._remember(self.episodes[-1])
         return True
 
     def reported_language_evidence(self, features, modality, source):
@@ -3191,6 +3048,7 @@ class Baby:
                         "recognition_correct": (prior_recognition["object"] == obj and
                                                 prior_recognition["word"] == word)
                                                if prior_recognition else None})
+        self._remember(episode)
         self._learn_sensory_context(signal, stream=modality + ":" + source)
         self.word_link[obj][lang][word] += 1
         self.labeled_observations.append({"event_id": event_id, "tick": self.lived,
@@ -4655,6 +4513,8 @@ class Baby:
 
     def save(self):
         self._require_valid_learning_state()
+        if getattr(self, "_long", None) is not None:
+            self._long[0].commit()       # 장부를 먼저 확정한 뒤 저장 파일을 쓴다
         data = (self._save_general_durable() if getattr(self, "_ledger_identity", None)
                 else self._memory_snapshot())
         # Atomic replacement prevents interrupted writes from truncating long-term memory.
@@ -4900,7 +4760,9 @@ class Baby:
         self.reward_sum=d.get("reward_sum",0.0); self.reward_n=d.get("reward_n",0)
         self.hist=[tuple(x) for x in d.get("hist_tail",[])]
         self.explored=set(d.get("explored",[]))
-        self.episodes=deque(d.get("episodes",[])[-5000:], maxlen=5000)
+        self._close_long_memory()
+        self._legacy_episodes = list(d.get("episodes", []))   # 옛 기억(장부 없던 때) 옮기기용
+        self.episodes=deque(self._legacy_episodes[-RECENT_EPISODES:], maxlen=RECENT_EPISODES)
         self._restore_world(d.get("world_state", {}))
         if isinstance(d.get("working_memory"), list):
             self.working_memory.clear()
@@ -5236,6 +5098,13 @@ def reset_baby(mem_len=2):
         raise RuntimeError("durable memory reset requires explicit archival of the ledger and JSON")
     if os.path.exists(MEMORY_FILE):
         os.remove(MEMORY_FILE)
+    old = _current.get("baby")
+    if old is not None:
+        old._close_long_memory()
+    lp = long_memory_path()
+    for suffix in ("", "-wal", "-shm"):
+        if os.path.exists(lp + suffix):
+            os.remove(lp + suffix)       # 사용자가 직접 '처음부터'를 누른 경우만 지운다
     _current["baby"] = _make(mem_len=mem_len, restore=False)
     return _current["baby"]
 auto=AutoGrow(get_baby)
