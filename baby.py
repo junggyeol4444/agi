@@ -1525,6 +1525,8 @@ class Baby:
                 self._semantic.observe_page(title, morph.segments(text))
                 self.curiosity.pop(title, None)
                 self.explored.add(title)
+                if read["kind"] == "page":
+                    self._look_and_listen(title, tick)
                 self._clog(f"📖 '{title}' 읽음 — {text[:40]}")
             for a in self.heard_answers.get(title, []):
                 if a.get("text") not in (None, "몰라"):
@@ -1646,6 +1648,50 @@ class Baby:
             out[w] = out.get(w, 0.0) + 0.5
         return out
 
+    def _look_and_listen(self, word, tick):
+        """읽은 단어의 그림·소리를 함께 겪는다(진짜 인터넷이면 진짜, 아니면 샘플).
+        그림·단어 연결(sensory_word_experiences)에 쌓여 '생김새가 비슷한 말'이 된다."""
+        if not isinstance(getattr(self, "sensory_word_experiences", None), list):
+            self.sensory_word_experiences = []
+        real = bool(SETTINGS.get('internet'))
+        if HAS_VISION:
+            try:
+                feats = vision.see(word, use_real=real and SETTINGS.get('real_image', False))
+            except Exception:
+                feats = None
+            if feats:
+                self.sensory_word_experiences.append({"features": list(feats), "word": word, "lang": "ko",
+                    "vision_source": "real_image" if real else "synthetic_image", "audio_source": None, "tick": tick})
+        if HAS_AUDIO:
+            try:
+                feats = audio.hear(word, use_real=real and SETTINGS.get('real_sound', False))
+            except Exception:
+                feats = None
+            if feats:
+                self.sensory_word_experiences.append({"features": list(feats), "word": word, "lang": "ko",
+                    "vision_source": None, "audio_source": "real_sound" if real else "synthetic_sound", "tick": tick})
+
+    def looks_like(self, word, k=3):
+        """생김새(그림 특징)가 비슷한 말 — 함께 겪은 그림으로."""
+        rows = [r for r in getattr(self, "sensory_word_experiences", []) if r.get("word") == word and r.get("vision_source")]
+        if not rows:
+            return []
+        guess = self.sensory_word_hypotheses(rows[-1]["features"])
+        return sorted(((w, round(v, 3)) for w, v in guess.items() if w != word), key=lambda x: -x[1])[:k]
+
+    def sense(self, modality, signal):
+        """카메라·마이크로 들어온 것: 관측으로 남기고, 겪은 것 중 무엇과 닮았는지 짐작."""
+        import uuid
+        source = "camera" if modality == "vision" else "microphone"
+        with self.lock:
+            self.observe_unlabeled(list(signal), event_id=f"sense-{uuid.uuid4()}", modality=modality, source=source)
+            guess = self.sensory_word_hypotheses(signal)
+            top = sorted(guess.items(), key=lambda x: -x[1])[:3]
+            self.save()
+        return {"features": list(signal), "guess": [(w, round(v, 3)) for w, v in top],
+                "say": (f"{top[0][0]} 같아" if top else "처음 보는 거야") if modality == "vision"
+                       else (f"{top[0][0]} 소리 같아" if top else "처음 듣는 소리야")}
+
     def _semantic_fresh(self):
         """단어 나누기가 많이 늘었으면 읽은 글로 뜻을 다시 정리한다."""
         m, _ = self._language()
@@ -1665,6 +1711,7 @@ class Baby:
                 "함께 나온 말": self._semantic.related(word),
                 "넓은 말 후보": self._semantic.broader(word),
                 "비슷한 말": self._semantic.similar(word),
+                "생김새가 비슷한 말": self.looks_like(word),
                 "들은 말": [a["text"] for a in heard[-3:]],
                 "들은 말이 읽은 것과 맞음": [a.get("matches_reading") for a in heard[-3:]],
                 "기억 속 순간": len(self.recall(word, limit=1000))}

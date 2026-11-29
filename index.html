@@ -227,6 +227,48 @@ function _appendChat(who, text, cls){
     : `<b style="color:#9ece6a">아이:</b> ${text}` + (cls?` <span class="hint">(${cls})</span>`:"");
   log.appendChild(d); log.scrollTop=log.scrollHeight;
 }
+// 카메라: 작은 그림 한 장(64x64)만 보낸다
+async function senseCamera(){
+  const out=document.getElementById("o_sense");
+  try{
+    const st=await navigator.mediaDevices.getUserMedia({video:true});
+    const v=document.createElement("video"); v.srcObject=st; v.muted=true; await v.play();
+    await new Promise(r=>setTimeout(r,600));
+    const c=document.createElement("canvas"); c.width=64; c.height=64;
+    c.getContext("2d").drawImage(v,0,0,64,64);
+    st.getTracks().forEach(t=>t.stop());
+    const r=await post("/sense",{modality:"vision",data:c.toDataURL("image/png")});
+    out.textContent = r.ok ? `👀 ${r.say} — 본 특징: ${r.features.join(", ")}` : `못 봤어요: ${r.error}`;
+  }catch(e){ out.textContent="카메라를 못 열었어요(권한 확인): "+e; }
+}
+// 마이크: 1초 소리 → 8kHz 16비트 WAV로 보낸다
+async function senseMic(){
+  const out=document.getElementById("o_sense");
+  try{
+    const st=await navigator.mediaDevices.getUserMedia({audio:true});
+    const ctx=new (window.AudioContext||window.webkitAudioContext)();
+    const src=ctx.createMediaStreamSource(st);
+    const proc=ctx.createScriptProcessor(4096,1,1); const chunks=[];
+    proc.onaudioprocess=e=>chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    src.connect(proc); proc.connect(ctx.destination);
+    out.textContent="🎧 듣는 중…";
+    await new Promise(r=>setTimeout(r,1000));
+    proc.disconnect(); src.disconnect(); st.getTracks().forEach(t=>t.stop());
+    const sr=ctx.sampleRate; await ctx.close();
+    const all=new Float32Array(chunks.reduce((n,c)=>n+c.length,0)); let o=0; for(const c of chunks){all.set(c,o); o+=c.length;}
+    const step=sr/8000, n=Math.floor(all.length/step), pcm=new Int16Array(n);
+    for(let i=0;i<n;i++){ const x=Math.max(-1,Math.min(1,all[Math.floor(i*step)])); pcm[i]=x*32767; }
+    const buf=new ArrayBuffer(44+n*2), dv=new DataView(buf);
+    const w=(p,s)=>{for(let i=0;i<s.length;i++) dv.setUint8(p+i,s.charCodeAt(i));};
+    w(0,"RIFF"); dv.setUint32(4,36+n*2,true); w(8,"WAVE"); w(12,"fmt "); dv.setUint32(16,16,true);
+    dv.setUint16(20,1,true); dv.setUint16(22,1,true); dv.setUint32(24,8000,true); dv.setUint32(28,16000,true);
+    dv.setUint16(32,2,true); dv.setUint16(34,16,true); w(36,"data"); dv.setUint32(40,n*2,true);
+    for(let i=0;i<n;i++) dv.setInt16(44+i*2,pcm[i],true);
+    let bin=""; const bytes=new Uint8Array(buf); for(let i=0;i<bytes.length;i++) bin+=String.fromCharCode(bytes[i]);
+    const r=await post("/sense",{modality:"audio",data:btoa(bin)});
+    out.textContent = r.ok ? `👂 ${r.say} — 들은 특징: ${r.features.join(", ")}` : `못 들었어요: ${r.error}`;
+  }catch(e){ out.textContent="마이크를 못 열었어요(권한 확인): "+e; }
+}
 // 사람 반응: 👍/👎 = 목소리의 좋음/아님처럼 아이가 타고난 신호로 받는다(배우는 재료)
 function _appendFeedback(mind){
   const log=document.getElementById("chat_log"); if(!log) return;
@@ -480,6 +522,15 @@ const CONTENT = {
       <label class="hint" style="display:flex;align-items:center;gap:6px;margin-top:6px;cursor:pointer">
         <input type="checkbox" id="speak_on" checked> 🔊 답을 소리로 읽어주기
       </label>
+    </div>
+    <div class="card">
+      <div class="label">📷🎧 보여주기·들려주기 — 카메라·마이크</div>
+      <div class="hint">찍은 그림·들은 소리를 아이가 그림·소리 특징으로 받아요. 겪은 것 중 무엇과 닮았는지 짐작해요(처음엔 잘 못 맞혀요).</div>
+      <div class="row" style="gap:6px;margin-top:6px">
+        <button onclick="senseCamera()">📷 카메라로 보여주기</button>
+        <button onclick="senseMic()">🎧 1초 들려주기</button>
+      </div>
+      <div id="o_sense" class="hint" style="margin-top:6px"></div>
     </div>`,
   1: `
     <div class="card">

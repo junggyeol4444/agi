@@ -165,6 +165,29 @@ class Handler(BaseHTTPRequestHandler):
                 val=[made] if (self.path=="/think" and made) else ([] if self.path=="/think" else (made or word))
                 self._json({"ok":True,"word":word,key:val,
                             "note":"배운 말로 지어냄" if made else "아직 문장을 못 만듦(더 듣고 읽어야 함)"})
+        elif self.path=="/sense":
+            # 카메라·마이크: 화면(브라우저)이 찍은 그림/소리 → 같은 특징으로 바꿔 아기에게
+            import base64, io
+            b=baby.get_baby()
+            mod=data.get("modality")
+            try:
+                raw=base64.b64decode((data.get("data") or "").split(",")[-1])
+                if mod=="vision":
+                    from PIL import Image
+                    import vision
+                    signal=vision.features_to_signal(vision.retina(Image.open(io.BytesIO(raw))))
+                elif mod=="audio":
+                    import audio
+                    feat=audio.ear(raw)
+                    signal=audio.features_to_signal(feat) if feat else None
+                else:
+                    signal=None
+                if not signal:
+                    self._json({"ok":False,"error":"특징을 못 뽑음"})
+                else:
+                    self._json({"ok":True,**b.sense(mod, list(signal))})
+            except Exception as e:
+                self._json({"ok":False,"error":f"{type(e).__name__}: {e}"})
         elif self.path=="/feedback":
             # 사람 반응(👍/👎) — 목소리의 좋음/아님처럼 타고난 신호로 받는다
             b=baby.get_baby()
