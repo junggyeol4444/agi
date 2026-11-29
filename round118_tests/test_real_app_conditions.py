@@ -31,6 +31,7 @@ with tempfile.TemporaryDirectory() as td:
     # Image download runs in a background thread (timing differs per run);
     # synthetic audio is synchronous and already makes every step reference media.
     baby.HAS_VISION = False
+    baby.set_setting("world", "legacy")   # 118차 시험은 예전 빛·소리 세상 조건
     assert baby.HAS_AUDIO, "audio.py (numpy) is required to reproduce app conditions"
     b = baby.Baby()
     b.world.objects = {}

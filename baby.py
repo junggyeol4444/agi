@@ -27,6 +27,12 @@ SETTINGS = {
     'real_image': USE_REAL_IMAGE,
     'real_sound': USE_REAL_SOUND,
     'real_translation': USE_REAL_TRANSLATION,
+    # 아기가 사는 세상: 'computer' = 몸 없는 컴퓨터(화면·링크·검색·사람),
+    #                  'legacy'   = 예전 빛·소리·접촉 세상
+    'world': 'computer',
+    # computer 세상의 내용: False = 시뮬레이션(사전으로 만든 페이지, 인터넷 안 씀)
+    #                      True  = 진짜 인터넷(위키백과, 사용자 PC에서만)
+    'internet': False,
     'real_search': True,   # 사람처럼 브라우저로 검색엔진 조사 — 기본 켜짐(네 컴퓨터).
                            # 아이가 찾는 방법 = 사람: 검색창에 치고 → 사이트 열어 읽음.
                            # (⚙설정에서 끌 수 있음. playwright 없으면 자동으로 못 켜짐)
@@ -36,8 +42,19 @@ def set_setting(key, value):
     """화면 버튼이 부르는 함수. 설정을 켜고/끄고, 관련 캐시를 비워 새로 받게 한다."""
     if key not in SETTINGS:
         return False
-    SETTINGS[key] = bool(value)
+    if key == 'world':
+        if isinstance(value, bool):          # 화면 버튼은 켜기/끄기로 보낸다
+            value = 'computer' if value else 'legacy'
+        if value not in ('computer', 'legacy'):
+            return False
+        SETTINGS[key] = value
+        apply_world_mode(value)
+    else:
+        SETTINGS[key] = bool(value)
     b = _current.get('baby')
+    if b is not None and key in ('world', 'internet'):
+        b._env = None              # 다음 걸음에 새 세상으로 다시 만든다
+        b.last_signal = None
     if b is not None:
         # 켜면 다음에 새 특징을 받아오도록 캐시를 비운다
         if key == 'real_image':
@@ -92,6 +109,28 @@ def stage_for_learning(baby):
 #  행동은 여러 개. 아기는 겪으며 "이 상황엔 이 행동" 을 스스로 배운다.
 LIGHT=["dark","dim","bright"]; SOUND=["quiet","soft","loud"]
 ACTIONS=["gaze","reach","still","cry"]   # 본다 / 뻗는다 / 가만히 / 운다
+LEGACY_ACTIONS=list(ACTIONS)
+IMAGINE_TOP=3   # 컴퓨터 세상에서 행동 하나당 떠올리는 결과 수
+# 관측 형식 번호. 세상이 바뀌면 번호도 바뀌어 옛 경험과 섞이지 않는다.
+OBS_SCHEMA=3
+def apply_world_mode(mode):
+    """세상 종류에 맞게 행동 목록과 관측 형식을 바꾼다(제자리 변경: 다른 곳 참조 유지)."""
+    global OBS_SCHEMA
+    if mode == 'computer':
+        try:
+            import computer_world
+        except ImportError as e:
+            print("컴퓨터 세상 파일(computer_world.py)이 없어 예전 세상으로 삽니다:", e)
+            SETTINGS['world'] = 'legacy'
+            ACTIONS[:] = LEGACY_ACTIONS
+            OBS_SCHEMA = 3
+            return
+        ACTIONS[:] = computer_world.ACTIONS
+        OBS_SCHEMA = 4
+    else:
+        ACTIONS[:] = LEGACY_ACTIONS
+        OBS_SCHEMA = 3
+apply_world_mode(SETTINGS.get('world', 'legacy'))
 # 4단계: 옹알이 후보(아직 뜻 없는 소리 조각).
 BABBLE=["ba","mu","da","go","ne","pa","ti","lo","wa","ki","bo","na","se","ru","mi"]
 # 환경의 사물들: 사물(경험) -> {언어코드: 단어}.
@@ -503,6 +542,46 @@ _SAMPLE_TRANSLATIONS = {
 
 # 검증용 샘플 페이지(크롤링 막힌 환경에서 꼬리물기 구조 확인).
 # 진짜는 crawler가 위키백과를 긁어온다(네 컴퓨터).
+# 컴퓨터 세상(시뮬) 내용: 사전이 없을 때 쓰는 작은 내장 페이지(직접 쓴 짧은 설명).
+_BUILTIN_SIM_ENTRIES = [
+    {"word": "사과", "definition": "빨갛고 둥근 과일. 나무에서 열린다.", "category": "음식"},
+    {"word": "과일", "definition": "나무나 풀에서 열리는 먹을 수 있는 열매.", "category": "음식"},
+    {"word": "열매", "definition": "식물이 꽃이 진 뒤에 맺는 것.", "category": "식물"},
+    {"word": "나무", "definition": "단단한 줄기가 있고 오래 사는 식물.", "category": "식물"},
+    {"word": "식물", "definition": "땅에 뿌리를 내리고 햇빛으로 사는 생물.", "category": "식물"},
+    {"word": "생물", "definition": "생명이 있어 자라고 움직이는 것. 동물과 식물이 있다.", "category": "자연"},
+    {"word": "동물", "definition": "스스로 움직이고 먹이를 먹는 생물.", "category": "동물"},
+    {"word": "개", "definition": "사람과 함께 사는 동물. 냄새를 잘 맡는다.", "category": "동물"},
+    {"word": "고양이", "definition": "작고 날쌘 동물. 쥐를 잘 잡는다.", "category": "동물"},
+    {"word": "쥐", "definition": "작은 동물. 고양이가 잡는다.", "category": "동물"},
+    {"word": "물", "definition": "생물이 살려면 마셔야 하는 맑은 것. 비가 되어 내린다.", "category": "자연"},
+    {"word": "비", "definition": "하늘의 구름에서 떨어지는 물.", "category": "자연"},
+    {"word": "구름", "definition": "하늘에 떠 있는 작은 물 덩어리.", "category": "자연"},
+    {"word": "하늘", "definition": "땅 위로 보이는 넓은 공간. 구름과 해가 있다.", "category": "자연"},
+    {"word": "해", "definition": "하늘에서 빛과 열을 주는 것. 식물이 자라게 한다.", "category": "자연"},
+    {"word": "빛", "definition": "해나 불에서 나와 눈으로 보게 하는 것.", "category": "자연"},
+    {"word": "불", "definition": "뜨겁고 빛을 내며 타는 것.", "category": "자연"},
+    {"word": "사람", "definition": "말을 하고 생각하는 동물.", "category": "사람"},
+    {"word": "말", "definition": "사람이 생각을 소리나 글로 나타내는 것.", "category": "언어"},
+    {"word": "글", "definition": "말을 눈으로 볼 수 있게 적은 것.", "category": "언어"},
+    {"word": "책", "definition": "글을 묶어 읽을 수 있게 만든 것.", "category": "물건"},
+    {"word": "컴퓨터", "definition": "글과 그림을 보여 주고 계산하는 기계.", "category": "물건"},
+    {"word": "기계", "definition": "사람이 일을 쉽게 하려고 만든 물건.", "category": "물건"},
+    {"word": "음식", "definition": "사람이나 동물이 먹는 것. 과일도 음식이다.", "category": "음식"},
+]
+_SIM_ENTRIES_CACHE = []
+def _sim_entries():
+    """시뮬 내용: 사전(국립국어원 한국어기초사전) 뜻풀이. 없으면 내장 페이지."""
+    if not _SIM_ENTRIES_CACHE:
+        try:
+            import computer_world
+            got = computer_world.sim_entries_from_dictionary()
+        except Exception as e:
+            print("컴퓨터 세상: 사전 페이지 못 만듦 → 내장 페이지 사용:", e)
+            got = []
+        _SIM_ENTRIES_CACHE.extend(got if len(got) >= 10 else _BUILTIN_SIM_ENTRIES)
+    return _SIM_ENTRIES_CACHE
+
 _SAMPLE_PAGES = {
     "공룡":   {"summary":"공룡은 중생대에 번성한 파충류이다.", "links":["파충류","백악기","조류","멸종"]},
     "파충류": {"summary":"파충류는 척추동물의 한 무리이다.", "links":["동물","뱀","거북","공룡"]},
@@ -563,6 +642,14 @@ class Baby:
         self.concept_web={}; self.metaphors={}; self.grounding={}
         self.partner_said={}; self.talk_topics=[]; self.first_words=[]
         self.indirect_knowledge={}  # 검색/번역/샘플은 직접 관측과 별도로 보관
+        # 컴퓨터 세상에서 겪은 것
+        self.read_pages={}        # 직접 읽은 페이지 {제목: {text, source, times, first_tick, last_tick}}
+        self.heard_answers={}     # 사람에게 물어서 들은 말 {단어: [{text, tick, from, matches_reading}]}
+        self.current_goal={}      # 지금 부탁받은 것 {word, since, from}
+        self.goal_history=[]      # 부탁 기록 [{word, since, done, steps, found}]
+        self.computer_log=[]      # 화면에 보일 최근 일
+        self.computer_env_state={}
+        self._env=None
         self.mem_len=mem_len
         self.memory=defaultdict(lambda:defaultdict(int))   # 0단계: 패턴
         self.hist=[]
@@ -653,7 +740,7 @@ class Baby:
     def action_effect_prediction(self, action, before):
         """Empirical intervention outcomes, not proof of causality."""
         result = {}
-        for field in ("attention", "contact", "noise"):
+        for field in sorted(before):
             key = str(before[field])
             counts = self.action_effects.get(action, {}).get(field, {}).get(key, {})
             total = sum(counts.values())
@@ -665,7 +752,7 @@ class Baby:
         return result
 
     def _learn_action_effect(self, action, before, after):
-        for field in ("attention", "contact", "noise"):
+        for field in sorted(set(before) & set(after)):
             counts = self.action_effects.setdefault(action, {}).setdefault(field, {}).setdefault(str(before[field]), {})
             value = str(after[field])
             counts[value] = counts.get(value, 0) + 1
@@ -705,6 +792,16 @@ class Baby:
         return dict(vector)
 
     def sensory_similarity(self, left, right, *, stream=None, contexts=None):
+        frozen = getattr(self, "_frozen_choice", None)
+        if frozen is not None and stream is None and contexts is None:
+            # Same inputs in the same iteration order give the same float result.
+            key = ("ssim", tuple(left), tuple(right))
+            if key not in frozen:
+                frozen[key] = self._sensory_similarity_uncached(left, right)
+            return frozen[key]
+        return self._sensory_similarity_uncached(left, right, stream=stream, contexts=contexts)
+
+    def _sensory_similarity_uncached(self, left, right, *, stream=None, contexts=None):
         a, b = self.sensory_representation(left, stream=stream, contexts=contexts), self.sensory_representation(right, stream=stream, contexts=contexts)
         keys = a.keys() | b.keys()
         total = sum(max(a.get(k, 0), b.get(k, 0)) for k in keys)
@@ -729,7 +826,7 @@ class Baby:
         for ep in self.episodes:
             action = ep.get("executed_action")
             if (ep.get("source") != "simulated_environment" or
-                    ep.get("observation_schema") != 3 or action not in totals or
+                    ep.get("observation_schema") != OBS_SCHEMA or action not in totals or
                     ep.get("after") is None):
                 continue
             actual = set(ep["after"])
@@ -770,7 +867,7 @@ class Baby:
         for ep in self.episodes:
             action = ep.get("executed_action")
             if (ep.get("source") != "simulated_environment" or
-                    ep.get("observation_schema") != 3 or action not in ACTIONS or
+                    ep.get("observation_schema") != OBS_SCHEMA or action not in ACTIONS or
                     ep.get("before") is None or ep.get("after") is None):
                 continue
             before, after = set(ep["before"]), set(ep["after"])
@@ -792,16 +889,31 @@ class Baby:
 
     def experiential_context_similarity(self, left, right, profiles, mix=0.5, support=None, action=None):
         """Combine perceptual association with learned functional evidence."""
+        frozen = getattr(self, "_frozen_choice", None)
+        if frozen is not None:
+            key = ("esim", tuple(left), tuple(right), mix, action, id(profiles), id(support))
+            if key not in frozen:
+                frozen[key] = self._experiential_context_similarity_uncached(left, right, profiles, mix, support, action)
+            return frozen[key]
+        return self._experiential_context_similarity_uncached(left, right, profiles, mix, support, action)
+
+    def _experiential_context_similarity_uncached(self, left, right, profiles, mix=0.5, support=None, action=None):
         left, right = set(left), set(right)
         sensory = self.sensory_similarity(left, right)
         if left == right:
             return sensory
+        frozen = getattr(self, "_frozen_choice", None)
         def vector(tokens):
+            ckey = ("fvec", tuple(tokens), action, id(profiles)) if frozen is not None else None
+            if ckey is not None and ckey in frozen:
+                return frozen[ckey]          # read-only below
             result = defaultdict(float)
             for token in tokens:
                 for key, value in profiles.get(token, {}).items():
                     if action is None or key[0] == action:
                         result[key] += value
+            if ckey is not None:
+                frozen[ckey] = result
             return result
         a, b = vector(left), vector(right)
         if not a or not b:
@@ -825,7 +937,7 @@ class Baby:
         for ep in self.episodes:
             action = ep.get("executed_action")
             if (ep.get("source") != "simulated_environment" or
-                    ep.get("observation_schema") != 3 or action not in scores or
+                    ep.get("observation_schema") != OBS_SCHEMA or action not in scores or
                     ep.get("after") is None):
                 continue
             candidates = ep.get("action_forecast_evidence") or []
@@ -852,7 +964,7 @@ class Baby:
         for ep in self.episodes:
             action = ep.get("executed_action")
             if (ep.get("source") != "simulated_environment" or
-                    ep.get("observation_schema") != 3 or action not in ACTIONS or
+                    ep.get("observation_schema") != OBS_SCHEMA or action not in ACTIONS or
                     ep.get("before") is None or ep.get("after") is None):
                 continue
             before, after = set(ep["before"]), set(ep["after"])
@@ -906,7 +1018,7 @@ class Baby:
         for index, ep in enumerate(self.episodes):
             action = ep.get("executed_action")
             if (ep.get("source") != "simulated_environment" or
-                    ep.get("observation_schema") != 3 or action not in ACTIONS or
+                    ep.get("observation_schema") != OBS_SCHEMA or action not in ACTIONS or
                     ep.get("before") is None or ep.get("after") is None):
                 continue
             groups[action, frozenset(ep["before"])].append((index, frozenset(ep["after"])))
@@ -987,7 +1099,7 @@ class Baby:
         channels = {a: [defaultdict(float), defaultdict(float)] for a in ACTIONS}
         for index, ep in enumerate(self.episodes):
             action = ep.get("executed_action")
-            if ep.get("source") != "simulated_environment" or ep.get("observation_schema") != 3 or action not in votes:
+            if ep.get("source") != "simulated_environment" or ep.get("observation_schema") != OBS_SCHEMA or action not in votes:
                 continue
             before, after = ep.get("before"), ep.get("after")
             if before is None or after is None or observed is None:
@@ -1077,7 +1189,11 @@ class Baby:
                 for action, forecast in cache[key].items():
                     if not path["steps"] and first_action is not None and action != first_action:
                         continue
-                    for alternative in forecast["alternatives"]:
+                    alternatives = forecast["alternatives"]
+                    if OBS_SCHEMA == 4:
+                        # 컴퓨터 세상: 사람처럼 가능성 높은 몇 가지만 떠올린다(상상 폭 제한).
+                        alternatives = sorted(alternatives, key=lambda x: -x["weight"])[:IMAGINE_TOP]
+                    for alternative in alternatives:
                         outcome = list(alternative["signal"])
                         expanded.append({"signal": outcome,
                             "steps": path["steps"] + [{"action": action,
@@ -1159,7 +1275,7 @@ class Baby:
             observations = sum(self.sensory_similarity(current, e["after"])
                 for e in self.episodes if e.get("tick", -1) > last
                 and e.get("source") == "simulated_environment"
-                and e.get("observation_schema") == 3
+                and e.get("observation_schema") == OBS_SCHEMA
                 and e.get("executed_action") == action)
             result[action] = max(result[action], strengths[1] / (1.0 + observations))
         return result
@@ -1401,39 +1517,269 @@ class Baby:
                 "status": "observed", "action": None, "reward": None,
                 "mood": round(self.mood, 3), "feeling": self.last_feeling}
 
+    # ───────────── 컴퓨터 세상 (몸 없는 컴퓨터로 사는 것) ─────────────
+    def _active_world(self):
+        """지금 사는 세상. legacy면 예전 World, computer면 ComputerWorld."""
+        if SETTINGS.get('world') != 'computer':
+            return self.world
+        want = "internet" if SETTINGS.get('internet') else "simulation"
+        env = getattr(self, "_env", None)
+        if env is None or getattr(env.source, "kind", None) != want:
+            import computer_world as cw
+            if want == "internet":
+                src = cw.RealSource(seed_titles=self._computer_seed_words)
+                person = cw.RealPerson()
+            else:
+                src = cw.SimSource(_sim_entries())
+                person = None
+            env = cw.ComputerWorld(src, person=person, seed=self.lived)
+            st = getattr(self, "computer_env_state", None) or {}
+            if st.get("kind") == want:
+                env.restore(st.get("state"))
+            goal = (getattr(self, "current_goal", None) or {}).get("word")
+            if goal and hasattr(env.person, "waiting_for"):
+                env.person.waiting_for = goal
+            self._env = env
+        return env
+
+    def _computer_seed_words(self):
+        """진짜 인터넷 시작 화면에 보일 단어: 궁금한 것 → 읽은 것 → 주변 단어."""
+        words = [w for w, _ in sorted(getattr(self, "curiosity", {}).items(), key=lambda x: -x[1])[:8]]
+        if len(words) < 8:
+            words += [t for t in list(getattr(self, "read_pages", {}))[-8:] if t not in words]
+        if len(words) < 8 and getattr(self.world, "nouns", None):
+            words += [n for n in self.world.nouns[:16] if n not in words]
+        return words[:8]
+
+    def _computer_interest(self, env):
+        cur = getattr(self, "curiosity", {})
+        read = getattr(self, "read_pages", {})
+        seen = getattr(self, "grounding", {})
+        heard = getattr(self, "heard_answers", {})
+        def interest(word):
+            # 궁금함 + 누를 수 있음 + 새로움. 많이 읽었거나, 물어도 '몰라'만 들은 건 덜 궁금하다.
+            link = 1.0 if env.screen.resolve(word) else 0.0
+            novelty = 1.0 / (1.0 + seen.get(word, {}).get("글자로만", 0))
+            dead_ends = sum(1 for a in heard.get(word, []) if a.get("text") == "몰라")
+            return (cur.get(word, 0) + link + novelty) / ((1.0 + read.get(word, {}).get("times", 0)) * (1.0 + dead_ends))
+        return interest
+
+    def _computer_focus(self, env):
+        goal = (getattr(self, "current_goal", None) or {}).get("word")
+        if goal:
+            env.focus = goal            # 부탁받은 것을 계속 마음에 둔다
+        else:
+            env.choose_focus(self._computer_interest(env))
+
+    def _goal_plan(self):
+        """부탁받은 걸 찾는 계획: 겪어서 배운 전이로 상상해서, '그 단어 페이지를 보는'
+        관측(scr:page + match:yes)에 닿는 길을 고른다. 배운 게 없으면 None(탐색으로 배움)."""
+        target = {"scr:page", "match:yes"}
+        found = []
+        for a in ACTIONS:
+            for path in self.imagine_action_sequences(depth=2, width=8, first_action=a):
+                for i, st in enumerate(path["steps"]):
+                    if target <= set(st["after"]):
+                        steps = path["steps"][:i + 1]
+                        score = path["weight"] * self.plan_reliability(steps) * (0.8 ** i)
+                        if score > 0:
+                            found.append((score, steps))
+                        break
+        if not found:
+            return None
+        return random.choices([f[1] for f in found], weights=[f[0] for f in found], k=1)[0]
+
+    def _clog(self, line):
+        self.computer_log.append(f"[{self.lived}] {line}")
+        if len(self.computer_log) > 60:
+            self.computer_log = self.computer_log[-60:]
+
+    def _finish_goal(self, found, how):
+        g = self.current_goal or {}
+        if not g.get("word"):
+            return
+        self.goal_history.append({"word": g["word"], "since": g.get("since"), "done": self.lived,
+                                  "steps": self.lived - (g.get("since") or self.lived),
+                                  "found": found, "how": how, "from": g.get("from")})
+        if len(self.goal_history) > 200:
+            self.goal_history = self.goal_history[-200:]
+        self._clog(("✅ 찾음: " if found else "⏹ 포기: ") + f"'{g['word']}' ({self.lived - (g.get('since') or self.lived)}걸음, {how})")
+        env = getattr(self, "_env", None)
+        if env is not None and getattr(env.person, "waiting_for", None) == g["word"]:
+            env.person.waiting_for = None
+        self.current_goal = {}
+
+    GOAL_PATIENCE = 300   # 이만큼 걸어도 못 찾으면 포기(사람도 포기한다)
+
+    def _after_computer_step(self, env, action):
+        """한 걸음 뒤: 본 단어, 읽은 페이지, 들은 말, 사람의 부탁을 기억에 넣는다."""
+        tick = self.lived
+        if not isinstance(getattr(self, "grounding", None), dict):
+            self.grounding = {}
+        if not isinstance(getattr(self, "curiosity", None), dict):
+            self.curiosity = {}
+        vocab = getattr(env.source, "vocab", set())
+        visible = env.screen.visible() if env.last_effect in ("new", "more") else []
+        import computer_world as _cw
+        for token in visible:
+            # 조사 붙은 글자는 아는 단어(링크·표제어) 꼴로 맞춰 본다
+            word = env.screen.resolve(token) or _cw.strip_josa(token, vocab) or token
+            g = self.grounding.setdefault(word, {"본적": 0, "들은적": 0, "글자로만": 0, "기분합": 0.0, "기분n": 0})
+            g["글자로만"] = g.get("글자로만", 0) + 1
+            if (env.screen.resolve(token) or word in vocab) and word not in self.read_pages:
+                self._wonder(word)
+        read = env.last_read
+        if read and read["kind"] == "page" and read.get("first_chunk"):
+            title, text = read["title"], read.get("text") or ""
+            rp = self.read_pages.setdefault(title, {"text": text, "source": read.get("source"),
+                                                    "times": 0, "first_tick": tick})
+            rp["times"] += 1
+            rp["last_tick"] = tick
+            if rp["times"] == 1:
+                rel = self.relations.setdefault(title, []) if isinstance(getattr(self, "relations", None), dict) else None
+                if rel is None:
+                    self.relations = {title: []}
+                    rel = self.relations[title]
+                for link in sorted(env.screen.links):
+                    if link not in rel:
+                        rel.append(link)
+                try:
+                    self.learn_isa(title, text)
+                    self.learn_cause(title, text)
+                    self.learn_relation(title, text, source="직접 읽음")
+                except Exception as e:
+                    self._clog(f"💥 읽은 글 정리 중 문제: {type(e).__name__}")
+                self.curiosity.pop(title, None)
+                self.explored.add(title)
+                self._clog(f"📖 '{title}' 읽음 — {text[:40]}")
+            for a in self.heard_answers.get(title, []):
+                if a.get("text") not in (None, "몰라"):
+                    a["matches_reading"] = (a["text"] == text)
+        elif read and read["kind"] == "answer" and read.get("first_chunk") and getattr(env, "last_answer", None):
+            # '뒤로'로 예전 대답 화면에 돌아간 건 새로 들은 게 아니다
+            ans = env.last_answer
+            word = ans.get("word") or read["title"]
+            rec = {"text": ans.get("text"), "tick": tick, "from": getattr(env.person, "kind", None)}
+            page = self.read_pages.get(word)
+            if page and rec["text"] not in (None, "몰라"):
+                rec["matches_reading"] = (rec["text"] == page.get("text"))
+            self.heard_answers.setdefault(word, []).append(rec)
+            self.heard_answers[word] = self.heard_answers[word][-10:]
+            self._clog(f"👂 '{word}' 물어봄 — 들은 말: {str(rec['text'])[:40]}")
+        ev = env.last_event
+        if ev:
+            kind = ev.get("type")
+            if kind == "request" and not (self.current_goal or {}).get("word"):
+                self.current_goal = {"word": ev["word"], "since": tick, "from": getattr(env.person, "kind", None)}
+                self._clog(f"🙋 부탁 받음: '{ev['word']}' 찾아줘")
+            elif kind == "mention" and ev.get("word"):
+                self._wonder(ev["word"])
+        goal = (self.current_goal or {}).get("word")
+        if goal:
+            if env.screen.kind == "page" and env.screen.title == goal:
+                self._finish_goal(True, action)
+            elif tick - (self.current_goal.get("since") or tick) >= self.GOAL_PATIENCE:
+                self._finish_goal(False, "오래 못 찾음")
+
+    def computer_request(self, word, source="human"):
+        """사람(화면 채팅)이 '찾아줘' 한 것. 목표로 삼고, 살아가며 찾는다."""
+        with self.lock:
+            if (self.current_goal or {}).get("word") and self.current_goal["word"] != word:
+                self._finish_goal(False, "새 부탁으로 바뀜")
+            self.current_goal = {"word": word, "since": self.lived, "from": source}
+            env = self._active_world() if SETTINGS.get('world') == 'computer' else None
+            if env is not None and hasattr(env.person, "say"):
+                env.person.say({"type": "request", "word": word, "text": f"{word} 찾아줘"})
+            if env is not None and hasattr(env.person, "waiting_for"):
+                env.person.waiting_for = word
+            self._clog(f"🙋 부탁 받음(채팅): '{word}' 찾아줘")
+            self.save()
+            return self.current_goal
+
+    def _computer_chat(self, text):
+        """컴퓨터 세상 대화: 읽은 것은 근거와 함께, 들은 것은 확실하지 않다고, 모르면 찾아본다.
+        (말을 알아듣는 부분은 아직 단순한 틀 맞추기다 — 겪어서 배운 말 이해가 아님)"""
+        import re
+        t = (text or "").strip()
+        vocab = set(getattr(self, "read_pages", {})) | set(getattr(self, "curiosity", {}))
+        env = getattr(self, "_env", None)
+        if env is not None:
+            vocab |= set(getattr(env.source, "vocab", set()))
+        def word_of(raw):
+            raw = raw.strip()
+            if raw in vocab:
+                return raw
+            for j in ("을", "를", "은", "는", "이", "가"):
+                if raw.endswith(j) and raw[:-len(j)] in vocab:
+                    return raw[:-len(j)]
+            for j in ("을", "를", "은", "는"):
+                if raw.endswith(j) and len(raw) > 1:
+                    return raw[:-len(j)]
+            return raw
+        m = re.match(r"^(.+?)\s*(?:찾아\s*줘|찾아\s*봐|검색해\s*줘|알아\s*봐\s*줘|알아봐)\s*[.!?~]*$", t)
+        if m:
+            w = word_of(m.group(1))
+            self.computer_request(w)
+            return {"say": f"알았어, '{w}' 찾아볼게.", "source": "부탁", "mind": "부탁을 목표로 삼음 — 살아가며 찾는다"}
+        m = re.match(r"^(.+?)\s*(?:뭐야|뭐지|뭐니|뭔데|뭐예요|뭐에요|무엇이야|무엇인가요)\s*[?？.!~]*$", t)
+        if m:
+            w = word_of(m.group(1))
+            page = self.read_pages.get(w)
+            if page:
+                return {"say": f"{w}: {page.get('text')}", "source": f"📖 직접 읽음 ({page.get('source')})",
+                        "mind": f"{page.get('times', 1)}번 읽은 것"}
+            heard = [a for a in self.heard_answers.get(w, []) if a.get("text") not in (None, "몰라")]
+            if heard:
+                return {"say": f"들은 말이라 확실하지 않아: {heard[-1]['text']}", "source": "👂 들은 것",
+                        "mind": "직접 읽어서 확인한 적 없음"}
+            self.computer_request(w)
+            return {"say": f"아직 몰라. '{w}' 찾아볼게.", "source": "모름 → 찾기", "mind": "모르는 걸 목표로 삼음"}
+        return None
+
     def live_one(self, injected=None):
         self._require_valid_learning_state()
         if injected is not None:
             return self._record_injected_signal(injected)
         # Discard only the obsolete transition context, not the saved memories.
         last_sim = next((e for e in reversed(self.episodes) if e.get("source") == "simulated_environment"), None)
-        if last_sim is not None and last_sim.get("observation_schema") != 3:
+        if last_sim is not None and last_sim.get("observation_schema") != OBS_SCHEMA:
             self.last_signal = None
         mood_before = self.mood
+        w = self._active_world()
+        computer = w is not self.world
+        goal_steps = None
+        if computer:
+            # 주의: 보이는 것 중 가장 궁금한 단어. 부탁받은 게 있으면 그걸 계속 마음에 둔다.
+            self._computer_focus(w)
         # Nothing is learned between here and world.step: reuse identical
         # derived evidence instead of recomputing it for every imagined branch.
         self._frozen_choice = {}
         try:
             action, planned_steps, plan_origin = self.select_experiential_plan()
+            if computer and (getattr(self, "current_goal", None) or {}).get("word"):
+                goal_steps = self._goal_plan()
+                if goal_steps:
+                    action, planned_steps, plan_origin = goal_steps[0]["action"], goal_steps, "formed"
             forecast = self.experience_forecasts()[action]
         finally:
             self._frozen_choice = None
         guess = tuple(forecast["prediction"]) if forecast["prediction"] is not None else None
         prev=self.last_signal
         years=self.lived/TICKS_PER_YEAR
-        world_before = self.world.action_state() if injected is None else None
+        world_before = w.action_state() if injected is None else None
         effect_prediction = self.action_effect_prediction(action, world_before)
-        actual,reward,heard_word,heard_lang=self.world.step(action, prev, years)
+        actual,reward,heard_word,heard_lang=w.step(action, prev, years)
+        actual = tuple(actual)
 
-        world_after = self.world.action_state() if injected is None else None
+        world_after = w.action_state() if injected is None else None
 
         self._learn_action_effect(action, world_before, world_after)
 
-        features = tuple(sorted(set(self.world.last_vision or ()) |
-                                set(self.world.last_audio or ())))
+        features = tuple(sorted(set(w.last_vision or ()) |
+                                set(w.last_audio or ())))
         # Reference media is not a fresh physical observation. Keep it separate
         # from the simulator transition, even on its first retrieval.
-        media_sources = (self.world.last_vision_source, self.world.last_audio_source)
+        media_sources = (w.last_vision_source, w.last_audio_source)
         reference_media = any(media_sources)
         if reference_media:
             actual = tuple(v for v in actual if v not in features)
@@ -1467,10 +1813,10 @@ class Baby:
         # 보상이 오면 최근 행동들에 시간차로 공을 나눈다(가까운 과거일수록 크게).
         if prev is not None:
             self.trace.append((prev, action))
-        if self.world.legacy_reward_enabled and prev is not None:
+        if w.legacy_reward_enabled and prev is not None:
             self.reward_sum+=reward; self.reward_n+=1
             self.recent_reward.append(reward)
-        if self.world.legacy_reward_enabled and reward>0 and self.trace:
+        if w.legacy_reward_enabled and reward>0 and self.trace:
             for i,(s,a) in enumerate(reversed(self.trace)):
                 credit=reward*(0.6**i)          # i=0 방금행동, 멀수록 감쇠
                 # 안전: 상태 dict에 행동 키가 없어도 터지지 않게(항상 모든 행동 보장)
@@ -1478,7 +1824,7 @@ class Baby:
                 if a not in self.q[s]:  self.q[s][a]=0.0
                 self.qn[s][a]+=1; n=self.qn[s][a]
                 self.q[s][a]=self.q[s][a]+(credit-self.q[s][a])/n
-        if self.world.legacy_reward_enabled and prev is not None:
+        if w.legacy_reward_enabled and prev is not None:
             self._bin_sum += reward
             self._bin_n += 1
             if self._bin_n >= self._bin_size:
@@ -1502,8 +1848,8 @@ class Baby:
             if fresh:
                 self.sensory_word_experiences.append({"features": list(features),
                 "word": heard_word, "lang": heard_lang, "tick": self.lived + 1,
-                "vision_source": self.world.last_vision_source,
-                "audio_source": self.world.last_audio_source})
+                "vision_source": w.last_vision_source,
+                "audio_source": w.last_audio_source})
         self.words_known=self._count_known()  # legacy knowledge, not new sensory hypotheses
         # Legacy role-tagged sentence generator is not a sensory observation.
         full_path = planned_steps
@@ -1536,19 +1882,19 @@ class Baby:
                     set(planned_steps[0]["after"]) == set(actual) else []},
             "before":list(prev) if prev is not None else None,
             "after":list(actual),
-            "reward":float(reward) if self.world.legacy_reward_enabled else None,
+            "reward":float(reward) if w.legacy_reward_enabled else None,
             "developmental_forecast": {k: forecast[k] for k in ("support", "state_support", "exploration_weight", "prediction", "reliability")},
             "action_representation_match": agreement,
             "action_forecast_evidence": forecast["alternatives"],
             "mood_before_action": mood_before,
             "mood_after_action": self.mood,
             "object":None,
-            "observation_schema":3,
+            "observation_schema":OBS_SCHEMA,
             "reference_media": reference_media,
             "heard_word":heard_word,
             "heard_lang":heard_lang,
-            "vision":list(self.world.last_vision) if injected is None and self.world.last_vision else None,
-            "audio":list(self.world.last_audio) if injected is None and self.world.last_audio else None,
+            "vision":list(w.last_vision) if injected is None and w.last_vision else None,
+            "audio":list(w.last_audio) if injected is None and w.last_audio else None,
             "source":"simulated_environment" if injected is None else "injected",
             "executed_action": action if injected is None else None,
             "world_before": world_before, "world_after": world_after,
@@ -1556,11 +1902,18 @@ class Baby:
             "action_effect_correct": {f: p["prediction"] == str(world_after[f]) for f,p in effect_prediction.items() if p["prediction"] is not None},
             "prediction_before_action": list(guess) if guess is not None and injected is None else None,
             "prediction_correct": set(guess) == set(actual) if guess is not None and injected is None else None,
-            "vision_source":self.world.last_vision_source if injected is None and self.world.last_vision else None,
-            "audio_source":self.world.last_audio_source if injected is None and self.world.last_audio else None,
+            "vision_source":w.last_vision_source if injected is None and w.last_vision else None,
+            "audio_source":w.last_audio_source if injected is None and w.last_audio else None,
             "word_source":"simulated_environment_speech" if injected is None and heard_word else None,
         })
+        if computer:
+            self.episodes[-1]["environment"] = "computer:" + getattr(w.source, "kind", "?")
+            self.episodes[-1]["focus"] = w.focus
+            if goal_steps:
+                self.episodes[-1]["experiential_plan"]["goal"] = self.current_goal.get("word")
         self.last_signal=actual; self.last_action=action; self.lived+=1
+        if computer:
+            self._after_computer_step(w, action)
         if status=="hit": self.last_feeling="안정"
         elif first: self.last_feeling="호기심"
         elif status=="miss": self.last_feeling="어긋남"
@@ -1568,7 +1921,7 @@ class Baby:
 
         return {"t":self.lived,"seen":list(actual),
                 "guess":list(guess) if guess else None,"status":status,
-                "action":action,"reward":reward if self.world.legacy_reward_enabled else None,
+                "action":action,"reward":reward if w.legacy_reward_enabled else None,
                 "mood":round(self.mood,3),"feeling":self.last_feeling}
 
     def say(self, obj, lang="ko"):
@@ -3025,6 +3378,10 @@ class Baby:
         """대화: 아는 건 아기가 배운 걸로 답하고, 모르는 건 인터넷을 검색해서
            알려준다. LLM처럼 통째로 아는 척이 아니라 — 알거나/찾아보거나(사람처럼).
            반환: {say, source, mind}."""
+        if SETTINGS.get('world') == 'computer':
+            got = self._computer_chat(text)
+            if got is not None:
+                return got
         with self.lock:
             r = self._respond(text)
         mind = r.get("mind", "")
@@ -4242,7 +4599,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
@@ -4286,6 +4643,9 @@ class Baby:
         (data["event_ledger_checkpoint_count"],
          data["event_ledger_checkpoint_digest"]) = (self._ledger_checkpoint_snapshot() if checkpoint is None else checkpoint)
         # 자동 저장: 등록된 단순 상태들(빼먹지 않게)
+        env = getattr(self, "_env", None)
+        if env is not None:
+            self.computer_env_state = {"kind": getattr(env.source, "kind", None), "state": env.snapshot()}
         for name in self._SIMPLE_STATE:
             v = getattr(self, name, {})
             data[name] = dict(v) if isinstance(v, dict) else v
@@ -4600,8 +4960,9 @@ class Baby:
         for name in self._SIMPLE_STATE:
             setattr(self, name, d.get(name, {}))
         # 목록형 상태는 목록으로 (옛 저장 호환)
-        for _nm in ("sensory_word_experiences","talk_topics","first_words","teaching_events","unlabeled_observations","labeled_observations","observed_event_ids"):
+        for _nm in ("sensory_word_experiences","talk_topics","first_words","teaching_events","unlabeled_observations","labeled_observations","observed_event_ids","goal_history","computer_log"):
             if not isinstance(getattr(self,_nm,None), list): setattr(self,_nm,[])
+        self._env = None    # 컴퓨터 세상은 저장된 상태(computer_env_state)로 다음 걸음에 다시 만든다
         ledger_path = d.get("event_ledger_path")
         self._ledger_identity = d.get("ledger_identity")
         if ledger_path:
@@ -4689,6 +5050,16 @@ class AutoGrow:
                     step=min(CHUNK, total-done)
                     b.live(step)          # live가 스스로 잠깐 락을 잡음 — 말 걸기와 교대 가능
                     done+=step
+                    if SETTINGS.get('world') == 'computer':
+                        # 컴퓨터 세상에서 한 일(읽음·물어봄·부탁·찾음)을 그대로 보여준다
+                        with b.lock:
+                            _cl = list(getattr(b, "computer_log", []))
+                        _seen = getattr(self, "_clog_seen", None)
+                        if _seen is None or _seen > len(_cl):
+                            _seen = max(0, len(_cl) - 5)
+                        for _line in _cl[_seen:][-10:]:
+                            self._log(_line)
+                        self._clog_seen = len(_cl)
                     if time.time()-getattr(self,"_beat",0.0) >= 3.0:
                         with b.lock:
                             curious_now = b.what_im_curious(5) if hasattr(b,"what_im_curious") else []
@@ -4699,7 +5070,9 @@ class AutoGrow:
                     break
                 self.loops+=1
                 # ② 탐험/보고: 몇 덩어리마다. 에러는 절대 조용히 삼키지 않는다
-                if self.curious_auto and self.loops % self.curious_every == 0:
+                # 컴퓨터 세상에서는 살아가는 것 자체가 검색·읽기다(옛 브라우저 탐험은 안 함)
+                if (self.curious_auto and self.loops % self.curious_every == 0
+                        and SETTINGS.get('world') != 'computer'):
                     try:
                         with b.lock:
                             curious_now = b.what_im_curious(5) if hasattr(b,"what_im_curious") else []

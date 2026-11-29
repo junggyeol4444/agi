@@ -201,7 +201,7 @@ async function syncToggles(){
     const st = r.settings||{};
     document.querySelectorAll(".toggle").forEach(el=>{
       const m = el.getAttribute("data-key");
-      if(m && st[m]!==undefined) el.classList.toggle("on", !!st[m]);
+      if(m && st[m]!==undefined) el.classList.toggle("on", m==="world" ? st[m]==="computer" : !!st[m]);
     });
   }catch(e){}
 }
@@ -399,7 +399,8 @@ async function doRespond(){
 async function toggleSet(key, el){
   const want = !el.classList.contains("on");
   const r=await post("/toggle",{key:key, value:want});
-  const on = (r.settings && r.settings[key]!==undefined) ? r.settings[key] : want;
+  let on = (r.settings && r.settings[key]!==undefined) ? r.settings[key] : want;
+  if(key==="world") on = (on==="computer" || on===true);
   el.classList.toggle("on", on);
 }
 const CONTENT = {
@@ -563,6 +564,8 @@ const CONTENT = {
       <div class="hint">켜면 사진·소리·번역·검색을 진짜 인터넷에서 가져와요.<br>
         ※ 만든 환경에선 막혀서 못 켰고, 네 컴퓨터에서만 작동해요. 검색은 사람처럼 브라우저를 띄워요.</div>
       <div>
+        <span class="toggle" data-key="world" onclick="toggleSet('world',this)" title="켜면 몸 없는 컴퓨터로 산다(화면·링크·검색·사람). 끄면 예전 빛·소리 세상">💻 컴퓨터 세상</span>
+        <span class="toggle" data-key="internet" onclick="toggleSet('internet',this)" title="컴퓨터 세상의 내용: 켜면 진짜 인터넷(위키백과), 끄면 시뮬레이션(사전으로 만든 페이지)">🌍 진짜 인터넷</span>
         <span class="toggle" data-key="real_translation" onclick="toggleSet('real_translation',this)">🌐 번역</span>
         <span class="toggle" data-key="real_image" onclick="toggleSet('real_image',this)">🖼 사진</span>
         <span class="toggle" data-key="real_sound" onclick="toggleSet('real_sound',this)">🔊 소리</span>
