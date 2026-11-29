@@ -330,6 +330,10 @@ REQUEST_SAYINGS = [lambda x: f"{x} 찾아줘", lambda x: f"{x} 좀 보여줘",
 QUESTION_SAYINGS = [lambda x: f"{_josa(x, ('이', '가'))} 뭐야?", lambda x: f"{_josa(x, ('은', '는'))} 뭐야?",
                     lambda x: f"{x} 알아?", lambda x: f"{x}에 대해 말해줘"]
 MENTION_SAYINGS = [lambda x: f"{x} 봤어", lambda x: f"{x} 좋다", lambda x: f"{x} 얘기 들었어"]
+FILE_SAYINGS = [lambda x: f"{x} 파일 열어줘", lambda x: f"{x} 파일 좀 보여줘"]
+RUN_SAYINGS = [lambda x: f"{x} 실행해줘", lambda x: f"{x} 켜줘"]
+# 부탁이 이뤄졌다고 사람이 느끼는 화면(세상 쪽 사정 — 아기는 겪어서 배운다)
+SATISFIED_BY = {"request": "page", "file_request": "file", "run_request": "output"}
 GOOD_SAYINGS = ["고마워", "맞아", "잘했어", "그래 그거야"]
 BAD_SAYINGS = ["아니야", "그거 말고", "됐어"]
 
@@ -344,6 +348,7 @@ class SimPerson:
         self.source, self.rng = source, rng
         self.talk_rate, self.wrong_rate, self.unknown_rate = talk_rate, wrong_rate, unknown_rate
         self.pending = None           # {"intent", "word", "age"} — 아기는 못 본다
+        self.files = None             # 세상에 파일이 있으면 파일·프로그램도 부탁한다
         self.waiting_for = None       # 채팅으로 진짜 사람이 부탁한 것(호환)
         self._heard = None
 
@@ -382,8 +387,8 @@ class SimPerson:
         p = self.pending
         if p is not None:
             p["age"] += 1
-            if p["intent"] == "request":
-                if screen.kind == "page" and screen.title == p["word"]:
+            if p["intent"] in SATISFIED_BY:
+                if screen.kind == SATISFIED_BY[p["intent"]] and screen.title == p["word"]:
                     self.pending = None
                     return self._tone(True)
                 if said is not None:          # 찾아 달랬는데 말만 했다
@@ -402,8 +407,19 @@ class SimPerson:
         if not titles:
             return None
         word = self.rng.choice(titles)
-        intent = self.rng.choice(["request", "question", "mention"])
-        sayings = {"request": REQUEST_SAYINGS, "question": QUESTION_SAYINGS, "mention": MENTION_SAYINGS}[intent]
+        intents = ["request", "question", "mention"]
+        if self.files is not None and getattr(self.files, "files", None):
+            intents += ["file_request", "run_request"]
+        intent = self.rng.choice(intents)
+        if intent == "file_request":
+            word = self.rng.choice(sorted(self.files.files)).split("/")[-1].rsplit(".", 1)[0]
+        elif intent == "run_request":
+            progs = sorted(getattr(self.files, "programs", ()))
+            if not progs:
+                return None
+            word = self.rng.choice(progs).split("/")[-1].rsplit(".", 1)[0]
+        sayings = {"request": REQUEST_SAYINGS, "question": QUESTION_SAYINGS, "mention": MENTION_SAYINGS,
+                   "file_request": FILE_SAYINGS, "run_request": RUN_SAYINGS}[intent]
         self.pending = {"intent": intent, "word": word, "age": 0}
         return {"type": "utter", "text": self.rng.choice(sayings)(word)}
 
@@ -447,6 +463,8 @@ class ComputerWorld:
         self.tick = 0
         self.source = source
         self.person = person if person is not None else SimPerson(source, self.rng)
+        if hasattr(self.person, "files") and self.person.files is None:
+            self.person.files = files
         self.history = []
         self.screen = self._home()
         self.focus = None

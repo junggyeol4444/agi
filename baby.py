@@ -1471,12 +1471,13 @@ class Baby:
     def _goal_plan(self):
         """부탁받은 걸 찾는 계획: 겪어서 배운 전이로 상상해서, '그 단어 페이지를 보는'
         관측(scr:page + match:yes)에 닿는 길을 고른다. 배운 게 없으면 None(탐색으로 배움)."""
-        target = {"scr:page", "match:yes"}
+        kinds = self._goal_kinds()
         found = []
         for a in ACTIONS:
             for path in self.imagine_action_sequences(depth=2, width=8, first_action=a):
                 for i, st in enumerate(path["steps"]):
-                    if target <= set(st["after"]):
+                    after = set(st["after"])
+                    if "match:yes" in after and any("scr:" + k in after for k in kinds):
                         steps = path["steps"][:i + 1]
                         score = path["weight"] * self.plan_reliability(steps) * (0.8 ** i)
                         if score > 0:
@@ -1485,6 +1486,18 @@ class Baby:
         if not found:
             return None
         return random.choices([f[1] for f in found], weights=[f[0] for f in found], k=1)[0]
+
+    CONTENT_KINDS = ("page", "file", "output")
+
+    def _goal_kinds(self):
+        """부탁받은 걸 '보여 준' 것으로 칠 화면: 그 말 틀로 좋은 반응을 받았던 화면(배운 것).
+        아직 모르면 내용이 보이는 화면이면 다 해 본다."""
+        g = getattr(self, "current_goal", None) or {}
+        if g.get("frame"):
+            kind = self._language()[1].target_kind(g["frame"])
+            if kind:
+                return (kind,)
+        return self.CONTENT_KINDS
 
     def _clog(self, line):
         t = getattr(self, "computer_log_total", 0)
@@ -1581,7 +1594,11 @@ class Baby:
             self.pending_utterance = {}
         goal = (self.current_goal or {}).get("word")
         if goal:
-            if env.screen.kind in ("page", "file", "output") and env.screen.title == goal:
+            g = self.current_goal or {}
+            pend = getattr(self, "pending_utterance", None) or {}
+            waiting_tone = bool(g.get("frame")) and pend.get("frame") == g.get("frame") and pend.get("word") == goal
+            # 말로 받은 부탁은 사람 반응으로 끝난다(보여 줬다고 내가 생각해도, 사람이 좋아해야 끝)
+            if not waiting_tone and env.screen.kind in self._goal_kinds() and env.screen.title == goal:
                 self._finish_goal(True, action)
             elif tick - (self.current_goal.get("since") or tick) >= self.GOAL_PATIENCE:
                 self._finish_goal(False, "오래 못 찾음")
@@ -1817,6 +1834,9 @@ class Baby:
         pend = getattr(self, "pending_utterance", None) or {}
         if pend:
             f.update(pend["frame"], pend["option"], good, self.lived)
+            env = getattr(self, "_env", None)
+            if good and pend["option"] == "find" and env is not None:
+                f.learn_target(pend["frame"], env.screen.kind)   # 이 화면을 보여 주니 좋아했다
             self._clog(("😊 " if good else "😕 ") + f"'{text}' — '{pend['text']}'에 {self._OPT_KO[pend['option']]} 한 게 "
                        + ("맞았다" if good else "아니었다"))
             g = self.current_goal or {}

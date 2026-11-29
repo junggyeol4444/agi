@@ -110,6 +110,7 @@ class FrameLearner:
         self.heard = Counter()            # 말 조각이 사람 말에 나온 횟수(내용어/기능어 구분용)
         self.tone_words = defaultdict(lambda: [0, 0])   # 단어 -> [좋음과 같이, 아님과 같이]
         self.history = []                 # (tick, 틀, 선택, 성공) — 얼마나 늘었는지 보기용
+        self.targets = defaultdict(Counter)   # 틀 -> 좋은 반응을 받았을 때 보고 있던 화면 종류
 
     # 내용어: 사람 말에서 드물게 나오는 조각(자주 나오는 건 '찾아줘' 같은 기능 조각)
     def content_word(self, segs, known):
@@ -169,6 +170,22 @@ class FrameLearner:
             v["ignore"][1] += 0.5
         self.history.append((tick, frame, option, bool(success)))
 
+    def learn_target(self, frame, screen_kind):
+        """이 틀로 부탁받았을 때 어떤 화면을 보여 줘야 사람이 좋아했나(겪은 대로)."""
+        self.targets[frame][screen_kind] += 1
+        b = self._backoff(frame)
+        if b is not None:
+            self.targets[b][screen_kind] += 1
+
+    def target_kind(self, frame):
+        own = self.targets.get(frame)
+        if own:
+            return own.most_common(1)[0][0]
+        b = self._backoff(frame)
+        if b is not None and self.targets.get(b):
+            return self.targets[b].most_common(1)[0][0]
+        return None
+
     def learn_tone(self, segs, good):
         for s in set(segs):
             self.tone_words[s][0 if good else 1] += 1
@@ -189,7 +206,8 @@ class FrameLearner:
         return {"values": {k if isinstance(k, str) else "\x00".join(k): v for k, v in self.values.items()},
                 "heard": dict(self.heard),
                 "tone_words": {k: v for k, v in self.tone_words.items()},
-                "history": self.history}
+                "history": self.history,
+                "targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.targets.items()}}
 
     def restore(self, d):
         if not isinstance(d, dict):
@@ -201,6 +219,9 @@ class FrameLearner:
         for k, v in d.get("tone_words", {}).items():
             self.tone_words[k] = list(v)
         self.history = [tuple(h) for h in d.get("history", [])]
+        for k, v in d.get("targets", {}).items():
+            key = tuple(k.split("\x00")) if "\x00" in k else k
+            self.targets[key] = Counter(v)
 
 
 def _has_batchim(word):
