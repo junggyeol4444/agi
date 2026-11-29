@@ -111,6 +111,7 @@ class FrameLearner:
         self.tone_words = defaultdict(lambda: [0, 0])   # 단어 -> [좋음과 같이, 아님과 같이]
         self.history = []                 # (tick, 틀, 선택, 성공) — 얼마나 늘었는지 보기용
         self.targets = defaultdict(Counter)   # 틀 -> 좋은 반응을 받았을 때 보고 있던 화면 종류
+        self.ask_values = defaultdict(lambda: [1.0, 1.0])   # 내가 물을 때 쓴 틀 -> [대답 옴+1, 못 알아들음+1]
 
     # 내용어: 사람 말에서 드물게 나오는 조각(자주 나오는 건 '찾아줘' 같은 기능 조각)
     def content_word(self, segs, known):
@@ -170,6 +171,29 @@ class FrameLearner:
             v["ignore"][1] += 0.5
         self.history.append((tick, frame, option, bool(success)))
 
+    def question_frames(self):
+        """대답해 줬을 때 사람이 좋아했던 틀 = 남이 나에게 묻던 말투(배운 것)."""
+        out = []
+        for key, v in self.values.items():
+            if not isinstance(key, str) or "_" not in key.split():
+                continue
+            a, b = v["answer"]
+            if a + b - 2 >= 1 and a / (a + b) > 0.5:
+                out.append(key)
+        return out
+
+    def choose_question(self):
+        """물을 때 쓸 틀: 남이 묻던 틀 중, 내가 써 봤을 때 대답이 잘 왔던 것(해 보면서 배움)."""
+        cands = self.question_frames()
+        if not cands:
+            return None
+        samples = {fr: self.rng.betavariate(*self.ask_values[fr]) for fr in cands}
+        return max(samples, key=samples.get)
+
+    def learn_ask(self, frame, answered):
+        if frame:
+            self.ask_values[frame][0 if answered else 1] += 1.0
+
     def learn_target(self, frame, screen_kind):
         """이 틀로 부탁받았을 때 어떤 화면을 보여 줘야 사람이 좋아했나(겪은 대로)."""
         self.targets[frame][screen_kind] += 1
@@ -207,6 +231,7 @@ class FrameLearner:
                 "heard": dict(self.heard),
                 "tone_words": {k: v for k, v in self.tone_words.items()},
                 "history": self.history,
+                "ask_values": dict(self.ask_values),
                 "targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.targets.items()}}
 
     def restore(self, d):
@@ -219,6 +244,8 @@ class FrameLearner:
         for k, v in d.get("tone_words", {}).items():
             self.tone_words[k] = list(v)
         self.history = [tuple(h) for h in d.get("history", [])]
+        for k, v in d.get("ask_values", {}).items():
+            self.ask_values[k] = list(v)
         for k, v in d.get("targets", {}).items():
             key = tuple(k.split("\x00")) if "\x00" in k else k
             self.targets[key] = Counter(v)

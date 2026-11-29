@@ -1577,6 +1577,11 @@ class Baby:
             if page and rec["text"] not in (None, "몰라"):
                 rec["matches_reading"] = (rec["text"] == page.get("text"))
             self.heard_answers.setdefault(word, []).append(rec)
+            # 내가 물은 말투를 사람이 알아들었나(못 알아들으면 갸웃하는 반응 — 타고난 신호처럼 본다).
+            # 알아듣고 '몰라'라고 한 건 말투는 통한 것이다.
+            answered = bool(ans.get("understood"))
+            self._language()[1].learn_ask(getattr(self, "_asked_frame", None), answered)
+            rec["asked"] = ans.get("asked")
             self._clog(f"👂 '{word}' 물어봄 — 들은 말: {str(rec['text'])[:40]}")
         ev = env.last_event
         if ev:
@@ -1791,6 +1796,33 @@ class Baby:
                 "들은 말이 읽은 것과 맞음": [a.get("matches_reading") for a in heard[-3:]],
                 "기억 속 순간": len(self.recall(word, limit=1000))}
 
+    def _compose_question(self, word):
+        """배운 질문 틀에 단어를 넣어 묻는 말을 만든다. 끝부분(~이/~가 등)은 받침 소리에 맞게,
+        들은 말에서 배운 대로 고른다. 아직 질문 틀을 모르면 단어만 말한다."""
+        if not word:
+            return None, None
+        m, f = self._language()
+        frame = f.choose_question()
+        if not frame:
+            return word, None
+        parts = frame.split()
+        out = []
+        for i, part in enumerate(parts):
+            if part == "_":
+                out.append(word)
+            elif part.startswith("~") and i > 0 and parts[i - 1] == "_":
+                # 같은 자리에 들어가 본 끝부분들 중 이 단어 소리에 맞는 것
+                import language_learning as ll
+                same_slot = {p2.split()[i] for p2 in f.values if isinstance(p2, str)
+                             and len(p2.split()) == len(parts) and p2.split()[i].startswith("~")
+                             and p2.split()[:i] == parts[:i] and p2.split()[i + 1:] == parts[i + 1:]}
+                snd = self._speech.after_sound.get(ll._has_batchim(word), {})
+                out.append(max(same_slot or {part}, key=lambda x: snd.get(x, 0)))
+            else:
+                out.append(part)
+        import language_learning as ll
+        return ll.SpeechLearner.render(out), frame
+
     def _hear_utterance(self, text, source, env=None):
         """사람 말을 듣는다: 조각으로 나누고, 틀을 알아보고, 할 일을 고른다(배운 만큼)."""
         m, f = self._language()
@@ -1910,6 +1942,9 @@ class Baby:
         years=self.lived/TICKS_PER_YEAR
         world_before = w.action_state() if injected is None else None
         effect_prediction = self.action_effect_prediction(action, world_before)
+        if computer and action == "ask":
+            # 묻기는 말로 한다: 배운 질문 틀로 묻는 말을 만든다(모르면 단어만)
+            w.ask_text, self._asked_frame = self._compose_question(w.focus)
         actual,reward,heard_word,heard_lang=w.step(action, prev, years)
         actual = tuple(actual)
 

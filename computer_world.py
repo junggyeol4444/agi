@@ -370,6 +370,13 @@ class SimPerson:
         """아기가 한 말을 듣는다(다음 걸음에 반응)."""
         self._heard = text
 
+    def understands(self, text, word):
+        """아기의 질문을 알아듣나: 그 단어가 들어 있고, 사람이 쓰는 묻는 말투가 있으면.
+        (사람 쪽 사정. 아기는 이 규칙을 모르고, 대답이 오는지로 배운다)"""
+        if not word or word not in (text or ""):
+            return False
+        return any(q in text for q in ("뭐야", "뭐", "알아", "말해", "?"))
+
     def _tone(self, good):
         return {"type": "tone", "good": good,
                 "text": self.rng.choice(GOOD_SAYINGS if good else BAD_SAYINGS)}
@@ -459,6 +466,7 @@ class ComputerWorld:
     def __init__(self, source, person=None, seed=None, files=None):
         self.rng = random.Random(seed)
         self.files = files
+        self.ask_text = None                  # 아기가 이번에 묻는 말(엔진이 배운 말로 만든다)
         self.run_guard = lambda path: True    # 진짜 PC에서는 엔진이 '사람이 부탁했을 때만'으로 바꾼다
         self.tick = 0
         self.source = source
@@ -576,7 +584,14 @@ class ComputerWorld:
                 effect = "new"
         elif action == "ask":
             if target:
-                ans = self.person.answer(target)
+                # 아기가 말로 묻는다(ask_text). 사람은 알아들을 때만 대답한다.
+                said_q = self.ask_text or target
+                self.ask_text = None
+                if hasattr(self.person, "understands") and not self.person.understands(said_q, target):
+                    ans = {"type": "answer", "word": target, "text": "응?", "truth": None, "understood": False}
+                else:
+                    ans = dict(self.person.answer(target), understood=True)
+                ans["asked"] = said_q
                 self.history.append(s)
                 vocab = getattr(self.source, "vocab", set())
                 said = split_words(ans["text"])
