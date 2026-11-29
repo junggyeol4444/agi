@@ -573,6 +573,22 @@ _BUILTIN_SIM_ENTRIES = [
     {"word": "기계", "definition": "사람이 일을 쉽게 하려고 만든 물건.", "category": "물건"},
     {"word": "음식", "definition": "사람이나 동물이 먹는 것. 과일도 음식이다.", "category": "음식"},
 ]
+def _weighted_overlap(a, b, sa=None, sb=None):
+    """가중 겹침(Σmin, Σmax). 값이 모두 0 이상이므로 Σmax = Σa + Σb − Σmin.
+    겹치는 칸만 보면 되어 빠르다(결과는 같은 값, 더하는 순서만 다름)."""
+    if len(a) > len(b):
+        a, b, sa, sb = b, a, sb, sa
+    inter = 0.0
+    for k, v in a.items():
+        w = b.get(k)
+        if w is not None:
+            inter += v if v < w else w
+    if sa is None:
+        sa = sum(a.values())
+    if sb is None:
+        sb = sum(b.values())
+    return inter, sa + sb - inter
+
 _SIM_ENTRIES_CACHE = []
 def _sim_entries():
     """시뮬 내용: 사전(국립국어원 한국어기초사전) 뜻풀이. 없으면 내장 페이지."""
@@ -811,9 +827,8 @@ class Baby:
 
     def _sensory_similarity_uncached(self, left, right, *, stream=None, contexts=None):
         a, b = self.sensory_representation(left, stream=stream, contexts=contexts), self.sensory_representation(right, stream=stream, contexts=contexts)
-        keys = a.keys() | b.keys()
-        total = sum(max(a.get(k, 0), b.get(k, 0)) for k in keys)
-        return sum(min(a.get(k, 0), b.get(k, 0)) for k in keys) / total if total else 0.0
+        overlap, total = _weighted_overlap(a, b)
+        return overlap / total if total else 0.0
 
     def _freeze_sensory_forecast(self, forecast, stream):
         # Snapshot only issued forecasts; no future observation can change this basis.
@@ -890,15 +905,14 @@ class Baby:
                 for key, value in profiles.get(token, {}).items():
                     if action is None or key[0] == action:
                         result[key] += value
+            packed = (result, sum(result.values()))
             if ckey is not None:
-                frozen[ckey] = result
-            return result
-        a, b = vector(left), vector(right)
+                frozen[ckey] = packed
+            return packed
+        (a, sa), (b, sb) = vector(left), vector(right)
         if not a or not b:
             return sensory
-        keys = a.keys() | b.keys()
-        overlap = sum(min(a.get(k, 0), b.get(k, 0)) for k in keys)
-        union = sum(max(a.get(k, 0), b.get(k, 0)) for k in keys)
+        overlap, union = _weighted_overlap(a, b, sa, sb)
         # One observed transition is one trial, regardless of feature count.
         # Shrink functional transfer toward perceptual evidence when either
         # context has little action-specific experience.
@@ -945,7 +959,8 @@ class Baby:
             key = ("forecast", None if observed is None else tuple(observed))
             if key not in frozen:
                 frozen[key] = self._experience_forecasts_uncached(observed)
-            return _copy.deepcopy(frozen[key])
+            # 읽기만 하는 결과라 복사하지 않는다(걸음이 끝나면 버려지는 저장값)
+            return frozen[key]
         return self._experience_forecasts_uncached(observed)
 
     def _episode_statistics(self):
