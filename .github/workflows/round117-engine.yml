@@ -8,6 +8,14 @@ on:
       - 'round117_tests/**'
       - 'round117_engine.diff'
       - '.github/workflows/round117-engine.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'round117_engine/**'
+      - 'round117_tests/**'
+      - 'round117_engine.diff'
+      - '.github/workflows/round117-engine.yml'
   workflow_dispatch:
 permissions:
   contents: read
