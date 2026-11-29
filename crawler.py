@@ -53,6 +53,18 @@ def crawl(word, lang="ko"):
     """단어 하나를 크롤링해서 정보를 돌려준다."""
     return parse_page(fetch_html(word, lang))
 
+
+def search(query, lang="ko", limit=6):
+    """위키백과 검색 결과 제목 목록(공개 검색 기능, 정직한 User-Agent).
+    사람이 위키백과 검색창에 쳐 보는 것과 같다. 실패하면 예외를 그대로 올린다."""
+    import json as _json
+    url = (f"https://{lang}.wikipedia.org/w/api.php?action=opensearch&format=json"
+           f"&namespace=0&limit={int(limit)}&search=" + urllib.parse.quote(query))
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        data = _json.loads(r.read().decode("utf-8", "replace"))
+    return [t for t in (data[1] if isinstance(data, list) and len(data) > 1 else []) if isinstance(t, str)]
+
 if __name__ == "__main__":
     # 검증: 가짜 위키백과 HTML로 '연결된 단어 뽑기'가 되는지
     fake = '''<html><body>

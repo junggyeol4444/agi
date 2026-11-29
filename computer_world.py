@@ -133,12 +133,16 @@ class RealSource:
 
     MIN_INTERVAL = 1.0   # 같은 곳에 너무 자주 요청하지 않는다(초)
 
-    def __init__(self, fetch=None, lang="ko", seed_titles=None):
+    def __init__(self, fetch=None, lang="ko", seed_titles=None, search=None):
         if fetch is None:
             import crawler
 
             def fetch(title):
                 return crawler.crawl(title, lang)
+            if search is None:
+                def search(query):
+                    return crawler.search(query, lang, MAX_RESULTS)
+        self._search = search          # None이면 '그 이름의 페이지가 있나'로만 찾는다
         self._fetch = fetch
         self.lang = lang
         self._cache = {}
@@ -182,7 +186,22 @@ class RealSource:
         return self._get(title)
 
     def search(self, query):
-        return [query] if self._get(query) else []
+        """검색 결과 제목 목록. 끊기면 에러 화면으로 겪는다."""
+        if self._search is None:
+            return [query] if self._get(query) else []
+        import time
+        wait = self.MIN_INTERVAL - (time.time() - self._last_request)
+        if wait > 0:
+            time.sleep(wait)
+        self._last_request = time.time()
+        try:
+            found = [t for t in (self._search(query) or []) if isinstance(t, str) and t][:MAX_RESULTS]
+            self.last_error = None
+        except Exception as e:
+            self.last_error = f"{type(e).__name__}: {e}"
+            return []
+        self.vocab.update(found)
+        return found
 
 
 # ───────────────────────── 사람 ─────────────────────────
