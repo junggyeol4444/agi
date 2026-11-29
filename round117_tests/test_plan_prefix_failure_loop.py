@@ -91,6 +91,7 @@ with tempfile.TemporaryDirectory() as td:
         assert chains, "no continued plan with a retained earlier observation"
         print("multi-step records with missing evidence rejected", chains, flush=True)
     score = b.plan_reliability(query)
+    autonomous_before_restore = b.lived
     b.live_one(injected=["unverified-input"])
     assert b.plan_reliability(query) == score, "injected input changed plan evidence"
     b.save()
@@ -98,7 +99,9 @@ with tempfile.TemporaryDirectory() as td:
     assert c.load_recovering()
     assert c.plan_reliability(query) == score, "failed prefix evidence lost on restore"
     c.world.step = step
+    restored_tick = c.lived
     c.live(4)
+    assert c.lived == restored_tick + 4
     print("ROUND117_INTEGRATED_OK", "qualifying failures", checked,
-          "autonomous steps before restore", 32 + i + 1,
-          "after restore", 4, flush=True)
+          "autonomous steps before restore", autonomous_before_restore,
+          "after restore", c.lived - restored_tick, flush=True)
