@@ -1624,6 +1624,8 @@ class Baby:
             m.restore(st.get("morph")); f.restore(st.get("frames")); sp.restore(st.get("speech"))
             sem.restore(st.get("semantic"))
             self._speech, self._semantic = sp, sem
+            if st.get("semantic_seen") is not None:     # 뜻을 어디까지 정리했는지(다시 켜도 같게)
+                self._semantic_seen = st["semantic_seen"]
             env = getattr(self, "_env", None)
             if env is not None:
                 m.add_prior(getattr(env.source, "vocab", ()))   # 사전 표제어 = 기본 지식
@@ -4064,7 +4066,8 @@ class Baby:
         lang = getattr(self, "_lang", None)
         if lang is not None:
             self.language_state = {"morph": lang[0].snapshot(), "frames": lang[1].snapshot(),
-                                   "speech": self._speech.snapshot(), "semantic": self._semantic.snapshot()}
+                                   "speech": self._speech.snapshot(), "semantic": self._semantic.snapshot(),
+                                   "semantic_seen": getattr(self, "_semantic_seen", None)}
         for name in self._SIMPLE_STATE:
             v = getattr(self, name, {})
             data[name] = dict(v) if isinstance(v, dict) else v

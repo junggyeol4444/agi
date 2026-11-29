@@ -7,7 +7,8 @@
   3. recall by word / screen title / time finds old experiences
   4. a failed executed prefix lowers its plan reliability, a matched pending
      prefix raises only that prefix (checked at the moment each is learned)
-  5. save → restart → rebuilt statistics give the same forecasts
+  5. save → restart → rebuilt statistics give the same forecasts, and the
+     language learning and the meaning of a read word stay the same
   6. unsaved tail after a crash is rolled back to the saved file
   7. a new learner never deletes an old ledger (it is kept aside)
   8. an old memory file (episodes in JSON, no ledger) is moved into the ledger
@@ -121,15 +122,22 @@ with tempfile.TemporaryDirectory() as td:
     assert b.recall(word=read_title, limit=500)
     print("recall ok:", read_title, len(hits), "moments", flush=True)
 
-    # 5) save → restart → same forecasts
+    # 5) save → restart → same forecasts, same language and meanings
     before = b.experience_forecasts()
+    meaning_before = b.meaning_of(read_title)
+    assert meaning_before["기억 속 순간"] == len(b.recall(read_title, limit=10 ** 6))
     b.save()
+    lang = lambda x: dumps(x.language_state)
+    lang_before = lang(b)
     lived = b.lived
     b._close_long_memory()
     c = baby.Baby()
     assert c.load_recovering() and c.lived == lived
     assert dumps(c.experience_forecasts()) == dumps(before), "rebuilt statistics differ"
     assert c.memory_size()["remembered"] == steps
+    assert lang(c) == lang_before, "language learning changed on restart"
+    assert dumps(c.meaning_of(read_title)) == dumps(meaning_before), "meaning changed on restart"
+    print("language and meaning kept across restart:", read_title, flush=True)
 
     # 6) crash: ledger ahead of the saved file → roll back to the saved file
     st, _ = c._ltm()

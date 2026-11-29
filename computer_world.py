@@ -236,6 +236,8 @@ class SimFiles:
         return self.tree.get(path)
 
     def read(self, path):
+        if path in self.programs:          # 진짜 파일처럼: 프로그램도 열 수는 있다(글은 아님)
+            return "(글이 아닌 파일)"
         return self.files.get(path)
 
     def is_program(self, path):

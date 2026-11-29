@@ -12,6 +12,11 @@ Checks (no network; built-in pages because dict_loader is not copied):
   9. save / restore keeps reading, goal and the screen
  10. real-internet source works with an injected fetch (fake pages, no network)
  11. switching to the legacy world and back works
+ 12. simulated files open; a text file never runs; a program runs only if the guard allows
+ 13. real files: only inside the allowed folder (no ../ escape), read only, nothing changes
+ 14. on the real PC a program runs only when a person asked for that program
+ 15. meaning comes from reading/hearing (unknown word: nothing made up)
+ 16. sentences and questions come from learned frames; feedback 👍/👎 applies to what it just heard
 Uses a temporary memory file; never touches the user's memory.
 """
 from collections import Counter
@@ -132,6 +137,102 @@ with tempfile.TemporaryDirectory() as td:
     w.person.say({"type": "request", "word": "과일", "text": "과일 찾아줘"})
     w.step("wait"); assert w.last_event["type"] == "request"
     print("real source (fake fetch) ok", flush=True)
+
+    # 12) files and programs in the simulation world
+    E = baby._sim_entries()
+    w = cw.ComputerWorld(cw.SimSource(E), files=cw.SimFiles(E), seed=1)
+    def go(name):
+        for _ in range(20):                       # scroll until the link is on screen
+            if name in w.screen.visible():
+                break
+            w.step("read")
+        w.focus = name; w.step("follow")
+        assert w.screen.title == name.rsplit(".", 1)[0] or w.screen.title == name, (name, w.screen.title)
+    assert cw.FILES_LINK in w.screen.words
+    go(cw.FILES_LINK); assert w.screen.kind == "folder"
+    folder = next(n for n in w.screen.words if n != "프로그램")
+    go(folder); name = w.screen.words[0]; go(name)
+    path = f"{folder}/{name}"
+    assert w.screen.kind == "file" and w.screen.text == w.files.read(path) and w.last_read["kind"] == "file"
+    w.step("run"); assert w.screen.kind == "file", "a text file must not run"
+    w.step("back"); w.step("back"); go("프로그램"); go("시계.exe")
+    assert w.screen.kind == "file"
+    w.run_guard = lambda p: False
+    w.step("run"); assert w.screen.kind == "file", "run guard ignored"
+    w.run_guard = lambda p: True
+    w.step("run"); assert w.screen.kind == "output" and "걸음째" in w.screen.text
+    print("sim files and programs ok", flush=True)
+
+    # 13) real files: only inside the allowed folder, read only, nothing written
+    root = pathlib.Path(td) / "허락"; (root / "속").mkdir(parents=True)
+    (root / "메모.txt").write_text("사과는 과일이다.", encoding="utf-8")
+    (root / "속" / "그림.png").write_bytes(b"\x89PNG")
+    outside = pathlib.Path(td) / "밖"; outside.mkdir(); (outside / "비밀.txt").write_text("비밀", encoding="utf-8")
+    snap = lambda: sorted((str(p), p.read_bytes()) for p in pathlib.Path(td).rglob("*") if p.is_file()
+                          and p.suffix in (".txt", ".png"))
+    before_files = snap()
+    rf = cw.RealFiles([str(root)])
+    assert rf.list("") == ["허락"] and rf.read("허락/메모.txt") == "사과는 과일이다."
+    assert rf.read("허락/속/그림.png") == "(글이 아닌 파일)"
+    for bad in ("허락/../밖/비밀.txt", "허락/../밖", "밖/비밀.txt", "../밖/비밀.txt"):
+        assert rf.read(bad) is None and rf.list(bad) is None, bad
+    assert not rf.is_program("허락/메모.txt") and rf.run("허락/메모.txt", 0, random) is None
+    w = cw.ComputerWorld(cw.RealSource(fetch=fetch, seed_titles=["사과"]), person=cw.RealPerson(), seed=1, files=rf)
+    go(cw.FILES_LINK); go("허락"); go("메모.txt")
+    assert w.screen.kind == "file" and w.screen.text == "사과는 과일이다."
+    w.step("run"); assert w.screen.kind == "file"
+    assert snap() == before_files, "files changed"
+    print("real files (allowed folder only) ok", flush=True)
+
+    # 14) on the real PC a program runs only when a person asked for it
+    orig_real = cw.RealSource
+    cw.RealSource = lambda seed_titles=(): orig_real(fetch=fetch, seed_titles=seed_titles)
+    try:
+        baby.set_setting("internet", True)
+        env = c._active_world()
+        assert env.source.kind == "internet"
+        old_goal = c.current_goal
+        c.current_goal = {"word": "메모장", "from": "human"}
+        assert env.run_guard("프로그램/메모장.exe")
+        assert not env.run_guard("프로그램/계산기.exe")
+        c.current_goal = {"word": "메모장", "from": "curiosity"}
+        assert not env.run_guard("프로그램/메모장.exe")
+        c.current_goal = {}
+        assert not env.run_guard("프로그램/메모장.exe")
+        c.current_goal = old_goal
+    finally:
+        cw.RealSource = orig_real
+        baby.set_setting("internet", False)
+    assert c._active_world().source.kind == "simulation"
+    print("run only on request ok", flush=True)
+
+    # 15) meaning learned from what it read and heard
+    title = max(b.read_pages, key=lambda k: b.read_pages[k].get("times", 0))
+    mm = b.meaning_of(title)
+    assert mm["읽은 설명"] == b.read_pages[title]["text"] and mm["출처"].startswith("sim:")
+    assert mm["읽은 횟수"] >= 1 and mm["기억 속 순간"] >= 1
+    assert all(isinstance(mm[k], list) for k in ("함께 나온 말", "넓은 말 후보", "비슷한 말", "들은 말"))
+    none = b.meaning_of("한번도없던말")
+    assert none["읽은 설명"] is None and none["읽은 횟수"] == 0 and none["기억 속 순간"] == 0
+    print("meaning of", title, "related", mm["함께 나온 말"][:3], flush=True)
+
+    # 16) speaking: sentences and questions come from what it learned
+    s = b.compose_sentence(title)
+    assert s is None or (isinstance(s, str) and s.strip())
+    q, frame = b._compose_question(title)
+    if frame:
+        assert title in q and "_" not in q and frame in b._language()[1].question_frames()
+    else:
+        assert q == title
+    assert b._compose_question("") == (None, None)
+    g = b.growth_view()
+    assert {"기억", "읽은 페이지", "나이(걸음)", "말"} <= set(g) and g["읽은 페이지"] == len(b.read_pages)
+    b.pending_utterance = {}
+    assert b.feedback(True)["applied"] is False
+    b.chat("사과 찾아줘")
+    fb = b.feedback(True, "좋아")
+    assert fb["applied"] and fb["good"] and not b.pending_utterance
+    print("sentence", repr(s), "question", repr(q), flush=True)
 
     # 11) legacy world and back
     baby.set_setting("world", "legacy")
