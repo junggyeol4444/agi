@@ -195,3 +195,94 @@ class FrameLearner:
         for k, v in d.get("tone_words", {}).items():
             self.tone_words[k] = list(v)
         self.history = [tuple(h) for h in d.get("history", [])]
+
+
+def _has_batchim(word):
+    """소리로 들리는 성질(받침 있음/없음). 조사 고르기는 이걸로 '배운다'."""
+    last = (word or " ")[-1]
+    if not ("가" <= last <= "힣"):
+        return None
+    return (ord(last) - 0xAC00) % 28 != 0
+
+
+class SpeechLearner:
+    """말하기: 들은 말·읽은 글의 조각 순서를 배워서 새 문장을 지어낸다.
+    정해진 문장 틀 없음. 많이 들을수록 길고 자연스러워진다."""
+    START, END = "<s>", "</s>"
+
+    def __init__(self, rng=None):
+        self.rng = rng or random.Random()
+        self.bi = defaultdict(Counter)
+        self.tri = defaultdict(Counter)
+        self.after_sound = defaultdict(Counter)   # (받침 있음?) -> 뒤에 붙은 끝부분
+
+    def observe(self, segs):
+        seq = [self.START] + list(segs) + [self.END]
+        for i in range(1, len(seq)):
+            self.bi[seq[i - 1]][seq[i]] += 1
+            if i >= 2:
+                self.tri[(seq[i - 2], seq[i - 1])][seq[i]] += 1
+            if seq[i].startswith("~") and not seq[i - 1].startswith(("~", "<")):
+                self.after_sound[_has_batchim(seq[i - 1])][seq[i]] += 1
+
+    def _candidates(self, p2, p1):
+        c = self.tri.get((p2, p1))
+        if c and sum(c.values()) >= 2:
+            return c, 1.0
+        return self.bi.get(p1, Counter()), 0.6
+
+    def generate(self, start, assoc=None, max_len=8):
+        """start로 시작해 배운 순서대로 잇는다. assoc(조각)->점수: 그 단어와 함께 겪은 것."""
+        out = [start]
+        p2, p1 = self.START, start
+        conf = 1.0
+        for _ in range(max_len - 1):
+            cands, trust = self._candidates(p2, p1)
+            total = sum(cands.values())
+            if not total:
+                break
+            weights = {}
+            for tok, n in cands.items():
+                if tok == start and tok != self.END:
+                    continue
+                w = n / total
+                if tok.startswith("~"):
+                    snd = self.after_sound.get(_has_batchim(p1))
+                    if snd:
+                        w *= (1 + snd.get(tok, 0)) / (1 + sum(snd.values()) / max(1, len(snd)))
+                elif assoc is not None and tok != self.END:
+                    w *= 1.0 + assoc(tok)
+                weights[tok] = w
+            if not weights:
+                break
+            toks = list(weights)
+            tok = self.rng.choices(toks, weights=[weights[t] for t in toks], k=1)[0]
+            conf *= trust * weights[tok] / sum(weights.values())
+            if tok == self.END or conf < 0.02:
+                break
+            out.append(tok)
+            p2, p1 = p1, tok
+        return self.render(out), conf, len(out)
+
+    @staticmethod
+    def render(segs):
+        text = ""
+        for s in segs:
+            if s.startswith("~"):
+                text += s[1:]
+            else:
+                text += (" " if text else "") + s
+        return text
+
+    def snapshot(self):
+        return {"bi": {k: dict(v) for k, v in self.bi.items()},
+                "tri": {"\x00".join(k): dict(v) for k, v in self.tri.items()},
+                "after_sound": {str(k): dict(v) for k, v in self.after_sound.items()}}
+
+    def restore(self, d):
+        if not isinstance(d, dict):
+            return
+        self.bi = defaultdict(Counter, {k: Counter(v) for k, v in d.get("bi", {}).items()})
+        self.tri = defaultdict(Counter, {tuple(k.split("\x00")): Counter(v) for k, v in d.get("tri", {}).items()})
+        conv = {"True": True, "False": False, "None": None}
+        self.after_sound = defaultdict(Counter, {conv.get(k, None): Counter(v) for k, v in d.get("after_sound", {}).items()})

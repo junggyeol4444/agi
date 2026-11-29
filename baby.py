@@ -1,4 +1,4 @@
-import random, json, os, time, threading, hashlib, sqlite3, copy as _copy
+import random, json, os, time, threading, hashlib, sqlite3, re, copy as _copy
 from collections import Counter, defaultdict, deque
 try:
     import vision
@@ -1496,6 +1496,9 @@ class Baby:
             rp["last_tick"] = tick
             if rp["times"] == 1:
                 morph.observe(text)          # 읽은 글로 말 조각을 배운다
+                for sent in re.split(r"[.!?]\s*", text):
+                    if sent.strip():
+                        self._speech.observe(morph.segments(sent))
                 rel = self.relations.setdefault(title, []) if isinstance(getattr(self, "relations", None), dict) else None
                 if rel is None:
                     self.relations = {title: []}
@@ -1570,8 +1573,10 @@ class Baby:
         if lang is None:
             import language_learning as ll
             m, f = ll.Morphology(), ll.FrameLearner(random.Random(self.lived + 17))
+            sp = ll.SpeechLearner(random.Random(self.lived + 29))
             st = getattr(self, "language_state", None) or {}
-            m.restore(st.get("morph")); f.restore(st.get("frames"))
+            m.restore(st.get("morph")); f.restore(st.get("frames")); sp.restore(st.get("speech"))
+            self._speech = sp
             env = getattr(self, "_env", None)
             if env is not None:
                 m.add_prior(getattr(env.source, "vocab", ()))   # 사전 표제어 = 기본 지식
@@ -1593,9 +1598,37 @@ class Baby:
         heard = [a for a in self.heard_answers.get(word, []) if a.get("text") not in (None, "몰라")]
         if heard:
             return heard[-1]["text"], "👂 들은 것(확인 안 됨)"
+        made = self.compose_sentence(word)
+        if made:
+            return made, "🗣 배운 말로 지어냄(확인 안 됨)"
         if any(a.get("text") == "몰라" for v in self.heard_answers.values() for a in v):
             return "몰라", "👂 남이 모를 때 하던 말을 흉내"
         return word, "되풀이"
+
+    def compose_sentence(self, word, min_len=3):
+        """들은 말·읽은 글에서 배운 순서로 word에 대한 문장을 지어낸다.
+        함께 겪은 단어(같은 페이지에서 읽은 단어)를 조금 더 고른다. 못 만들면 None."""
+        self._language()
+        assoc = self._association(word)
+        best = None
+        for _ in range(4):
+            text, conf, n = self._speech.generate(word, assoc=lambda t: assoc.get(t, 0.0))
+            if n >= min_len and (best is None or conf > best[1]):
+                best = (text, conf)
+        return best[0] if best else None
+
+    def _association(self, word):
+        """word와 함께 겪은 단어들(읽은 페이지 속 단어, 링크) — 겪은 만큼의 점수."""
+        out = {}
+        page = self.read_pages.get(word)
+        if page:
+            m, _ = self._language()
+            for s in m.segments(page.get("text") or ""):
+                if not s.startswith("~"):
+                    out[s] = out.get(s, 0.0) + 1.0
+        for link in (self.relations.get(word, []) if isinstance(getattr(self, "relations", None), dict) else []):
+            out[link] = out.get(link, 0.0) + 0.5
+        return out
 
     def _hear_utterance(self, text, source, env=None):
         """사람 말을 듣는다: 조각으로 나누고, 틀을 알아보고, 할 일을 고른다(배운 만큼)."""
@@ -1603,6 +1636,7 @@ class Baby:
         m.observe(text)
         segs = m.segments(text)
         f.observe_utterance(segs)
+        self._speech.observe(segs)
         word = f.content_word(segs, self._known_words())
         if word is None:
             return {"say": "…", "source": "못 알아들음", "mind": "말 조각이 없음"}
@@ -4577,7 +4611,8 @@ class Baby:
             self.computer_env_state = {"kind": getattr(env.source, "kind", None), "state": env.snapshot()}
         lang = getattr(self, "_lang", None)
         if lang is not None:
-            self.language_state = {"morph": lang[0].snapshot(), "frames": lang[1].snapshot()}
+            self.language_state = {"morph": lang[0].snapshot(), "frames": lang[1].snapshot(),
+                                   "speech": self._speech.snapshot()}
         for name in self._SIMPLE_STATE:
             v = getattr(self, name, {})
             data[name] = dict(v) if isinstance(v, dict) else v
@@ -4900,6 +4935,7 @@ class Baby:
             if not isinstance(getattr(self,_nm,None), list): setattr(self,_nm,[])
         self._env = None    # 컴퓨터 세상은 저장된 상태(computer_env_state)로 다음 걸음에 다시 만든다
         self._lang = None   # 말 배운 것은 language_state에서 다시 만든다
+        self._speech = None
         ledger_path = d.get("event_ledger_path")
         self._ledger_identity = d.get("ledger_identity")
         if ledger_path:
