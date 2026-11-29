@@ -634,19 +634,6 @@ def _read_page_in(url, ctx):
     return out
 
 
-def read_page(url):
-    """(하위호환 래퍼) 브라우저를 스스로 켜서 한 페이지를 읽는다.
-       ※ research()는 이걸 쓰지 않고 브라우저를 한 번만 켜서 재사용한다."""
-    if safety is not None:
-        _ok, _why = safety.is_safe(url)
-        if not _ok:
-            return {"url": url, "title": None, "text": None, "links": [], "images": [], "blocked": _why}
-    pw, browser, ctx = _make_browser()
-    try:
-        return _read_page_in(url, ctx)
-    finally:
-        browser.close(); pw.stop()
-
 
 def research(query, max_sites=20):
     """검색 → 여러 사이트를 '사람처럼 한 개씩 순서대로' 읽기 → 모아서 돌려준다.

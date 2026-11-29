@@ -81,11 +81,6 @@ STAGES = [
     {"id":4,"from":6.0,"name":"단어를 배우고 말함 (소리-경험 연결)","built":True},
     {"id":5,"from":8.0,"name":"두 단어를 이어 짧은 문장 (어순)","built":True},
 ]
-def stage_for_age(years):
-    cur=STAGES[0]
-    for s in STAGES:
-        if years>=s["from"]: cur=s
-    return cur
 
 def stage_for_learning(baby):
     """단계를 '나이'가 아니라 '학습한 내용'으로 정한다.
@@ -191,11 +186,6 @@ class World:
         if sit not in self.best:
             self.best[sit]=self.rng.choice(ACTIONS)
         return self.best[sit]
-    def channels_for_age(self, years):
-        if years<1: return 1
-        if years<2: return 2
-        if years<4: return 3
-        return 4
     def action_state(self):
         return {"attention": self.attention, "contact": self.contact,
                 "noise": self.noise}
@@ -937,15 +927,6 @@ class Baby:
         _, stats = self._ltm()
         return {a: v for a, v in stats.discriminators(OBS_SCHEMA).items() if a in ACTIONS}
 
-    def experiential_revision_weights(self):
-        """Retain experiences but reduce influence after contradictory observations.
-
-        Weights are kept per context group (see long_memory.LearningStats._refresh):
-        a Bayesian change-point average over each group's whole outcome history.
-        """
-        _, stats = self._ltm()
-        return {(a, g.before): dict(g.rev_mass) for a, g in stats.groups_for(OBS_SCHEMA, ACTIONS)}
-
     def experience_forecasts(self, signal=None):
         """Retrieve action-conditioned alternatives from executed experiences only.
 
@@ -1306,12 +1287,6 @@ class Baby:
         path = random.choices(paths, weights=weights, k=1)[0]
         return action, path["steps"], "formed"
 
-    def developmental_status(self):
-        return {"policy": "experience_coverage_and_disagreement", "forecasts": self.experience_forecasts(),
-                "retained_executed_experiences": self._ltm()[1].counts.get(OBS_SCHEMA, 0),
-                "legacy_reward_used_for_choice": False,
-                "learned_sensory_tokens": len(self.sensory_contexts)}
-
     def grounded_object_evidence(self):
         """Active sensory annotations, not proof of identity or understanding."""
         result = {}
@@ -1327,10 +1302,6 @@ class Baby:
     def _count_known(self):
         """Compatibility metric: objects with retained sensory annotation evidence."""
         return len(self.grounded_object_evidence())
-
-    def known_objects(self):
-        """Candidate objects with sensory evidence; not certified knowledge."""
-        return sorted(self.grounded_object_evidence())
 
     def _require_valid_learning_state(self):
         if getattr(self, "_durable_failed", False):
@@ -2129,45 +2100,6 @@ class Baby:
             wl=self.word_link[obj][lang]
             return max(wl, key=wl.get), True
         return random.choice(BABBLE), False
-
-    def update_word(self, obj, lang, new_word):
-        """원본 데이터(사전 등)가 업데이트되어 새 단어가 들어올 때.
-           기존에 배운 것과 많이 다르면(다른 단어면):
-             - 옛날 것을 history에 보관(까먹지 않음)
-             - 새 것을 현재값(current)으로 = 먼저 떠올림
-           같으면 그대로(빈도만 올림)."""
-        if not hasattr(self, "word_current"):
-            self.word_current = {}           # 사물->언어->현재(최신) 단어
-        if not hasattr(self, "word_history"):
-            self.word_history = {}           # 사물->언어->[옛날 단어들]
-        # 지금 알고 있는 단어(빈도 최대 또는 현재값)
-        known = None
-        cur = self.word_current.get(obj, {})
-        if lang in cur:
-            known = cur[lang]
-        elif obj in self.word_link and lang in self.word_link[obj] and self.word_link[obj][lang]:
-            wl = self.word_link[obj][lang]
-            known = max(wl, key=wl.get)
-        if known is not None and known != new_word:
-            # 많이 다름 → 옛날 걸 history에 보관
-            self.word_history.setdefault(obj, {}).setdefault(lang, [])
-            if known not in self.word_history[obj][lang]:
-                self.word_history[obj][lang].append(known)
-        # 새 걸 현재값으로(먼저 떠올림)
-        self.word_current.setdefault(obj, {})[lang] = new_word
-        # 학습 기록에도 반영(까먹지 않게)
-        self.word_link[obj][lang][new_word] += 3
-        return {"new": new_word, "old_kept": self.word_history.get(obj, {}).get(lang, [])}
-
-    def recall_history(self, obj, lang="ko"):
-        """옛날 정보(보관된 것)를 꺼내본다. 까먹지 않았음을 확인."""
-        return getattr(self, "word_history", {}).get(obj, {}).get(lang, [])
-
-    def _say_orig(self, obj, lang="ko"):
-        if obj in self.word_link and lang in self.word_link[obj] and self.word_link[obj][lang]:
-            wl=self.word_link[obj][lang]
-            return max(wl, key=wl.get), True
-        return random.choice(BABBLE), False
     def attr_of(self, obj):
         """아기가 이 사물에 대해 경험한 속성(가장 자주 함께 온 것)."""
         if obj in self.obj_attr and self.obj_attr[obj]:
@@ -2188,8 +2120,6 @@ class Baby:
             return audio.speak(list(feat) if feat else None)
         except Exception:
             return None
-    def known_langs(self, obj):
-        return [l for l in self.word_link.get(obj,{}) if self.word_link[obj][l]]
     def hear_sentence_3(self, lang, seq):
         """세 단어 문장을 듣고 역할 순서를 배운다. seq=[(단어,역할),...]"""
         seq = tuple(seq)
@@ -2201,13 +2131,6 @@ class Baby:
         for word, role in seq:
             self.role_words[lang][role][word] += 1
         self.sentences_heard += 1
-
-    def preferred_order3(self, lang="ko"):
-        """배운 것 중 가장 흔한 세 자리 역할 순서."""
-        d = self.syntax3.get(lang, {})
-        if not d:
-            return None
-        return max(d, key=d.get)
 
     def make_sentence_3_learned(self, lang="ko"):
         """Recall a whole reported utterance, not an invented semantic relation."""
@@ -2252,10 +2175,6 @@ class Baby:
 
     def make_sentence(self, start_word, lang="ko"):
         return self._make_sentence_raw(start_word, lang)
-
-    def _add_korean_josa(self, seq):
-        # Preserve observed surface forms rather than injecting grammar.
-        return seq
 
     def make_sentence_3(self, lang="ko"):
         return self.make_sentence_3_learned(lang)
@@ -2303,202 +2222,6 @@ class Baby:
                                      "counted_encounters": 1})
         self.words_known = self._count_known()
         return self.word_link[obj][lang][word]
-    def recognize_features(self, signal, modality="vision", lang="ko", min_encounters=2):
-        """Infer a learned object/word from *previous* labeled sensory events.
-
-        Uses only distinct recorded encounters of the same modality and language.
-        Abstains if there is too little evidence or a tie between objects.
-        Human labels are supervision, not independently verified sensor truth.
-        """
-        if not isinstance(signal, (list, tuple)) or not signal or not all(
-                isinstance(x, str) and x.strip() for x in signal):
-            raise ValueError("nonempty sensory feature strings required")
-        if modality not in ("vision", "audio", "multimodal"):
-            raise ValueError("unsupported modality")
-        features = set(signal)
-        # An identical sensory signature taught as different objects is
-        # contradictory evidence. Do not resolve it by frequency alone:
-        # repeated mistaken labels must not manufacture certainty.
-        exact_labels = set()
-        for encounter in self.labeled_observations:
-            if encounter.get("superseded_by"):
-                continue
-            if (encounter.get("modality") == modality and
-                    encounter.get("lang") == lang and
-                    set(encounter.get("features", ())) == features and
-                    encounter.get("object") and encounter.get("word")):
-                exact_labels.add((encounter["object"], encounter["word"]))
-        if len(exact_labels) > 1:
-            return None
-        scores = defaultdict(float)
-        counts = defaultdict(int)
-        words = defaultdict(lambda: defaultdict(int))
-        seen = set()
-        for encounter in self.labeled_observations:
-            if encounter.get("superseded_by"):
-                continue
-            if encounter.get("modality") != modality or encounter.get("lang") != lang:
-                continue
-            event_id = encounter.get("event_id")
-            if not event_id or event_id in seen:
-                continue
-            seen.add(event_id)
-            prior = set(encounter.get("features", ()))
-            if not prior:
-                continue
-            overlap = len(features & prior) / len(features | prior)
-            if overlap < 0.5:
-                continue
-            obj = encounter.get("object")
-            word = encounter.get("word")
-            if not obj or not word:
-                continue
-            scores[obj] += overlap
-            counts[obj] += 1
-            words[obj][word] += 1
-        candidates = [(score, obj) for obj, score in scores.items()
-                      if counts[obj] >= min_encounters]
-        if not candidates:
-            return None
-        candidates.sort(reverse=True)
-        if len(candidates) > 1 and abs(candidates[0][0] - candidates[1][0]) < 1e-9:
-            return None
-        _, obj = candidates[0]
-        top_words = sorted(((n, w) for w, n in words[obj].items()), reverse=True)
-        if len(top_words) > 1 and top_words[0][0] == top_words[1][0]:
-            return None
-        return {"object": obj, "word": top_words[0][1], "lang": lang,
-                "encounters": counts[obj], "score": round(scores[obj], 4),
-                "basis": "previous_human_labeled_sensor_events"}
-
-    def request_disambiguation(self, signal, modality="vision", lang="ko"):
-        """Request a *new* observation when similar past labels disagree.
-
-        Suggestions are derived only from recorded labeled sensory events.
-        This does not assert that a camera was operated or a label verified.
-        """
-        if not isinstance(signal, (list, tuple)) or not signal or not all(
-                isinstance(x, str) and x.strip() for x in signal):
-            raise ValueError("nonempty sensory feature strings required")
-        if modality not in ("vision", "audio", "multimodal"):
-            raise ValueError("unsupported modality")
-        current = set(signal)
-        evidence = defaultdict(list)
-        seen = set()
-        for e in self.labeled_observations:
-            if e.get("superseded_by"):
-                continue
-            if e.get("modality") != modality or e.get("lang") != lang:
-                continue
-            eid = e.get("event_id")
-            if not eid or eid in seen:
-                continue
-            seen.add(eid)
-            prior = set(e.get("features", ()))
-            if not prior or len(current & prior) / len(current | prior) < 0.5:
-                continue
-            if e.get("object") and e.get("word"):
-                evidence[(e["object"], e["word"])].append(prior)
-        if len(evidence) < 2:
-            return None
-        # Look for historically discriminating features, not a fabricated answer.
-        distinguishing = set()
-        for label, examples in evidence.items():
-            for feature in set().union(*examples) - current:
-                if all(feature not in other for other_label, other_examples in evidence.items()
-                       if other_label != label for other in other_examples):
-                    distinguishing.add(feature)
-        return {"status": "needs_more_observation", "modality": modality,
-                "lang": lang, "observed_features": sorted(current),
-                "candidate_labels": [{"object": obj, "word": word,
-                                      "encounters": len(examples)}
-                                     for (obj, word), examples in sorted(evidence.items())],
-                "suggested_features_to_check": sorted(distinguishing),
-                "request": "observe_again_and_ask_for_independent_label",
-                "basis": "conflicting_prior_human_annotations"}
-
-    def schedule_reobservation(self, request_id, signal, modality="vision", lang="ko", max_attempts=3):
-        """Persist an evidence-seeking request; does not operate a sensor."""
-        if not isinstance(request_id, str) or not request_id.strip():
-            raise ValueError("request_id required")
-        if not isinstance(max_attempts, int) or isinstance(max_attempts, bool) or not 1 <= max_attempts <= 10:
-            raise ValueError("max_attempts must be between 1 and 10")
-        request_id = request_id.strip()
-        if request_id in self.reobservation_requests:
-            return dict(self.reobservation_requests[request_id])
-        suggestion = self.request_disambiguation(signal, modality, lang)
-        if suggestion is None:
-            return None
-        record = {"request_id": request_id, "status": "pending", "attempts": 0,
-                  "max_attempts": max_attempts, "tick": self.lived,
-                  "modality": modality, "lang": lang,
-                  "suggestion": suggestion, "observation_event_id": None}
-        self.reobservation_requests[request_id] = record
-        return dict(record)
-
-    def reobservation_failed(self, request_id, reason="sensor_unavailable"):
-        """Count an actual failed attempt; retain pending work until limit."""
-        record = self.reobservation_requests.get(request_id)
-        if record is None:
-            raise ValueError("unknown request_id")
-        if record["status"] != "pending":
-            return dict(record)
-        if not isinstance(reason, str) or not reason.strip():
-            raise ValueError("nonempty failure reason required")
-        record["attempts"] += 1
-        record["last_failure"] = reason.strip()[:200]
-        if record["attempts"] >= record["max_attempts"]:
-            record["status"] = "exhausted"
-        return dict(record)
-
-    def perform_reobservation(self, request_id, capture, annotate):
-        """Run one pending re-observation through supplied external adapters.
-
-        capture(request) must return {event_id, signal, modality, source} from
-        a real external capture integration. annotate(capture_result, request)
-        must return {object, word, lang} from a separate human annotator.
-        Neither callback is supplied by Baby; this method never invents input.
-        An unavailable/invalid adapter counts as a failed attempt, not evidence.
-        """
-        self._require_valid_learning_state()
-        if not callable(capture) or not callable(annotate):
-            raise TypeError("capture and annotate callbacks are required")
-        record = self.reobservation_requests.get(request_id)
-        if record is None:
-            raise ValueError("unknown request_id")
-        if record["status"] != "pending":
-            return dict(record)
-        try:
-            observed = capture(dict(record))
-            if not isinstance(observed, dict):
-                raise ValueError("capture must return a dictionary")
-            if observed.get("modality") != record["modality"]:
-                raise ValueError("capture modality mismatch")
-            if observed.get("source") not in ("external_sensor", "camera", "microphone"):
-                raise ValueError("unsupported reported sensor source")
-            annotation = annotate(dict(observed), dict(record))
-            if not isinstance(annotation, dict) or annotation.get("lang") != record["lang"]:
-                raise ValueError("annotation missing or language mismatch")
-            event_id = observed.get("event_id")
-            # A previously seen event cannot complete a new observation request.
-            if (event_id in self.observed_event_ids or self._ledger_lookup(event_id) is not None
-                    or any(e.get("event_id") == event_id for e in self.labeled_observations)):
-                raise ValueError("replayed event_id")
-            observe = (self.observe_labeled_durable if self._event_ledger_path is not None
-                       else self.observe_labeled)
-            success = observe(
-                observed.get("signal"), annotation.get("object"),
-                annotation.get("word"), lang=annotation.get("lang"),
-                event_id=event_id, modality=observed["modality"],
-                source=observed["source"], request_id=request_id)
-            if not success:
-                raise ValueError("observation not accepted")
-            return dict(self.reobservation_requests[request_id])
-        except (ValueError, TypeError, KeyError, OSError, RuntimeError) as exc:
-            # A failed durable transition must be recovered, not mutated again.
-            self._require_valid_learning_state()
-            # Failure does not fabricate a sensory event or a learning count.
-            return self.reobservation_failed(request_id, str(exc) or type(exc).__name__)
 
     @staticmethod
     def _observation_fingerprint(signal, obj, word, lang, modality, source):
@@ -2532,104 +2255,6 @@ class Baby:
         # Detailed observations remain in memory; only the unbounded replay index is evicted.
         self.observed_event_ids.clear()
         self.observed_event_fingerprints.clear()
-
-    def initialize_durable_memory(self, path):
-        """Explicitly create a new ledger and baseline, never adopt an existing file."""
-        import uuid
-        self._require_valid_learning_state()
-        if self._event_ledger_path is not None:
-            raise RuntimeError("memory already has a ledger")
-        path = os.path.abspath(os.fspath(path))
-        # Bind a canonical initialization to the exact pre-link JSON bytes.
-        # Only a saved baseline is eligible for automatic interrupted-link recovery.
-        from pathlib import Path
-        baseline_hash = None
-        memory_path = Path(MEMORY_FILE).resolve()
-        if Path(path) == memory_path.with_suffix('.events.sqlite3') and memory_path.is_file():
-            raw = memory_path.read_bytes()
-            if json.loads(raw) == json.loads(json.dumps(self._memory_snapshot(), ensure_ascii=False)):
-                baseline_hash = hashlib.sha256(raw).hexdigest()
-        # Exclusive creation prevents accidental adoption of another memory.
-        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        os.close(fd)
-        ids = list(self.observed_event_ids)
-        fps = dict(self.observed_event_fingerprints)
-        conn = None
-        try:
-            conn = sqlite3.connect(path, timeout=30)
-            conn.execute("PRAGMA synchronous=FULL")
-            conn.execute("BEGIN IMMEDIATE")
-            conn.execute("CREATE TABLE events (event_id TEXT PRIMARY KEY, fingerprint TEXT)")
-            conn.execute("CREATE TABLE ledger_identity (id TEXT NOT NULL)")
-            identity = uuid.uuid4().hex
-            conn.execute("INSERT INTO ledger_identity VALUES (?)", (identity,))
-            if baseline_hash is not None:
-                conn.execute("CREATE TABLE initialization_origin (digest TEXT NOT NULL, snapshot_digest TEXT NOT NULL)")
-            conn.execute("CREATE TABLE learning_snapshot (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)")
-            conn.executemany("INSERT INTO events VALUES (?, ?)", [(eid, fps.get(eid)) for eid in ids])
-            self._event_ledger_path = path
-            self._ledger_identity = identity
-            self.observed_event_ids.clear()
-            self.observed_event_fingerprints.clear()
-            payload = json.dumps(self._memory_snapshot(self._transaction_checkpoint(conn)), ensure_ascii=False)
-            conn.execute("INSERT INTO learning_snapshot VALUES (1, ?)", (payload,))
-            if baseline_hash is not None:
-                conn.execute("INSERT INTO initialization_origin VALUES (?, ?)",
-                             (baseline_hash, hashlib.sha256(payload.encode("utf-8")).hexdigest()))
-            conn.commit()
-            self._durable_snapshot_token = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-        except BaseException:
-            if conn is not None:
-                conn.rollback()
-            self._event_ledger_path = None
-            self._ledger_identity = None
-            self.observed_event_ids = ids
-            self.observed_event_fingerprints = fps
-            # Leave the failed file for inspection; never silently reuse it.
-            raise
-        finally:
-            if conn is not None:
-                conn.close()
-        return path
-
-    def migrate_legacy_ledger(self):
-        """Upgrade an exactly matched, saved legacy checkpoint without changing events."""
-        from contextlib import closing
-        import uuid
-        self._require_valid_learning_state()
-        if not self._event_ledger_path or getattr(self, "_ledger_identity", None):
-            raise RuntimeError("legacy ledger required")
-        with open(MEMORY_FILE, "rb") as f:
-            raw = f.read()
-        baseline = json.loads(raw)
-        if baseline != json.loads(json.dumps(self._memory_snapshot(), ensure_ascii=False)):
-            raise RuntimeError("save legacy memory before migration")
-        identity = uuid.uuid4().hex
-        with closing(self._open_existing_event_ledger()) as conn:
-            conn.execute("PRAGMA synchronous=FULL")
-            conn.execute("BEGIN IMMEDIATE")
-            if conn.execute("SELECT 1 FROM sqlite_master WHERE name='ledger_identity'").fetchone():
-                raise RuntimeError("ledger already identified; reload")
-            checkpoint = self._transaction_checkpoint(conn)
-            if checkpoint != (baseline.get("event_ledger_checkpoint_count"), baseline.get("event_ledger_checkpoint_digest")):
-                raise RuntimeError("legacy checkpoint mismatch")
-            table = conn.execute("SELECT 1 FROM sqlite_master WHERE name='learning_snapshot'").fetchone()
-            row = conn.execute("SELECT payload FROM learning_snapshot WHERE id=1").fetchone() if table else None
-            if row and json.loads(row[0]) != baseline:
-                raise RuntimeError("legacy committed memory differs; explicit reconciliation required")
-            conn.execute("CREATE TABLE ledger_identity (id TEXT NOT NULL)")
-            conn.execute("INSERT INTO ledger_identity VALUES (?)", (identity,))
-            conn.execute("CREATE TABLE IF NOT EXISTS learning_snapshot (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)")
-            conn.execute("CREATE TABLE migration_origin (digest TEXT NOT NULL, snapshot_digest TEXT NOT NULL)")
-            upgraded = dict(baseline, ledger_identity=identity)
-            payload = json.dumps(upgraded, ensure_ascii=False)
-            self._commit_learning_snapshot(conn, payload, row[0] if row else None)
-            token = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-            conn.execute("INSERT INTO migration_origin VALUES (?, ?)", (hashlib.sha256(raw).hexdigest(), token))
-            conn.commit()
-        self._ledger_identity = identity
-        self._durable_snapshot_token = token
-        return identity
 
     @staticmethod
     def _check_ledger_identity(conn, expected):
@@ -2696,37 +2321,6 @@ class Baby:
             finally:
                 conn.rollback()  # End read transaction without modifying ledger.
         return count, digest.hexdigest()
-
-    def _ledger_checkpoint(self):
-        """Durable event count for detecting JSON/SQLite checkpoint divergence.
-
-        A count mismatch is a fail-closed signal, NOT automatic replay: the
-        full sensory/learning transition is not stored in the event index.
-        """
-        if self._event_ledger_path is None:
-            return None
-        with self._open_existing_event_ledger() as conn:
-            return conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
-
-    def _ledger_checkpoint_digest(self):
-        """Hash the complete durable replay index, not only its row count.
-
-        A count-only checkpoint misses a replaced/deleted event paired with an
-        inserted event. Canonical ordering and length-delimited fields make
-        the snapshot digest independent of SQLite query plan and separators.
-        """
-        if self._event_ledger_path is None:
-            return None
-        digest = hashlib.sha256()
-        with self._open_existing_event_ledger() as conn:
-            for event_id, fingerprint in conn.execute(
-                    "SELECT event_id, fingerprint FROM events ORDER BY event_id"):
-                for field in (event_id, fingerprint):
-                    payload = ("" if field is None else field).encode("utf-8")
-                    digest.update(len(payload).to_bytes(8, "big"))
-                    digest.update(payload)
-                    digest.update(b"\x01" if field is None else b"\x00")
-        return digest.hexdigest()
 
     def _ledger_record(self, event_id, fingerprint):
         if self._event_ledger_path is None:
@@ -2796,52 +2390,6 @@ class Baby:
                 self._durable_failed = True
                 raise
 
-    def observe_labeled_durable(self, *args, **kwargs):
-        return self._observe_durable(self.observe_labeled, *args, **kwargs)
-
-    def observe_unlabeled_durable(self, *args, **kwargs):
-        return self._observe_durable(self.observe_unlabeled, *args, **kwargs)
-
-    def _observe_durable(self, observer, *args, **kwargs):
-        """Opt-in single-owner transaction; recover from SQLite after restart.
-
-        Do not mix with concurrent learning or ordinary observation writers.
-        A failed transition invalidates this instance; reload before retrying.
-        """
-        if self._event_ledger_path is None:
-            raise RuntimeError("durable observation requires disk ledger")
-        if getattr(self, "_durable_failed", False):
-            raise RuntimeError("reload durable state before retrying")
-        conn = self._open_existing_event_ledger()
-        try:
-            conn.execute("PRAGMA synchronous=FULL")
-            conn.execute("BEGIN IMMEDIATE")
-            conn.execute("CREATE TABLE IF NOT EXISTS learning_snapshot (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)")
-            row = conn.execute("SELECT payload FROM learning_snapshot WHERE id=1").fetchone()
-            if row is not None:
-                # A stale instance must not overwrite a newer committed snapshot.
-                if hashlib.sha256(row[0].encode("utf-8")).hexdigest() != getattr(self, "_durable_snapshot_token", None):
-                    raise RuntimeError("durable snapshot changed; reload before learning")
-                previous = json.loads(row[0])
-                if self._transaction_checkpoint(conn) != (previous.get("event_ledger_checkpoint_count"), previous.get("event_ledger_checkpoint_digest")):
-                    raise RuntimeError("ledger changed outside durable observation")
-            self._durable_connection = conn
-            changed = observer(*args, **kwargs)
-            if changed:
-                payload = json.dumps(self._memory_snapshot(self._transaction_checkpoint(conn)), ensure_ascii=False)
-                self._commit_learning_snapshot(conn, payload, row[0] if row else None)
-            conn.commit()
-            if changed:
-                self._durable_snapshot_token = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-            return changed
-        except BaseException:
-            conn.rollback()
-            self._durable_failed = True
-            raise
-        finally:
-            self._durable_connection = None
-            conn.close()
-
     def load_durable_observation(self, path):
         """Explicit recovery; never overwrite the user's JSON memory file."""
         from pathlib import Path
@@ -2860,94 +2408,6 @@ class Baby:
         self._durable_snapshot_token = hashlib.sha256(row[0].encode("utf-8")).hexdigest()
         self._durable_failed = False
         return result
-
-    def passive_prediction_status(self):
-        """Predict the next passive encounter, not a causal action outcome."""
-        import copy
-        return copy.deepcopy(self.passive_prediction)
-
-    def sensory_attention_evidence(self, allowed, *, capture_session=None):
-        """Select a permitted sensory channel using learned uncertainty and exposure.
-
-        This is an exploratory attention mechanism, not a learned semantic goal.
-        Prefer unvisited channels, then uncertain predictions and sparse evidence.
-        """
-        import math
-        streams = {'vision': 'camera', 'audio': 'microphone'}
-        # Surprise is transient: only the uninterrupted device episode can
-        # influence attention. Long-term learned forecasts remain available.
-        recent = []
-        expected = self.lived
-        for row in reversed(self.unlabeled_observations):
-            if (row['tick'] != expected or streams.get(row['modality']) != row['reported_source']
-                    or row.get('capture_session') != capture_session):
-                break
-            recent.append(row)
-            expected -= 1
-        def priority(modality):
-            source = streams[modality]
-            rows = [r for r in self.unlabeled_observations
-                    if r['modality'] == modality and r['reported_source'] == source]
-            if not rows: return float('inf')
-            forecast = self.attention_stream_forecast(rows[-1]['features'], modality, source)
-            uncertainty = -sum(a['probability'] * math.log(a['probability'])
-                              for a in forecast['alternatives'] if a['probability'] > 0)
-            cross = self.pending_cross_forecast
-            if (cross.get('target_tick') == self.lived + 1 and cross.get('target') == [modality, source]
-                    and cross.get('capture_session') == capture_session):
-                alternatives = cross['forecast']['alternatives']
-                uncertainty += -sum(a['probability'] * math.log(a['probability'])
-                                    for a in alternatives if a['probability'] > 0)
-            # Use the last evaluated prospective forecast, not a prediction
-            # recomputed after seeing its outcome. Surprise is bounded and
-            # decays with subsequent observations of either channel.
-            surprise = 0.0
-            for row in recent:
-                if row['modality'] != modality:
-                    continue
-                evaluations = [row[k] for k in ('attention_prediction', 'cross_prediction') if k in row]
-                errors = [1.0 - e.get('representation_match', e['actual_probability']) for e in evaluations]
-                timing = row.get('timed_prediction', {}).get('timing_error')
-                if errors or timing is not None:
-                    feature_surprise = sum(errors) / len(errors) if errors else 0.0
-                    # Independent timing evidence must not dilute feature surprise.
-                    surprise = max(feature_surprise, timing or 0.0)
-                    surprise /= 1 + max(0, self.lived - row['tick'])
-                # An unevaluated newer capture supersedes stale surprise too.
-                break
-            # Conflicting grounded words can motivate another permitted capture.
-            # Only the current uninterrupted observation is eligible; a capture
-            # is not a correction or a new human annotation.
-            language_uncertainty = 0.0
-            current = next((r for r in recent if r['modality'] == modality), None)
-            if current is not None:
-                features = set(current['features'])
-                evidence = defaultdict(dict)
-                for event in self.labeled_observations:
-                    if (event.get('superseded_by') or event.get('modality') != modality
-                            or event.get('reported_source') != source):
-                        continue
-                    prior = set(event.get('features', ()))
-                    if not prior or not features & prior:
-                        continue
-                    label = (event['object'], event['word'])
-                    group = evidence[event['lang']]
-                    # Repetition alone cannot inflate a candidate's strength.
-                    group[label] = max(group.get(label, 0.0), len(features & prior) / len(features | prior))
-                for group in evidence.values():
-                    total = sum(group.values())
-                    if len(group) > 1:
-                        entropy = -sum((v / total) * math.log(v / total) for v in group.values())
-                        language_uncertainty = max(language_uncertainty, entropy * max(group.values()))
-                language_uncertainty /= 1 + max(0, self.lived - current['tick'])
-            return uncertainty + surprise + language_uncertainty + 1 / math.sqrt(1 + forecast['support']) + 1 / math.sqrt(len(rows))
-        return {modality: priority(modality) for modality in allowed}
-
-    def choose_sensory_attention(self, allowed, *, capture_session=None):
-        scores = self.sensory_attention_evidence(allowed, capture_session=capture_session)
-        if not scores:
-            raise ValueError('no permitted sensory channels')
-        return max(scores, key=scores.get)
 
     def _previous_attention_observation(self, modality, source, tick, capture_session=None):
         """Bridge only uninterrupted passive camera/microphone observations.
@@ -3269,42 +2729,6 @@ class Baby:
                 for word in sorted(words)], "basis": "human_annotation_not_observed_speech"}
         return result
 
-    def reported_word_hypotheses(self, features, modality, source, lang="ko"):
-        """Retrieve soft annotation evidence using learned sensor context, not simulator knowledge."""
-        stream = modality + ":" + source
-        votes = defaultdict(float)
-        for row in self.labeled_observations:
-            if row.get("superseded_by") or row.get("lang") != lang:
-                continue
-            if row.get("modality") != modality or row.get("reported_source") != source:
-                continue
-            votes[row["word"]] += self.sensory_similarity(features, row["features"], stream=stream)
-        total = sum(votes.values())
-        return {word: weight / total for word, weight in votes.items() if weight > 0} if total else {}
-
-    def sensory_cluster_labels(self, cluster_id, lang="ko"):
-        """Evidence from distinct, active human annotations, not inferred truth."""
-        evidence = {}
-        for row in self.labeled_observations:
-            if row.get("superseded_by") or row.get("lang") != lang:
-                continue
-            if row.get("cluster_id") != cluster_id:
-                continue
-            evidence.setdefault((row["object"], row["word"]), set()).add(row["event_id"])
-        candidates = [{"object": obj, "word": word, "event_ids": sorted(ids),
-                       "count": len(ids)} for (obj, word), ids in sorted(evidence.items())]
-        return {"cluster_id": cluster_id, "lang": lang, "candidates": candidates,
-                "status": "unknown" if not candidates else "ambiguous" if len(candidates) > 1
-                else "supported" if candidates[0]["count"] >= 2 else "tentative"}
-
-    def passive_relation_evidence(self, signal, modality, source):
-        """Graded, revisable relations to earlier encounters, not identity claims."""
-        stream = modality + ":" + source
-        return [{"event_id": row["event_id"], "cluster_id": row["cluster_id"],
-                 "similarity": self.sensory_similarity(signal, row["features"], stream=stream)}
-                for row in self.unlabeled_observations
-                if row["modality"] == modality and row["reported_source"] == source]
-
     def _matching_passive_cluster(self, signal, modality, source):
         # Legacy cluster IDs are retained as historical anchors. Never merge
         # distinct feature sets solely because of a developer-selected cutoff.
@@ -3312,199 +2736,6 @@ class Baby:
                    if row["modality"] == modality and row["reported_source"] == source
                    and set(row["features"]) == set(signal)}
         return next(iter(matches)) if len(matches) == 1 else None
-
-    def observe_labeled(self, signal, obj, word, lang="ko", *, event_id, modality="vision", source="external_sensor", request_id=None):
-        """Record one labeled sensory encounter from an external adapter.
-
-        The caller supplies both the sensor features and a human annotation.
-        The source is *reported by the caller*, not independently authenticated.
-        Replaying the same event_id never adds a second learning encounter.
-        This is distinct from synthetic World.step() and from text-only teach().
-        """
-        self._require_valid_learning_state()
-        if not isinstance(event_id, str) or not event_id.strip():
-            raise ValueError("event_id is required for deduplication")
-        if modality not in ("vision", "audio", "multimodal"):
-            raise ValueError("unsupported sensory modality")
-        if source not in ("external_sensor", "camera", "microphone"):
-            raise ValueError("unsupported reported sensor source")
-        if not isinstance(signal, (list, tuple)) or not signal or not all(
-                isinstance(v, str) and v.strip() for v in signal):
-            raise ValueError("signal must contain nonempty feature strings")
-        if not isinstance(obj, str) or not obj.strip() or not isinstance(word, str) or not word.strip():
-            raise ValueError("object and word must be nonempty")
-        if not isinstance(lang, str) or not lang.strip():
-            raise ValueError("language must be nonempty")
-        event_id = event_id.strip()
-        fingerprint = self._observation_fingerprint(signal, obj, word, lang, modality, source)
-        if (event_id in self.observed_event_ids or self._ledger_lookup(event_id) is not None
-                    or any(e.get("event_id") == event_id for e in self.labeled_observations)):
-            # Replayed events must not silently change their provenance or label.
-            # The bounded detail history may have evicted this ID; in that case
-            # retain the safe deduplication decision without claiming equality.
-            prior = next((e for e in self.labeled_observations
-                          if e.get("event_id") == event_id), None)
-            ledger_hit = self._ledger_lookup(event_id)
-            old_fingerprint = (ledger_hit[1] if ledger_hit else None) or self.observed_event_fingerprints.get(event_id)
-            if (old_fingerprint is not None and old_fingerprint != fingerprint) or (prior is not None and (
-                prior.get("features") != list(signal) or
-                prior.get("object") != obj.strip() or
-                prior.get("word") != word.strip() or
-                prior.get("lang") != lang.strip() or
-                prior.get("modality") != modality or
-                prior.get("reported_source") != source
-            )):
-                self.last_replay_conflict = {"event_id": event_id, "reason": "conflicting_observation_or_provenance"}
-            return False
-        pending = None
-        if request_id is not None:
-            pending = self.reobservation_requests.get(request_id)
-            if pending is None or pending["status"] != "pending":
-                raise ValueError("request must be pending")
-            if pending["modality"] != modality or pending["lang"] != lang:
-                raise ValueError("observation modality/language mismatch")
-        obj, word, lang = obj.strip(), word.strip(), lang.strip()
-        # Evaluate recognition strictly against earlier events, before this label is learned.
-        prior_recognition = self.recognize_features(signal, modality=modality, lang=lang)
-        ambiguity_request = (self.request_disambiguation(signal, modality=modality, lang=lang)
-                             if prior_recognition is None else None)
-        # Observe before associating the annotation with the sensed object.
-        cluster_id = self._matching_passive_cluster(signal, modality, source)
-        self.lived += 1
-        self.episodes.append({"tick": self.lived, "action": None, "before": None,
-                              "after": list(signal), "reward": 0.0,
-                              "vision": None, "audio": None, "cluster_id": cluster_id})
-        episode = self.episodes[-1]
-        episode.update({"source": "externally_reported_sensor", "reported_source": source,
-                        "modality": modality, "object": obj, "heard_word": word,
-                        "heard_lang": lang, "label_source": "human_annotation",
-                        "event_id": event_id,
-                        "recognition_before_label": prior_recognition,
-                        "disambiguation_request_before_label": ambiguity_request,
-                        "recognition_correct": (prior_recognition["object"] == obj and
-                                                prior_recognition["word"] == word)
-                                               if prior_recognition else None})
-        self._remember(episode)
-        self._learn_sensory_context(signal, stream=modality + ":" + source)
-        self.word_link[obj][lang][word] += 1
-        self.labeled_observations.append({"event_id": event_id, "tick": self.lived,
-            "object": obj, "word": word, "lang": lang, "modality": modality,
-            "reported_source": source, "label_source": "human_annotation",
-            "features": list(signal), "cluster_id": cluster_id})
-        self._ledger_record(event_id, fingerprint)
-        if self._event_ledger_path is None:
-            self.observed_event_ids.append(event_id)
-            self.observed_event_fingerprints[event_id] = fingerprint
-        self.words_known = self._count_known()
-        if pending is not None:
-            pending["status"] = "observed"
-            pending["observation_event_id"] = event_id
-            episode["reobservation_request_id"] = request_id
-            # The new observation may contradict an earlier annotation.
-            # Preserve both events; never silently rewrite a human label.
-            pending["correction_proposals"] = self.propose_label_corrections(event_id)
-        # A reported sensor signal is not independently verified camera/mic input.
-        return True
-
-    def propose_label_corrections(self, supporting_event_id):
-        """Suggest conflicting earlier labels; never change learning without approval.
-
-        Only independently recorded, active events with exactly matching sensory
-        features, modality and language are eligible. A proposal is not truth.
-        """
-        if not isinstance(supporting_event_id, str) or not supporting_event_id:
-            raise ValueError("supporting event_id required")
-        by_id = {e.get("event_id"): e for e in self.labeled_observations}
-        supporting = by_id.get(supporting_event_id)
-        if supporting is None or supporting.get("superseded_by"):
-            return []
-        features = set(supporting.get("features", ()))
-        if not features:
-            return []
-        proposals = []
-        for old in self.labeled_observations:
-            if old.get("event_id") == supporting_event_id or old.get("superseded_by"):
-                continue
-            if (old.get("modality") != supporting.get("modality") or
-                    old.get("lang") != supporting.get("lang") or
-                    set(old.get("features", ())) != features):
-                continue
-            if (old.get("object"), old.get("word")) == (supporting.get("object"), supporting.get("word")):
-                continue
-            proposals.append({"mistaken_event_id": old["event_id"],
-                              "supporting_event_id": supporting_event_id,
-                              "previous_label": {"object": old["object"], "word": old["word"]},
-                              "new_label": {"object": supporting["object"], "word": supporting["word"]},
-                              "status": "requires_review",
-                              "basis": "conflicting_independent_human_annotations"})
-        return proposals
-
-    def review_correction_proposal(self, request_id, mistaken_event_id, supporting_event_id, *, approve):
-        """Explicitly accept/reject a persisted reobservation proposal.
-
-        A rejection is an audit decision, not a new sensory encounter. Approval
-        delegates to the existing guarded correction path; never self-approves.
-        """
-        if type(approve) is not bool:
-            raise ValueError("approve must be a boolean")
-        request = self.reobservation_requests.get(request_id)
-        if not isinstance(request, dict) or request.get("status") != "observed":
-            raise ValueError("completed reobservation request required")
-        proposals = request.get("correction_proposals", [])
-        matches = [p for p in proposals if p.get("mistaken_event_id") == mistaken_event_id
-                   and p.get("supporting_event_id") == supporting_event_id]
-        if len(matches) != 1:
-            raise ValueError("proposal not found or ambiguous")
-        proposal = matches[0]
-        if proposal.get("status") != "requires_review":
-            return False
-        if approve:
-            if not self.correct_observation_label(mistaken_event_id, supporting_event_id):
-                raise ValueError("correction already applied")
-            proposal["status"] = "approved"
-        else:
-            proposal["status"] = "rejected"
-        proposal["review_tick"] = self.lived
-        return True
-
-    def correct_observation_label(self, mistaken_event_id, supporting_event_id):
-        """Supersede one human label only with a *different* observed event.
-
-        Both encounters remain in the audit history. No sensory event is
-        fabricated; correction does not create an extra learning encounter.
-        This is evidence-based bookkeeping, not proof the new label is true.
-        """
-        if not isinstance(mistaken_event_id, str) or not isinstance(supporting_event_id, str):
-            raise ValueError("two event identifiers required")
-        if not mistaken_event_id or not supporting_event_id or mistaken_event_id == supporting_event_id:
-            raise ValueError("independent supporting event required")
-        by_id = {e.get("event_id"): e for e in self.labeled_observations}
-        old, new = by_id.get(mistaken_event_id), by_id.get(supporting_event_id)
-        if old is None or new is None:
-            raise ValueError("both events must still be available in observation history")
-        if old.get("superseded_by"):
-            if old["superseded_by"] == supporting_event_id:
-                return False
-            raise ValueError("event already superseded")
-        if new.get("superseded_by"):
-            raise ValueError("supporting event is superseded")
-        if old.get("modality") != new.get("modality") or old.get("lang") != new.get("lang"):
-            raise ValueError("modality/language mismatch")
-        if old.get("object") == new.get("object") and old.get("word") == new.get("word"):
-            raise ValueError("no conflicting label to correct")
-        old_features, new_features = set(old.get("features", ())), set(new.get("features", ()))
-        if not old_features or old_features != new_features:
-            raise ValueError("correction requires matching sensory features")
-        old["superseded_by"] = supporting_event_id
-        self.label_corrections.append({"mistaken_event_id": mistaken_event_id,
-                                       "supporting_event_id": supporting_event_id,
-                                       "tick": self.lived,
-                                       "basis": "independent_human_labeled_observation"})
-        obj, lang, word = old["object"], old["lang"], old["word"]
-        if self.word_link[obj][lang][word] > 0:
-            self.word_link[obj][lang][word] -= 1
-        self.words_known = self._count_known()
-        return True
 
     def hear_and_react(self, word):
         self.lock.acquire()
@@ -3687,14 +2918,6 @@ class Baby:
         # 분류·인과는 모르지만 사물은 앎 → 솔직히 거기까지만
         return {"say": f"응, {ko_name} 알아.{_extra}",
                 "mind": "사물은 알지만 더는 모름 — 아는 만큼만 말함"}
-
-    def converse(self, words):
-        """여러 마디를 주고받는다(맥락 이어서). words: 사람이 말한 것들."""
-        out = []
-        for w in words:
-            r = self.respond(w)
-            out.append({"heard": w, "reply": r["say"], "mind": r["mind"]})
-        return out
 
     def concept_of(self, obj):
         """한 사물에 흩어진 갈래를 하나의 '개념 덩어리'로 묶는다.

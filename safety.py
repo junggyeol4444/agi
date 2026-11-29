@@ -247,14 +247,6 @@ def is_safe(url, ctx=None):
     return True, "안전(기본 검사 통과)"
 
 
-def filter_safe(urls):
-    """URL 목록에서 안전한 것만 [(url, 이유)]로. 막힌 것도 [(url, 이유)]로 따로."""
-    ok, blocked = [], []
-    for u in urls:
-        safe, why = is_safe(u)
-        (ok if safe else blocked).append((u, why))
-    return ok, blocked
-
 
 if __name__ == "__main__":
     tests = [

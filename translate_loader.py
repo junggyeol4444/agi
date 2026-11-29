@@ -33,12 +33,3 @@ def fetch_translations_real(eng_word, want_langs=("ko","ja")):
         return out
     except Exception:
         return None
-
-def parse_translations(word_json_obj, want_langs=("ko","ja")):
-    """이미 받은 단어 JSON 객체에서 번역 뽑기 (샘플 검증용 — 다운로드 없이)."""
-    out={}
-    for t in word_json_obj.get("translations",[]):
-        code=t.get("code"); word=t.get("word")
-        if (want_langs is None or code in want_langs) and word and code not in out:
-            out[code]=word
-    return out
