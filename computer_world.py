@@ -344,7 +344,8 @@ class SimPerson:
     """여러 말투로 말한다. 속뜻(부탁/질문/그냥 말)은 아기에게 보이지 않는다.
     아기가 한 것에 따라 목소리로 좋음/아님을 보인다(타고난 신호처럼)."""
     kind = "simulation"
-    PATIENCE = 30
+    PATIENCE = 30            # 찾아 달라는 부탁: 찾는 데는 시간이 걸린다
+    QUESTION_PATIENCE = 8    # 물어본 것: 대답은 바로 나와야 한다(오래 안 기다림)
 
     def __init__(self, source, rng, talk_rate=0.2, wrong_rate=0.1, unknown_rate=0.1):
         self.source, self.rng = source, rng
@@ -410,7 +411,8 @@ class SimPerson:
                     # 모른다고 하면 사람은 꾸짖지 않고 알려 준다(아기가 배우는 큰 길)
                     return {"type": "teach", "word": p["word"], "text": page["text"]}
                 return self._tone(self._answer_ok(p["word"], said))
-            if p["age"] >= (12 if p["intent"] == "mention" else self.PATIENCE):
+            wait = {"mention": 12, "question": self.QUESTION_PATIENCE}.get(p["intent"], self.PATIENCE)
+            if p["age"] >= wait:
                 self.pending = None
                 return None if p["intent"] == "mention" else self._tone(False)
             return None
