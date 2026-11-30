@@ -7,6 +7,7 @@
   5. a robot check (captcha) stops control on that screen (no bypass)
   6. pushing the mouse to the corner (fail-safe) stops it
   7. the baby lives in this world: reads the screen, answers the permission question, saves
+  8. downloaded files: VirusTotal by fingerprint only (no upload), 4 a minute; not-clean files are not opened
 No real screen, mouse or keyboard is touched (fake device).
 """
 import pathlib
@@ -118,6 +119,51 @@ w.focus = "메모장"; w.step("follow")
 assert w.stopped and "구석" in w.stopped
 pc.fail = False; n = len(pc.did); w.step("follow"); assert len(pc.did) == n
 print("fail-safe stops ok", flush=True)
+
+# 8) downloaded files are checked with VirusTotal by fingerprint only; not-clean files are not opened
+import json, os, tempfile as _tf
+import download_guard as dg
+with _tf.TemporaryDirectory() as dl:
+    clock = [5000.0]
+    calls = []
+    (pathlib.Path(dl) / "before.exe").write_bytes(b"old")
+    bodies = {b"evil": 12, b"odd": 1, b"fine": 0}
+    shas = {dg.hashlib.sha256(k).hexdigest(): v for k, v in bodies.items()}
+    def fetch(url, headers):
+        calls.append((url, dict(headers)))
+        n = shas.get(url.rsplit("/", 1)[1])
+        if n is None:
+            return 404, b"{}"
+        return 200, json.dumps({"data": {"attributes": {"last_analysis_stats": {"malicious": n, "suspicious": 0, "undetected": 60}}}}).encode()
+    vt = dg.VirusTotal("KEY", fetch=fetch, now=lambda: clock[0])
+    g = dg.DownloadGuard([dl], vt, now=lambda: clock[0])
+    g.poll()                                            # files already there are not the baby's downloads
+    for name, data in (("nasty.exe", b"evil"), ("odd.exe", b"odd"), ("good.exe", b"fine"), ("new.exe", b"never seen"),
+                       ("half.exe.crdownload", b"partial")):
+        (pathlib.Path(dl) / name).write_bytes(data)
+    g.poll()                                            # first sighting: maybe still downloading
+    assert all(i["verdict"] == "확인 중" for n, i in g.files.items() if not n.endswith("before.exe"))
+    for _ in range(8):
+        g.poll(); clock[0] += 16                         # at most 1 lookup per 15 s (4 a minute)
+    v = {i["name"]: i["verdict"] for i in g.files.values()}
+    assert v == {"before.exe": "전부터 있음", "nasty.exe": "위험", "odd.exe": "의심", "good.exe": "깨끗", "new.exe": "모름"}, v
+    assert all(u.startswith(dg.VT_URL) and h["x-apikey"] == "KEY" for u, h in calls) and len(calls) == 4, calls
+    n = len(calls); (pathlib.Path(dl) / "x.exe").write_bytes(b"x"); g.poll(); g.poll(); g.poll()
+    assert len(calls) <= n + 1, "rate limit"
+    nokey = dg.VirusTotal("", fetch=fetch)
+    assert dg.judge(nokey.lookup("0" * 64)) == "확인 못 함"
+    # the baby does not open what is not clean
+    FakePC.SCREENS["downloads"] = ("다운로드", ["nasty.exe", "good.exe", "new.exe"])
+    pc2 = FakePC(); pc2.state = "downloads"
+    w2 = sw.ScreenWorld(pc2, person=cw.RealPerson(), seed=1); w2.guard = g
+    w2.focus = "nasty.exe"; w2.step("run")
+    assert not any(d[0] == "dclick" for d in pc2.did) and "위험" in w2.last_control, (pc2.did, w2.last_control)
+    w2.focus = "new"; w2.step("follow")
+    assert not pc2.did and "모름" in w2.last_control
+    w2.focus = "good.exe"; w2.step("run")
+    assert pc2.did and pc2.did[-1][0] == "dclick"
+    assert {r["파일"] for r in w2.status()["downloads"]} >= {"nasty.exe", "good.exe"}
+print("downloaded files checked ok", flush=True)
 
 # 7) the baby lives on the (fake) real screen
 import baby

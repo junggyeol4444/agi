@@ -197,7 +197,7 @@ with tempfile.TemporaryDirectory() as td:
     before_files = snap()
     rf = cw.RealFiles([str(root)])
     assert rf.list("") == ["허락"] and rf.read("허락/메모.txt") == "사과는 과일이다."
-    assert rf.read("허락/속/그림.png") == "(글이 아닌 파일)"
+    assert rf.read("허락/속/그림.png") == ""
     for bad in ("허락/../밖/비밀.txt", "허락/../밖", "밖/비밀.txt", "../밖/비밀.txt"):
         assert rf.read(bad) is None and rf.list(bad) is None, bad
     assert not rf.is_program("허락/메모.txt") and rf.run("허락/메모.txt", 0, random) is None
@@ -255,7 +255,7 @@ with tempfile.TemporaryDirectory() as td:
     # 15) meaning learned from what it read and heard
     title = max(b.read_pages, key=lambda k: b.read_pages[k].get("times", 0))
     mm = b.meaning_of(title)
-    assert mm["읽은 설명"] == b.read_pages[title]["text"] and mm["출처"].startswith("sim:")
+    assert mm["읽은 설명"] == b.read_pages[title]["text"] and mm["출처"] == b.read_pages[title]["source"]
     assert mm["읽은 횟수"] >= 1 and mm["기억 속 순간"] >= 1
     assert all(isinstance(mm[k], list) for k in ("함께 나온 말", "넓은 말 후보", "비슷한 말", "들은 말"))
     none = b.meaning_of("한번도없던말")

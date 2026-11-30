@@ -25,7 +25,7 @@ try:
     SEE_LIKE_HUMAN = config.SEE_LIKE_HUMAN
     SHOW_BROWSER = config.SHOW_BROWSER
 except Exception:
-    HUMAN_LIKE = True
+    HUMAN_LIKE = False
     SEE_LIKE_HUMAN = False
     SHOW_BROWSER = False
     config = None

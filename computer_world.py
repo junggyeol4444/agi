@@ -237,7 +237,7 @@ class SimFiles:
 
     def read(self, path):
         if path in self.programs:          # 진짜 파일처럼: 프로그램도 열 수는 있다(글은 아님)
-            return "(글이 아닌 파일)"
+            return ""                       # 글이 아닌 파일: 읽을 내용 없음(안내 문구를 뜻으로 배우지 않게)
         return self.files.get(path)
 
     def is_program(self, path):
@@ -300,7 +300,7 @@ class RealFiles:
         if full is None or not self.os.path.isfile(full):
             return None
         if not full.lower().endswith(TEXT_EXT):
-            return "(글이 아닌 파일)"
+            return ""                       # 글이 아닌 파일: 읽을 내용 없음(안내 문구를 뜻으로 배우지 않게)
         try:
             with open(full, "r", encoding="utf-8", errors="replace") as f:
                 return f.read(self.max_bytes)
@@ -626,6 +626,9 @@ class ComputerWorld:
                         if name not in targets and name not in found:
                             targets[name] = ("file", path)
                             found.append(name)
+                # 실제 컴퓨터 검색처럼 이름이 딱 맞는 것(페이지든 파일이든)을 맨 앞에
+                stem = lambda n: n.rsplit(".", 1)[0] if n in targets else n
+                found = sorted(found, key=lambda n: 0 if stem(n) == target else 1)
                 self.history.append(s)
                 if found:
                     self.screen = Screen("results", target, found, found, source="search", targets=targets)

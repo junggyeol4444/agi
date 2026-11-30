@@ -113,6 +113,7 @@ ACTIONS=["gaze","reach","still","cry"]   # 본다 / 뻗는다 / 가만히 / 운�
 LEGACY_ACTIONS=list(ACTIONS)
 IMAGINE_TOP=3   # 컴퓨터 세상에서 행동 하나당 떠올리는 결과 수
 PROSPECT_MASS=0.9   # 컴퓨터 세상: '해 보면 새로울까'를 볼 때 떠올리는 결과(가능성 합이 이만큼 될 때까지)
+REACH_PROB=0.8   # 컴퓨터 세상: 부탁받은 게 화면에 보이면 누르는 끌림(나머지는 평소처럼 고름)
 RECENT_EPISODES=300   # 저장 파일에 같이 두는 최근 경험 수(평생 기억은 장부에 전부)
 # 관측 형식 번호. 세상이 바뀌면 번호도 바뀌어 옛 경험과 섞이지 않는다.
 OBS_SCHEMA=3
@@ -1471,6 +1472,13 @@ class Baby:
             if want == "screen":
                 import screen_world as sw
                 env = sw.ScreenWorld(sw.make_io(), person=cw.RealPerson(), seed=self.lived)
+                try:
+                    import download_guard as dg   # 내려받은 파일은 VirusTotal로 확인(지문만, 파일은 안 올림)
+                    env.guard = dg.DownloadGuard(dg.default_folders(), dg.VirusTotal(dg.api_key()))
+                    if not dg.api_key():
+                        print("내려받은 파일 확인: VirusTotal 키가 없어서 새 파일은 '확인 못 함'으로 두고 열지 않아요(config.VIRUSTOTAL_API_KEY)")
+                except ImportError:
+                    pass
                 st = getattr(self, "computer_env_state", None) or {}
                 if st.get("kind") == want:
                     env.restore(st.get("state"))
@@ -1538,6 +1546,14 @@ class Baby:
             opened = read.get(word, {}).get("times", 0) + seen.get(word, {}).get("열어봄", 0)
             return (cur.get(word, 0) + link + novelty) / ((1.0 + opened) * (1.0 + dead_ends))
         return interest
+
+    def _sees_what_it_seeks(self, env):
+        """부탁받은 것(마음에 둔 이름)이 지금 화면에 누를 수 있게 보이고, 아직 거기 가 있지 않은가."""
+        goal = (getattr(self, "current_goal", None) or {}).get("word")
+        tgt = env.focus
+        if not goal or not tgt or env.screen.title in (tgt, str(tgt).rsplit(".", 1)[0]):
+            return False
+        return any(env.screen.resolve(t) == tgt for t in env.screen.visible())
 
     def _computer_focus(self, env):
         g = getattr(self, "current_goal", None) or {}
@@ -1639,7 +1655,8 @@ class Baby:
             g["열어봄"] = g.get("열어봄", 0) + 1
             self.curiosity.pop(env.screen.title, None)
         read = env.last_read
-        if read and read["kind"] in ("page", "file", "output", "screen") and read.get("first_chunk"):
+        if (read and read["kind"] in ("page", "file", "output", "screen") and read.get("first_chunk")
+                and (read.get("text") or "").strip()):          # 읽을 글이 없는 파일(프로그램 등)은 읽은 것으로 치지 않음
             title, text = read["title"], read.get("text") or ""
             rp = self.read_pages.setdefault(title, {"text": text, "source": read.get("source"),
                                                     "times": 0, "first_tick": tick})
@@ -1693,6 +1710,11 @@ class Baby:
             rec["asked"] = ans.get("asked")
             rec["understood"] = answered
             self._clog(f"👂 '{word}' 물어봄 — 들은 말: {str(rec['text'])[:40]}")
+        for info in getattr(env, "guard_events", None) or []:
+            line = f"🛡 내려받은 파일 '{info.get('name')}': {info.get('verdict')}" + (f" ({info.get('why')})" if info.get("why") else "")
+            self._clog(line)
+            if info.get("verdict") not in ("깨끗",):
+                print(line)
         ev = env.last_event
         if ev:
             kind = ev.get("type")
@@ -2137,6 +2159,9 @@ class Baby:
                 goal_steps = self._goal_plan()
                 if goal_steps:
                     action, planned_steps, plan_origin = goal_steps[0]["action"], goal_steps, "formed"
+                elif self._sees_what_it_seeks(w) and random.random() < REACH_PROB:
+                    # 찾던 게 눈앞에 보이면 손을 뻗는다(누른다) — 타고난 끌림. 가끔은 다른 것도 해 본다.
+                    action, planned_steps, plan_origin = "follow", [], "unplanned"
             forecast = self.experience_forecasts()[action]
         finally:
             self._frozen_choice = None

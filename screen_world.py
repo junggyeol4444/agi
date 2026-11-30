@@ -167,6 +167,8 @@ class ScreenWorld(ComputerWorld):
         self.action_log = []           # 한 모든 조작(시각, 행동, 내용)
         self._own_input_at = 0.0       # 아기가 마지막으로 입력한 시각(사람 입력과 구별)
         self._boxes = {}
+        self.guard = None              # 내려받은 파일 확인(download_guard.DownloadGuard), 엔진이 붙인다
+        self.guard_events = []
         super().__init__(ScreenSource(), person=person, seed=seed, files=None)
 
     # 보기
@@ -240,11 +242,23 @@ class ScreenWorld(ComputerWorld):
         target = query or self.focus
         effect = "same"
         before = list(s.words)
+        self.guard_events = []
+        if self.guard is not None:
+            try:
+                self.guard_events = self.guard.poll()
+            except Exception as e:
+                self.guard_events = [{"name": "?", "verdict": "확인 못 함", "why": f"{type(e).__name__}: {e}"}]
         if action in CONTROL_ACTIONS:
             ok, why = self.may_control()
             self.last_control = why
             if not ok:
                 action = "wait"        # 못 쓰면 보기만 한다
+        if action in ("follow", "run") and self.guard is not None and target:
+            hit = self.guard.blocked(target) or self.guard.blocked(s.resolve(target))
+            if hit:
+                # 내려받은 파일이 '깨끗'으로 확인되지 않았으면 누르거나 열지 않는다
+                self.last_control = f"내려받은 파일 '{hit['name']}' — {hit['verdict']}: 사람이 확인해 줘야 열어요"
+                action = "wait"
         if action == "read":
             if s.cursor + CHUNK < len(s.words):
                 s.cursor += CHUNK
@@ -327,6 +341,7 @@ class ScreenWorld(ComputerWorld):
         return {"permission": self.permission, "asked_at": self.asked_at, "blocked": self.blocked,
                 "stopped": self.stopped, "last_control": getattr(self, "last_control", None),
                 "missing": list(getattr(self.io, "missing", [])),
+                "downloads": self.guard.summary() if self.guard is not None else None,
                 "recent_actions": self.action_log[-10:]}
 
     def snapshot(self):
