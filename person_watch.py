@@ -3,6 +3,7 @@
 프로그램이 켜져 있으면 사람이 PC로 하는 걸 본다(사용자가 정함, 2026-11-30: 친 글자 전부, 모든 창).
   - 마우스로 누른 곳: 누르는 순간 그 둘레 화면을 찍어 무슨 글자를 눌렀는지 읽는다(사람이 옆에서 보듯).
   - 두 번 누르기(열기), 휠(내려 읽기), 뒤로(Alt+←·마우스 뒤로 버튼), 단축키, 친 글자(Enter까지 한 덩어리).
+  - 한글은 입력기를 거쳐서 키로는 영문 글자로 보인다: Enter 누르는 순간 입력칸 둘레를 찍어 화면 글자로 읽는다.
   - 아기 자신이 한 입력(프로그램이 넣은 입력)은 빼고 사람 것만 본다(윈도우의 'injected' 표시 + 시각).
   - 화면 사진은 저장하지 않는다. 읽은 글자와 한 일만 남는다.
 배우는 것(Imitation):
@@ -35,6 +36,7 @@ class InputEvents:
         self.missing = None
         self._on_click_capture = on_click_capture
         self._mods = set()
+        self._last_click_xy = None
         try:
             from pynput import keyboard, mouse  # noqa: F401
         except Exception:
@@ -48,6 +50,7 @@ class InputEvents:
         def on_click(x, y, button, pressed, injected=False):
             if injected or not pressed:
                 return
+            self._last_click_xy = (x, y)
             ev = {"kind": "click", "t": time.time(), "x": x, "y": y, "button": str(button).split(".")[-1]}
             if self._on_click_capture is not None:
                 try:
@@ -74,7 +77,15 @@ class InputEvents:
             if n in ("ctrl", "alt", "shift", "cmd"):
                 self._mods.add(n)
                 return
-            self.q.append({"kind": "key", "t": time.time(), "key": n, "char": ch, "mods": sorted(self._mods)})
+            ev = {"kind": "key", "t": time.time(), "key": n, "char": ch, "mods": sorted(self._mods)}
+            if n == "enter" and self._on_click_capture is not None and self._last_click_xy is not None:
+                # Enter 누르는 순간 입력칸(마지막으로 누른 곳) 둘레를 본다: 한글은 키로는 못 읽어서 화면으로 읽는다
+                try:
+                    ev["shot"] = self._on_click_capture(*self._last_click_xy)
+                    ev["at"] = self._last_click_xy
+                except Exception:
+                    pass
+            self.q.append(ev)
 
         def on_release(key, injected=False):
             if injected:
@@ -138,6 +149,7 @@ class PersonWatcher:
         if not shot or shot.get("img") is None:
             return None, [], (shot or {}).get("title")
         words = self.io.read_text(shot["img"])
+        self._field_before = {t for t, *_ in words}      # 누를 때 이미 있던 글자(입력칸 이름표 등)
         bx, by = shot["box"][0], shot["box"][1]
         best, near = None, []
         for t, wx, wy, ww, wh in words:
@@ -151,14 +163,33 @@ class PersonWatcher:
             best = near[0]
         return best, near, shot.get("title")
 
-    def _flush_typing(self, steps, t, enter=False):
-        if not self._typing:
-            return
-        text = "".join(self._typing)
+    def _seen_typed(self, shot, at):
+        """입력칸 둘레 화면에서, 누른 곳과 같은 줄에 보이는 글자(사람이 친 것)."""
+        if not shot or shot.get("img") is None or not at:
+            return None
+        words = self.io.read_text(shot["img"])
+        by = shot["box"][1]
+        before = getattr(self, "_field_before", set())
+        line = [(wx, t) for t, wx, wy, ww, wh in words
+                if abs(by + wy + wh // 2 - at[1]) <= 15 and t not in before]   # 칠 때 새로 생긴 글자만
+        return " ".join(t for _, t in sorted(line)) or None
+
+    @staticmethod
+    def _has_hangul(text):
+        return any("가" <= c <= "힣" for c in text or "")
+
+    def _flush_typing(self, steps, t, enter=False, shot=None, at=None):
+        keys = "".join(self._typing).strip()
         self._typing = []
+        seen = self._seen_typed(shot, at)
+        # 한글 입력기는 키로 보면 영문 글자로 보인다: 화면에 한글이 보이면 화면 글자를 친 말로 본다
+        if seen and self._has_hangul(seen) and (not keys or keys.isascii()):
+            text = seen
+        else:
+            text = keys or (seen or "")
         if text.strip():
             steps.append({"t": t, "who": "person", "window": self._typing_title, "app": app_of(self._typing_title),
-                          "do": "type", "text": text.strip(), "enter": enter,
+                          "do": "type", "text": text.strip(), "keys_text": keys, "seen_text": seen, "enter": enter,
                           "as": "search" if enter else "type"})
 
     def drain(self):
@@ -207,7 +238,7 @@ class PersonWatcher:
                 elif key == "enter":
                     if not self._typing:
                         self._typing_title = title
-                    self._flush_typing(steps, t, enter=True)
+                    self._flush_typing(steps, t, enter=True, shot=ev.get("shot"), at=ev.get("at"))
                 elif key == "backspace":
                     if self._typing:
                         self._typing.pop()

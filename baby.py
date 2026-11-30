@@ -1880,6 +1880,7 @@ class Baby:
             c.observe_description(title, segs)
             for h in hb.check(title, segs, c, "읽어서", tick):
                 self._clog(f"🔬 가설 확인: {h['claim']} → {h['status']} (읽어서)")
+                self._why_after_wrong(h)
             self._concept_pages = getattr(self, "_concept_pages", 0) + 1
             if self._concept_pages >= self.CONCEPT_REBUILD:
                 self._concept_pages = 0
@@ -1917,6 +1918,7 @@ class Baby:
         morph, _ = self._language()
         for h in self._hypotheses().check(word, morph.segments(text), self._concepts(), "물어서", tick):
             self._clog(f"🔬 가설 확인: {h['claim']} → {h['status']} (물어서)")
+            self._why_after_wrong(h)
 
     IMITATE_PROB = 0.3       # 사람이 이 화면에서 했던 게 있으면 이 확률로 따라 해 본다
 
@@ -2154,12 +2156,27 @@ class Baby:
                 out.append((len(row), fr))
         return [fr for _, fr in sorted(out, reverse=True)]
 
+    def _why_after_wrong(self, h):
+        """짐작(가설)이 틀렸으면, 까닭을 묻는 말투를 배웠을 때 사람에게 까닭을 묻는다."""
+        if h.get("status") not in ("틀렸음", "틀린 것 같음") or getattr(self, "_why_next", None):
+            return
+        frames = self._why_frames()
+        about = h.get("about") if h.get("kind") == "member" else None
+        if frames and about:
+            self._why_next = {"word": about, "frame": frames[0], "hypothesis": h["id"]}
+
     def _heard_why(self, word, text):
         """'왜'로 물은 것의 대답: 놀란 기록에 까닭으로 남긴다."""
         why = getattr(self, "_why_asking", None)
         if not why or why.get("word") != word:
             return
         self._why_asking = None
+        if why.get("hypothesis"):
+            h = self._hypotheses().items.get(why["hypothesis"])
+            if h is not None and text not in (None, "응?"):
+                h["까닭(물어서 들은 것)"] = text
+            self._clog(f"🙋 틀린 짐작의 까닭을 물어봄: '{word}' → {str(text)[:40]}")
+            return
         st = getattr(self, "surprise_state", None) or {}
         i = why.get("record")
         if isinstance(i, int) and 0 <= i < len(st.get("log", [])) and text not in (None, "응?"):

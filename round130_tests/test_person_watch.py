@@ -2,6 +2,7 @@
 
   1. 사람이 누른 곳: 누르는 순간의 둘레 화면에서 무슨 글자를 눌렀는지 읽는다(창·프로그램도).
   2. 두 번 누르기 = 열기, 휠 = 내려 읽기(모아서), Alt+← = 뒤로, 단축키, 친 글자(Enter까지 = 검색).
+     한글은 키로는 영문으로 보여서 Enter 순간 입력칸 화면 글자로 읽는다.
   3. 아기 자신이 넣은 입력은 사람 것으로 치지 않는다(시각 거르개).
   4. 따라 하기: 같은 프로그램에서 그 글자가 보이면 사람이 했던 걸 고른다. 안 보이면 고르지 않는다.
      사람이 '그다음에' 한 것을 더 고른다.
@@ -93,6 +94,17 @@ def main():
                          and any(x.get("keys") == "ctrl+c" for x in steps)))
     typed = next((x for x in steps if x["do"] == "type"), {})
     results.append(check("친 글자(지우기 반영) + Enter = 검색", typed.get("text") == "whale" and typed.get("as") == "search"))
+
+    # 한글: 키로는 영문(dkssud)으로 보이지만 Enter 순간 입력칸 화면에 '안녕'이 보임(입력칸 이름표 '검색'은 빼고)
+    click(ev, 25.5, 500, 300, [("검색", 20, 30, 40, 20)])
+    for i, ch in enumerate("dkssud"):
+        key(ev, 26.0 + i * 0.1, ch, ch)
+    ev.q.append({"kind": "key", "t": 27.0, "key": "enter", "char": None, "mods": [],
+                 "shot": {"img": Shot([("검색", 20, 30, 40, 20), ("안녕", 150, 32, 40, 20), ("도움말", 140, 70, 40, 10)]),
+                          "box": (340, 260, 660, 340), "title": "고래 - 위키백과 - Chrome"}, "at": (500, 300)})
+    typed = next((x for x in w.drain() if x["do"] == "type"), {})
+    results.append(check("한글은 화면으로 읽음(키로는 dkssud)", typed.get("text") == "안녕"
+                         and typed.get("keys_text") == "dkssud"))
 
     # 아기 자신의 입력은 빼기
     w.own_input(30.0)

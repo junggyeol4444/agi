@@ -4,6 +4,7 @@
      아기가 '왜'로 물으면 까닭만 대답한다.
   2. 아기는 말투마다 '답이 설명의 얼마만큼이었나'를 겪어서 적는다 → 일부만 오던 질문 말투 = 까닭을 묻는 말투.
   3. 놀라면, 까닭을 묻는 말투를 배웠을 때 사람에게 그 말투로 묻고, 들은 대답을 놀란 기록에 '까닭'으로 남긴다.
+     짐작(가설)이 틀렸을 때도 묻고 가설에 남긴다.
   4. 살면서 시뮬 사람이 '왜'를 묻는 일이 실제로 생긴다. 저장 후에도 그대로.
 """
 import pathlib
@@ -97,6 +98,17 @@ def main():
         asked = env.screen.kind == "answer" or any("까닭을 물어봄" in line for line in b.computer_log[n:])
         results.append(check("배운 말투로 '왜'를 묻고 들은 대답을 까닭으로 남김", asked
                              and rec.get("까닭(물어서 들은 것)") == PAGES["고래"].split(". ")[1]))
+
+        # 짐작(가설)이 틀렸을 때도 까닭을 물음
+        hb = b._hypotheses()
+        h = hb.propose_member("곰", "무리X", "탈것", 0.2, b.lived)
+        h["status"] = "틀렸음"
+        b._why_after_wrong(h)
+        n = len(b.computer_log)
+        b.current_goal = {}
+        b.live(1)
+        results.append(check("짐작이 틀렸을 때도 까닭을 묻고 가설에 남김",
+                             h.get("까닭(물어서 들은 것)") == PAGES["곰"].split(". ")[1]))
 
         # 살면서: 시뮬 사람이 '왜'를 묻는 일이 실제로 생김
         env.person.talk_rate = 0.5
