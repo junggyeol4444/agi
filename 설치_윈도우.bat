@@ -46,8 +46,16 @@ echo [2/4] Preparing pip...
 python -m pip install --upgrade pip >nul 2>&1
 
 REM --- 3) Packages ---
-echo [3/4] Installing packages (Pillow numpy kollocate playwright pytesseract pyautogui pyperclip)...
-python -m pip install Pillow numpy kollocate playwright pytesseract pyautogui pyperclip
+REM Versions are pinned (2026-11-30). Pillow, numpy, pytesseract, playwright = versions used in development tests;
+REM kollocate, pyautogui, pyperclip = latest on that day (not tested here). To update, change them here on purpose.
+python -c "import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)"
+if errorlevel 1 (
+  echo [!] Python 3.12 or newer is needed for the pinned packages.
+  echo     Install it:  winget install -e --id Python.Python.3.12
+  pause & exit /b
+)
+echo [3/4] Installing pinned packages...
+python -m pip install Pillow==12.3.0 numpy==2.5.3 kollocate==0.0.2 playwright==1.63.0 pytesseract==0.3.13 pyautogui==0.9.54 pyperclip==1.11.0
 if errorlevel 1 (
   echo [!] Package install failed. Check internet and run again.
   pause & exit /b
