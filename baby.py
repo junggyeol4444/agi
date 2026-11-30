@@ -4318,6 +4318,34 @@ class Baby:
         finally:
             if os.path.exists(temp_path):
                 os.remove(temp_path)
+        self._vault_after_save()
+
+    def _vault_after_save(self):
+        """기억 잠금: 저장할 때마다 지문을 적고, 10분이 지났으면 새 판으로 잠근다(이전 판 2개 남김)."""
+        try:
+            import memory_vault as mv
+        except ImportError:
+            return
+        try:
+            mv.write_sidecar(MEMORY_FILE)
+            import time as _t
+            last = getattr(self, "_last_seal", None)
+            if last is None:
+                made = [m.get("made", 0) for _, m in mv.seals(MEMORY_FILE) if m]
+                last = max(made) if made else 0.0
+            if _t.time() - last < mv.SEAL_INTERVAL:
+                self._last_seal = last
+                return
+            lm = getattr(self, "_long", None)
+            r = mv.seal(MEMORY_FILE, long_memory_path(), ledger_conn=lm[0].conn if lm else None)
+            self._last_seal = _t.time()
+            if r.get("past_unchanged") is False:
+                print("⚠ 기억 잠금: 예전 기억(장부 앞부분)이 이전 판과 달라요 — 이전 판을 지우지 않고 남겨 둠:", r["folder"])
+                self._clog("⚠ 예전 기억이 이전 잠금판과 다름(이전 판 보관)")
+            else:
+                self._clog(f"🔒 기억 잠금: 새 판({r['rows']['count'] if r.get('rows') else 0}개 기억), 지운 옛 판 {len(r['removed'])}개")
+        except Exception as e:
+            print("기억 잠금 실패:", type(e).__name__, e)
 
     def _world_snapshot(self):
         w = self.world
@@ -4423,6 +4451,17 @@ class Baby:
         prefix of the committed ledger. Keep the JSON untouched until save().
         """
         from pathlib import Path
+        try:
+            # 기억 잠금: 켤 때 기억이 망가졌으면(암호화·바뀜·없어짐) 멀쩡한 최신 잠금판으로 되돌린다
+            import memory_vault as mv
+            r = mv.check(MEMORY_FILE, long_memory_path())
+            self._vault_check = r
+            if r.get("restored"):
+                print(f"⚠ 기억이 망가져서({r['why']}) 잠근 판 {r['restored']}으로 되돌렸어요. 망가진 파일은 옆에 둠: {r['moved']}")
+            elif not r.get("ok"):
+                print("⚠ 기억 확인:", r.get("why"))
+        except ImportError:
+            pass
         default_ledger = Path(MEMORY_FILE).resolve().with_suffix('.events.sqlite3')
         if not os.path.exists(MEMORY_FILE):
             if not default_ledger.exists():

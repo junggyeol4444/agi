@@ -14,7 +14,7 @@ TEST = Path(__file__).resolve().parent / "test_server_security.py"
 def main():
     with tempfile.TemporaryDirectory(prefix="baby-round127s-") as td:
         d = Path(td)
-        for name in ("baby.py", "computer_world.py", "long_memory.py", "language_learning.py", "server.py", "index.html"):
+        for name in ("baby.py", "computer_world.py", "long_memory.py", "language_learning.py", "memory_vault.py", "server.py", "index.html"):
             shutil.copy(ROOT / name, d / name)
         shutil.copy(TEST, d / TEST.name)
         r = subprocess.run([sys.executable, "-B", TEST.name], cwd=d, text=True,

@@ -430,6 +430,10 @@ class Handler(BaseHTTPRequestHandler):
         else: self._json({"error":"not found"},404)
 
 def main():
+    # 보안: 프로그램 파일이 몰래 바뀌었으면 켜지 않는다. 맞으면 읽기 전용으로 잠근다.
+    import sys, code_lock
+    if not code_lock.startup_check(HERE):
+        sys.exit(1)
     srv=ThreadingHTTPServer(("127.0.0.1",PORT),Handler)
     print("─"*50)
     print(f" 아기가 깨어났다.  http://localhost:{PORT}")

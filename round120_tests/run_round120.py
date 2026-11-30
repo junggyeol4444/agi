@@ -16,7 +16,7 @@ TEST = Path(__file__).resolve().parent / "test_long_memory.py"
 def main():
     with tempfile.TemporaryDirectory(prefix="baby-round120-") as td:
         d = Path(td)
-        for name in ("baby.py", "computer_world.py", "long_memory.py", "language_learning.py"):
+        for name in ("baby.py", "computer_world.py", "long_memory.py", "language_learning.py", "memory_vault.py"):
             shutil.copy(ROOT / name, d / name)
         shutil.copy(ROOT / "round117_engine" / "baby.py", d / "baby_old.py")
         shutil.copy(TEST, d / TEST.name)

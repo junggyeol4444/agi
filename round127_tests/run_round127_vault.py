@@ -1,0 +1,28 @@
+"""Run the memory/code lock test in an isolated temporary folder (no network).
+
+Usage: python round127_tests/run_round127_vault.py
+"""
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+TEST = Path(__file__).resolve().parent / "test_vault.py"
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="baby-round127m-") as td:
+        d = Path(td)
+        for name in ("baby.py", "computer_world.py", "long_memory.py", "language_learning.py", "memory_vault.py", "code_lock.py"):
+            shutil.copy(ROOT / name, d / name)
+        shutil.copy(TEST, d / TEST.name)
+        r = subprocess.run([sys.executable, "-B", TEST.name, str(ROOT)], cwd=d, text=True,
+                           encoding="utf-8", errors="replace", stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=900)
+        print(r.stdout)
+        print("exit", r.returncode)
+        return r.returncode
+
+if __name__ == "__main__":
+    raise SystemExit(main())
