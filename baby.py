@@ -689,6 +689,7 @@ class Baby:
         self.surprise_state={}    # 놀란 것: 기록과 다시 해 본 결과
         self.lp_state={}          # 배움이 느는 곳: 곳마다 최근 예측이 틀린 정도(learning_progress.LearningProgress)
         self.frame_shapes={}      # 말투마다 '답이 설명의 얼마만큼이었나'(겪은 것) — 일부만 오면 까닭을 묻는 말투
+        self.emotion_state={}     # 마음이 크게 움직인 일과 그때 더 세게 기억한 것
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
@@ -1865,6 +1866,7 @@ class Baby:
         r = ml_.work(self.PUZZLE_BUDGET, tick)
         if r and r.get("solved"):
             self._clog(f"💡 수수께끼 풂: '{r['text'][:24]}' → '{r['answer'][:30]}' ({r['how']}, {r['tries']}번째 시도)")
+            self._feel(self.EMO_AHA, "아하(수수께끼 풂)")
         return r
 
     CONCEPT_REBUILD = 5      # 새로 읽은 페이지가 이만큼 쌓이면 다시 묶어 본다
@@ -2114,6 +2116,7 @@ class Baby:
         st["log"] = (st.get("log", []) + [rec])[-30:]
         st["count"] = st.get("count", 0) + 1
         self._clog(f"😮 놀람: '{where}'에서 {action}{'(' + str(focus) + ')' if focus else ''} — 예상과 다름({rec['놀란 정도']})")
+        self._feel(min(1.0, surprise), "놀람")
         frames = self._why_frames()
         about = focus or where
         if frames and about:
@@ -2221,6 +2224,26 @@ class Baby:
         if isinstance(i, int) and 0 <= i < len(st.get("log", [])) and text not in (None, "응?"):
             st["log"][i]["까닭(물어서 들은 것)"] = text
         self._clog(f"🙋 까닭을 물어봄: '{word}' → {str(text)[:40]}")
+
+    EMO_TONE = 0.8           # 칭찬·꾸중(사람 목소리의 좋음/아님)에 마음이 움직이는 정도
+    EMO_AHA = 0.7            # 수수께끼가 풀린 '아하'
+    EMO_TEACH = 0.4          # 사람이 알려 줌
+    EMO_LOG_AT = 0.6         # 이만큼 넘게 움직이면 기록에 적는다
+
+    def _feel(self, arousal, why):
+        """마음이 크게 움직였다: 바로 전에 익힌 것들을 더 세게 기억한다(가까울수록 더)."""
+        changed = self._recall().feel(self.lived, arousal, why)
+        st = getattr(self, "emotion_state", None)
+        if not isinstance(st, dict) or not st:
+            st = self.emotion_state = {"count": 0, "log": []}
+        st["count"] = st.get("count", 0) + 1
+        if arousal >= self.EMO_LOG_AT or changed:
+            rec = {"tick": self.lived, "왜": why, "정도": round(float(arousal), 2),
+                   "더 세게 기억한 것": [w for w, _, _ in changed][:6]}
+            st["log"] = (st.get("log", []) + [rec])[-40:]
+            if changed and arousal >= self.EMO_LOG_AT:
+                self._clog(f"💓 마음이 움직임({why}): 방금 익힌 {', '.join(repr(w) for w, _, _ in changed[:3])} 더 세게 기억")
+        return changed
 
     def _after_computer_step(self, env, action):
         """한 걸음 뒤: 본 단어, 읽은 페이지, 들은 말, 사람의 부탁을 기억에 넣는다."""
@@ -2540,6 +2563,7 @@ class Baby:
                 "꺼내 보기": self._recall().view(self.lived),
                 "놀란 것": list((getattr(self, "surprise_state", None) or {}).get("log", [])[-8:]),
                 "배움이 느는 곳": self._lp().view(),
+                "마음이 움직인 일": list((getattr(self, "emotion_state", None) or {}).get("log", [])[-8:]),
                 "잠": {"잔 횟수": (getattr(self, "sleep_state", None) or {}).get("count", 0),
                        "최근 잠": list((getattr(self, "sleep_state", None) or {}).get("log", [])[-5:])},
                 "최근 한 일": list(self.computer_log[-15:]),
@@ -2657,6 +2681,7 @@ class Baby:
         word, text = ev.get("word"), ev.get("text") or ""
         if not word:
             return
+        self._feel(self.EMO_TEACH, "사람이 알려 줌")
         m, f = self._language()
         m.observe(text)
         for sent in re.split(r"[.!?]\s*", text):
@@ -2731,6 +2756,7 @@ class Baby:
 
     def _hear_tone(self, text, good):
         """사람 목소리의 좋음/아님(타고난 신호). 같이 들린 말도 배운다."""
+        self._feel(self.EMO_TONE, "칭찬" if good else "아니라고 함")
         m, f = self._language()
         m.observe(text)
         segs = m.segments(text)
@@ -4957,7 +4983,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
