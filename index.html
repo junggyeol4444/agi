@@ -250,6 +250,22 @@ async function loadGrowth(){
   const o=document.getElementById("o_growth"); o.textContent="…";
   const r=await post("/growth",{}); o.textContent=_pretty(r.growth||r).slice(0,6000);
 }
+async function loadQuestions(){
+  const o=document.getElementById("o_q");
+  const r=await post("/questions",{}); const qs=(r.questions||[]);
+  if(!qs.length){ o.textContent="물어본 것 없음(진짜 인터넷 🌍 켜면 아기가 사람에게 물어요)"; return; }
+  o.innerHTML="";
+  qs.forEach((q,i)=>{
+    const d=document.createElement("div"); d.className="row"; d.style.gap="6px";
+    const lab=document.createElement("span"); lab.textContent=`❓ ${q.asked||q.word}`;
+    const inp=document.createElement("input"); inp.placeholder="대답"; inp.id="i_q"+i;
+    const ok=document.createElement("button"); ok.textContent="대답";
+    ok.onclick=async()=>{ await post("/answer",{word:q.word,text:inp.value,understood:true}); loadQuestions(); };
+    const no=document.createElement("button"); no.textContent="못 알아듣겠어";
+    no.onclick=async()=>{ await post("/answer",{word:q.word,understood:false}); loadQuestions(); };
+    d.append(lab,inp,ok,no); o.appendChild(d);
+  });
+}
 async function loadMeaning(){
   const w=document.getElementById("i_mean").value.trim(); if(!w) return;
   const r=await post("/meaning",{word:w}); document.getElementById("o_mean").textContent=_pretty(r.meaning||r);
@@ -498,6 +514,12 @@ const CONTENT = {
       <div class="label">🧠 자라는 모습</div>
       <div class="row"><button class="go" onclick="loadGrowth()">새로 보기</button></div>
       <div class="out" id="o_growth" style="white-space:pre-wrap"></div>
+    </div>
+    <div class="card">
+      <div class="label">❓ 아기가 물어본 것 — 대답해 주세요</div>
+      <div class="hint">대답하면 아기는 '들은 것'으로 기억하고(읽어서 확인해요), 그 묻는 말투가 통했다고 배워요. '못 알아듣겠어'를 누르면 그 말투가 안 통했다고 배워요.</div>
+      <div class="row"><button class="go" onclick="loadQuestions()">새로 보기</button></div>
+      <div id="o_q"></div>
     </div>
     <div class="card">
       <div class="label">📚 뜻 묻기 — 겪어서 배운 뜻</div>

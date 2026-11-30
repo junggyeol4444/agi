@@ -660,6 +660,7 @@ class Baby:
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
+        self.open_questions={}      # 진짜 사람에게 물었는데 아직 대답 없는 것 {단어: {asked, frame, tick}}
         self.pending_utterance={}   # 방금 들은 말에 대해 해 본 것(반응 기다림)
         self._lang=None
         self._env=None
@@ -1449,6 +1450,7 @@ class Baby:
             novelty = 1.0 / (1.0 + seen.get(key, {}).get("글자로만", 0))
             dead_ends = sum(1 for a in heard.get(word, [])
                             if a.get("text") == "몰라" or a.get("understood") is False)
+            dead_ends += 1 if word in (getattr(self, "open_questions", None) or {}) else 0   # 물어 놓고 기다리는 중
             opened = read.get(word, {}).get("times", 0) + seen.get(word, {}).get("열어봄", 0)
             return (cur.get(word, 0) + link + novelty) / ((1.0 + opened) * (1.0 + dead_ends))
         return interest
@@ -1565,6 +1567,15 @@ class Baby:
             for a in self.heard_answers.get(title, []):
                 if a.get("text") not in (None, "몰라"):
                     a["matches_reading"] = (a["text"] == text)
+        elif (read and read["kind"] == "answer" and read.get("first_chunk") and getattr(env, "last_answer", None)
+              and env.last_answer.get("waiting")):
+            # 진짜 사람에게 물었다: 대답은 사람이 화면에서 할 때 듣는다(answer_question)
+            ans = env.last_answer
+            if not isinstance(getattr(self, "open_questions", None), dict):
+                self.open_questions = {}
+            self.open_questions[ans.get("word") or read["title"]] = {
+                "asked": ans.get("asked"), "frame": getattr(self, "_asked_frame", None), "tick": tick}
+            self._clog(f"❓ '{ans.get('asked')}' 물어봄 — 사람 대답 기다림")
         elif read and read["kind"] == "answer" and read.get("first_chunk") and getattr(env, "last_answer", None):
             # '뒤로'로 예전 대답 화면에 돌아간 건 새로 들은 게 아니다
             ans = env.last_answer
@@ -1773,6 +1784,7 @@ class Baby:
                        "지어낸 문장": self.compose_sentence(top) if top else None},
                 "지금 찾는 것": (self.current_goal or {}).get("word"),
                 "부탁 기록": list(self.goal_history[-10:]),
+                "사람에게 물어본 것(대답 기다림)": self.questions_for_person(),
                 "최근 한 일": list(self.computer_log[-15:]),
             }
 
@@ -1885,6 +1897,40 @@ class Baby:
             f.update(pend["frame"], pend["option"], pend["option"] == "answer", self.lived)
             self.pending_utterance = {}
         self._clog(f"📚 '{word}' — 사람이 알려 줌: {text[:40]}")
+
+    def questions_for_person(self):
+        """화면용: 진짜 사람에게 물었는데 아직 대답 못 받은 것(오래된 것부터)."""
+        q = getattr(self, "open_questions", None) or {}
+        return [{"word": w, "asked": v.get("asked"), "tick": v.get("tick")}
+                for w, v in sorted(q.items(), key=lambda x: x[1].get("tick") or 0)]
+
+    def answer_question(self, word, text="", understood=True):
+        """사람이 화면에서 아기 질문에 대답했다(또는 '못 알아듣겠어').
+        대답은 들은 것으로 기억하고(읽어서 확인), 그 말투가 통했는지 배운다."""
+        with self.lock:
+            q = (getattr(self, "open_questions", None) or {}).pop(word, None)
+            if q is None:
+                return {"applied": False, "why": "그 말을 물어본 적 없음"}
+            m, f = self._language()
+            f.learn_ask(q.get("frame"), bool(understood))
+            if not understood:
+                self._clog(f"🤔 '{q.get('asked')}' — 사람이 못 알아들음")
+                self.save()
+                return {"applied": True, "word": word, "understood": False}
+            text = (text or "").strip() or "몰라"
+            m.observe(text)
+            if text != "몰라":
+                for sent in re.split(r"[.!?]\s*", text):
+                    if sent.strip():
+                        self._speech.observe(m.segments(sent))
+            rec = {"text": text, "tick": self.lived, "from": "human", "asked": q.get("asked"), "understood": True}
+            page = self.read_pages.get(word)
+            if page and text != "몰라":
+                rec["matches_reading"] = (text == page.get("text"))
+            self.heard_answers.setdefault(word, []).append(rec)
+            self._clog(f"👂 '{word}' 사람에게 들음: {text[:40]}")
+            self.save()
+            return {"applied": True, "word": word, "understood": True, "heard": text}
 
     def _hear_tone(self, text, good):
         """사람 목소리의 좋음/아님(타고난 신호). 같이 들린 말도 배운다."""
@@ -4057,7 +4103,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):

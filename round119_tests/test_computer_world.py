@@ -14,7 +14,8 @@ Checks (no network; built-in pages because dict_loader is not copied):
  11. switching to the legacy world and back works
  12. simulated files open; a text file never runs; a program runs only if the guard allows
  13. real files: only inside the allowed folder (no ../ escape), read only, nothing changes
- 14. on the real PC a program runs only when a person asked for that program
+ 14. on the real PC a program runs only when a person asked for that program;
+     a question to a real person waits for the answer typed on the screen
  15. meaning comes from reading/hearing (unknown word: nothing made up)
  16. sentences and questions come from learned frames; feedback 👍/👎 applies to what it just heard
 Uses a temporary memory file; never touches the user's memory.
@@ -215,6 +216,20 @@ with tempfile.TemporaryDirectory() as td:
         c.current_goal = {}
         assert not env.run_guard("프로그램/메모장.exe")
         c.current_goal = old_goal
+        # asking a real person: the answer comes later from the screen, not as "몰라"
+        env.focus = "사과"; env.ask_text = "사과가 뭐야"; c._asked_frame = "_ ~가 뭐야"
+        env.step("ask"); c._after_computer_step(env, "ask")
+        assert [q["word"] for q in c.questions_for_person()] == ["사과"]
+        assert all(a.get("text") is not None for a in c.heard_answers.get("사과", []))
+        before = list(c._language()[1].ask_values["_ ~가 뭐야"])
+        r = c.answer_question("사과", "빨갛고 둥근 과일이야")
+        assert r["applied"] and c.heard_answers["사과"][-1]["from"] == "human" and not c.questions_for_person()
+        assert c._language()[1].ask_values["_ ~가 뭐야"][0] == before[0] + 1
+        env.focus = "과일"; env.ask_text = "과일"; c._asked_frame = None
+        env.step("ask"); c._after_computer_step(env, "ask")
+        assert c.answer_question("과일", understood=False)["understood"] is False
+        assert c.answer_question("없던말")["applied"] is False
+        print("asking a real person ok", flush=True)
     finally:
         cw.RealSource = orig_real
         baby.set_setting("internet", False)

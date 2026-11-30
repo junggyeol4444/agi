@@ -454,7 +454,8 @@ class RealPerson:
         self.last_heard = text          # 화면에 아기 말로 보인다
 
     def answer(self, word):
-        return {"type": "answer", "word": word, "text": "몰라", "truth": None}
+        # 진짜 사람은 바로 대답하지 않는다: 화면의 '아기가 물어본 것'에서 나중에 대답한다
+        return {"type": "answer", "word": word, "text": None, "truth": None, "waiting": True}
 
     def maybe_talk(self, screen):
         if self.waiting_for and screen.kind == "page" and screen.title == self.waiting_for:
@@ -604,7 +605,8 @@ class ComputerWorld:
                 if hasattr(self.person, "understands") and not self.person.understands(said_q, target):
                     ans = {"type": "answer", "word": target, "text": "응?", "truth": None, "understood": False}
                 else:
-                    ans = dict(self.person.answer(target), understood=True)
+                    ans = self.person.answer(target)
+                    ans = dict(ans, understood=None if ans.get("waiting") else True)
                 ans["asked"] = said_q
                 self.history.append(s)
                 vocab = getattr(self.source, "vocab", set())

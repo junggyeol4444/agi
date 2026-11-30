@@ -194,6 +194,12 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok":True,"learned":b.feedback(bool(data.get("good")), (data.get("text") or "").strip())})
         elif self.path=="/growth":
             self._json({"ok":True,"growth":baby.get_baby().growth_view()})
+        elif self.path=="/questions":
+            self._json({"ok":True,"questions":baby.get_baby().questions_for_person()})
+        elif self.path=="/answer":
+            # 아기가 물어본 것에 사람이 대답(또는 '못 알아듣겠어')
+            self._json({"ok":True,**baby.get_baby().answer_question((data.get("word") or "").strip(),
+                        data.get("text") or "", bool(data.get("understood", True)))})
         elif self.path=="/meaning":
             b=baby.get_baby()
             self._json({"ok":True,"meaning":b.meaning_of((data.get("word") or "").strip())})
