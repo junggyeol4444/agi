@@ -15,8 +15,9 @@ def retina(img):
     gx = np.abs(np.diff(gray, axis=1))
     gy = np.abs(np.diff(gray, axis=0))
     edge = float((gx > 40).mean() * 0.5 + (gy > 40).mean() * 0.5)
-    filled = float((gray > gray.mean() + 10).mean())
-    return {
+    mask = gray > gray.mean() + 10
+    filled = float(mask.mean())
+    out = {
         "bright": round(bright, 3),
         "red": round(r / tot, 3),
         "green": round(g / tot, 3),
@@ -24,6 +25,18 @@ def retina(img):
         "edge": round(edge, 3),
         "filled": round(filled, 3),
     }
+    # 물체(배경보다 밝은 부분)의 색과 모양 — 없으면 화면 전체를 물체로 본다
+    obj = a[mask] if mask.any() and filled < 0.8 else a.reshape(-1, 3)
+    import colorsys
+    mr, mg, mb = (obj.mean(axis=0) / 255.0).tolist()
+    h, sat, val = colorsys.rgb_to_hsv(mr, mg, mb)
+    out["hue"], out["sat"], out["val"] = round(h, 3), round(sat, 3), round(val, 3)
+    if mask.any() and filled < 0.8:
+        ys, xs = np.nonzero(mask)
+        bh, bw = ys.max() - ys.min() + 1, xs.max() - xs.min() + 1
+        out["box_fill"] = round(float(mask.sum()) / float(bh * bw), 3)
+        out["aspect"] = round(float(bh) / float(bw), 3)
+    return out
 
 
 # 특징을 "거친 신호 토큰"으로 (아기 입력용; 연속값을 단계로 묶음)
@@ -35,26 +48,59 @@ def features_to_signal(feat):
     # 색은 셋 중 가장 큰 것
     cols = {"red": feat["red"], "green": feat["green"], "blue": feat["blue"]}
     dom_color = max(cols, key=cols.get)
-    return (
+    tokens = (
         "br_" + band(feat["bright"]),
         "col_" + dom_color,
         "edge_" + band(feat["edge"], 0.005, 0.02),
         "fill_" + band(feat["filled"], 0.1, 0.4),
     )
+    # 물체 색(색상환 6칸, 색이 옅으면 흰/검/회색)과 모양(둥긂·네모·길쭉)
+    if "hue" in feat:
+        if feat["sat"] < 0.2:
+            hue = "white" if feat["val"] > 0.8 else ("black" if feat["val"] < 0.2 else "gray")
+        else:
+            hue = ["red", "yellow", "green", "cyan", "blue", "magenta"][int(((feat["hue"] * 360 + 30) % 360) // 60)]
+        tokens += ("hue_" + hue,)
+    if "box_fill" in feat:
+        if feat["aspect"] > 1.6 or feat["aspect"] < 0.625:
+            shape = "long"
+        else:
+            shape = "square" if feat["box_fill"] > 0.9 else ("round" if feat["box_fill"] > 0.6 else "odd")
+        tokens += ("shape_" + shape,)
+    return tokens
 
 
 # ── 사물 이미지 (검증용 샘플) ──
 # 사물 이름을 해시로 색·모양을 정해, 사물마다 시각적으로 다르게 보이게 한다.
-def get_image_sample(name, size=64):
+# 시뮬 세상이 그림을 그릴 때 뜻풀이를 따른다(세상 쪽 사정 — 아기는 이 표를 모른다).
+_DESC_COLORS = [(("빨갛", "빨간", "빨강", "붉"), (220, 30, 30)), (("주황",), (240, 140, 30)),
+                (("노랗", "노란", "노랑"), (230, 210, 40)), (("초록", "녹색"), (40, 180, 60)),
+                (("파랗", "파란", "파랑", "하늘색"), (40, 80, 220)), (("보라",), (150, 60, 200)),
+                (("하얗", "하얀", "흰"), (235, 235, 235)), (("갈색",), (140, 90, 40))]
+_DESC_SHAPES = [(("둥근", "둥글", "동그"), 0), (("네모", "사각"), 1), (("길쭉", "가늘", "기다란"), 3)]
+
+
+def get_image_sample(name, size=64, description=None):
     h = hashlib.md5(name.encode("utf-8")).hexdigest()
     r = int(h[0:2], 16); g = int(h[2:4], 16); b = int(h[4:6], 16)
-    shape = int(h[6], 16) % 3       # 0 원, 1 사각, 2 빈배경
+    shape = int(h[6], 16) % 3       # 0 원, 1 사각, 2 빈배경, 3 길쭉
+    text = description or ""
+    for words, rgb in _DESC_COLORS:
+        if any(w in text for w in words):
+            r, g, b = rgb
+            break
+    for words, sh in _DESC_SHAPES:
+        if any(w in text for w in words):
+            shape = sh
+            break
     img = Image.new("RGB", (size, size), (20, 20, 20))
     d = ImageDraw.Draw(img)
     if shape == 0:
         d.ellipse([12, 12, size-12, size-12], fill=(r, g, b))
     elif shape == 1:
         d.rectangle([10, 10, size-10, size-10], fill=(r, g, b))
+    elif shape == 3:
+        d.rectangle([24, 6, size-24, size-6], fill=(r, g, b))
     else:
         img = Image.new("RGB", (size, size), (r, g, b))
     return img
@@ -102,7 +148,7 @@ def get_image_real(name, nth=0):
 
 
 # 사물 → 시각 신호 (use_real=True면 진짜 사진 시도, 실패/False면 샘플)
-def see(name, use_real=False, nth=0):
+def see(name, use_real=False, nth=0, description=None):
     img = None
     if use_real:
         # 진짜 이미지를 본다. 못 받으면 '지금은 못 봤다'(None)로 정직하게 둔다.
@@ -113,7 +159,7 @@ def see(name, use_real=False, nth=0):
             return None
         return features_to_signal(retina(img))
     # 테스트 모드(use_real=False): 샘플 이미지로 구조만 확인.
-    img = get_image_sample(name)
+    img = get_image_sample(name, description=description)
     return features_to_signal(retina(img))
 
 

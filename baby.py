@@ -1705,7 +1705,8 @@ class Baby:
         real = bool(SETTINGS.get('internet'))
         if HAS_VISION:
             try:
-                feats = vision.see(word, use_real=real and SETTINGS.get('real_image', False))
+                desc = (getattr(self, "read_pages", {}).get(word) or {}).get("text")
+                feats = vision.see(word, use_real=real and SETTINGS.get('real_image', False), description=desc)
             except Exception:
                 feats = None
             if feats:
