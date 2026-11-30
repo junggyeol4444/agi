@@ -565,7 +565,10 @@ class ComputerWorld:
         target = self.screen.targets.get(title) if getattr(self, "screen", None) else None
         if target is not None and self.files is not None:
             return self._open_folder(target[1]) if target[0] == "folder" else self._open_file(target[1])
-        p = self.source.page(title)
+        # 같은 글자의 링크가 사이트마다 다른 곳을 가리킬 수 있어서, 지금 보는 페이지의 링크를 먼저 쓴다
+        frm = getattr(self.screen, "source", None) if getattr(self, "screen", None) else None
+        page_from = getattr(self.source, "page_from", None)
+        p = page_from(title, frm) if (page_from is not None and frm) else self.source.page(title)
         if not p:
             return Screen("error", title, [title], (), source=None)
         return Screen("page", title, p["words"], p["links"], source=p["source"], text=p["text"])

@@ -1497,7 +1497,20 @@ class Baby:
                 self._env = env
                 return env
             if want == "internet":
-                src = cw.RealSource(seed_titles=self._computer_seed_words)
+                src = None
+                try:
+                    import config
+                    everywhere = getattr(config, "WEB_EVERYWHERE", True)
+                except Exception:
+                    everywhere = True
+                if everywhere:
+                    try:
+                        import web_source as ws   # 위키백과만이 아니라 어느 사이트든(robots.txt 지킴)
+                        src = ws.WebSource(ws.default_start_urls(), search=ws.default_search())
+                    except ImportError:
+                        src = None
+                if src is None:
+                    src = cw.RealSource(seed_titles=self._computer_seed_words)
                 person = cw.RealPerson()
                 try:
                     import config

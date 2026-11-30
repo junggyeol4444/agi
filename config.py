@@ -41,6 +41,17 @@ BROWSER_DIR = os.path.join(INSTALL_DIR, "browsers")
 # ── 검색엔진 (여러 개 — 하나 막히면 다음으로) ──
 SEARCH_ENGINES = ["google", "bing", "duckduckgo", "naver"]
 
+# ── 인터넷 전체 읽기 (web_source.py) ──
+# True면 위키백과만이 아니라 어느 사이트든 링크를 따라 읽는다(robots.txt 지킴, 사이트마다 1초 이상 간격).
+# False면 예전처럼 위키백과만 읽는다(computer_world.RealSource).
+WEB_EVERYWHERE = True
+# 처음 들어갈 주소들. 비워 두면 한국어 위키백과 대문에서 시작해 링크를 따라 다른 사이트로 넘어간다.
+#   예) WEB_START_URLS = ["https://ko.wikipedia.org/wiki/위키백과:대문", "https://www.dongascience.com/"]
+WEB_START_URLS = []
+# 찾기(search)를 어떻게 할지: "wiki" = 위키백과 공개 검색 + 읽은 페이지에서 찾기(기본)
+#   "browser" = browser_search.py로 검색엔진을 브라우저로 엶, "none" = 읽은 페이지에서만 찾기
+WEB_SEARCH = "wiki"
+
 # ── 로그인 계정 (회원가입한 사이트, 어려운 곳 들어가기용) ──
 # 네가 만든 계정을 여기 넣으면 그 사이트에 로그인해서 들어간다.
 #   예) ACCOUNTS = {"naver.com": {"id":"내아이디", "pw":"내비번"}}
