@@ -407,6 +407,20 @@ class SimPerson:
             return False
         return any(q in text for q in ("뭐야", "뭐", "알아", "말해", "?"))
 
+    JOSA_PAIRS = (("은", "는"), ("이", "가"), ("을", "를"), ("과", "와"))
+
+    def recast(self, said, word):
+        """아기가 단어 뒤 끝부분을 틀리게 말하면 맞게 고쳐 다시 말해 준다(어른이 아이 말을 고쳐 주듯).
+        (사람 쪽 사정. 아기는 이 규칙을 모르고, 고쳐 준 말을 들으며 배운다)"""
+        if not said or not word or not said.startswith(word):
+            return None
+        rest = said[len(word):]
+        for with_b, without_b in self.JOSA_PAIRS:
+            for wrong, right in ((with_b, without_b), (without_b, with_b)):
+                if rest.startswith(wrong) and _josa(word, (with_b, without_b)) == word + right:
+                    return word + right + rest[len(wrong):]
+        return None
+
     def _tone(self, good):
         return {"type": "tone", "good": good,
                 "text": self.rng.choice(GOOD_SAYINGS if good else BAD_SAYINGS)}
@@ -646,6 +660,8 @@ class ComputerWorld:
                     ans = self.person.answer(target)
                     ans = dict(ans, understood=None if ans.get("waiting") else True)
                 ans["asked"] = said_q
+                if hasattr(self.person, "recast"):
+                    ans["recast"] = self.person.recast(said_q, target)
                 self.history.append(s)
                 vocab = getattr(self.source, "vocab", set())
                 said = split_words(ans["text"])

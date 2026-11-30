@@ -1784,6 +1784,8 @@ class Baby:
             self._language()[1].learn_ask(getattr(self, "_asked_frame", None), answered)
             rec["asked"] = ans.get("asked")
             rec["understood"] = answered
+            if ans.get("recast"):
+                self._hear_recast(ans["recast"], word)
             self._clog(f"👂 '{word}' 물어봄 — 들은 말: {str(rec['text'])[:40]}")
             g = self.current_goal or {}
             if (g.get("word") == word and g.get("from") in ("self", "retry") and answered
@@ -2043,7 +2045,8 @@ class Baby:
                              and len(p2.split()) == len(parts) and p2.split()[i].startswith("~")
                              and p2.split()[:i] == parts[:i] and p2.split()[i + 1:] == parts[i + 1:]}
                 snd = self._speech.after_sound.get(ll._has_batchim(word), {})
-                out.append(max(same_slot or {part}, key=lambda x: snd.get(x, 0)))
+                # 이 단어 소리 뒤에 붙는 걸 들은 만큼, 같으면 고른 틀 자신의 끝부분(아무렇게나 고르지 않게)
+                out.append(max(sorted(same_slot or {part}), key=lambda x: (snd.get(x, 0), x == part)))
             else:
                 out.append(part)
         import language_learning as ll
@@ -2084,6 +2087,19 @@ class Baby:
                 env.agent_say(reply)
         self._clog(f"🗣 '{text}' → {self._OPT_KO[option]}" + (f": {str(reply)[:30]}" if option == "answer" else ""))
         return {"say": reply, "source": where, "mind": mind}
+
+    def _hear_recast(self, text, word):
+        """내 말을 사람이 고쳐서 다시 말해 줬다: 그 말의 끝부분·소리와 말 틀을 배운다."""
+        m, f = self._language()
+        m.observe(text)
+        segs = m.segments(text)
+        # 내가 물은 말이 앞에 그대로 있으니, 그 뒤가 고쳐 준 끝부분이다(아직 끝부분을 못 나눠도)
+        if segs and segs[0] != word and segs[0].startswith(word) and len(segs[0]) > len(word):
+            segs = [word, "~" + segs[0][len(word):]] + segs[1:]
+        self._speech.observe_sounds(segs)
+        if word in segs:
+            f.values[f.frame_of(segs, word)]          # 이런 틀도 있다는 걸 안다(같은 자리 끝부분 후보)
+        self._clog(f"🔤 고쳐 준 말: '{text}'")
 
     def _hear_teaching(self, ev, who):
         """모른다고 했더니 사람이 알려 줬다: 들은 설명으로 기억하고(확인은 읽어서),

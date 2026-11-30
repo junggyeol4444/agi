@@ -5,6 +5,7 @@
   3. when the answer becomes reachable it solves it and records how and on which try
   4. something unknown it keeps running into becomes its own goal
   5. unsolved and solved problems are kept across save and restart
+  6. a person recasts a wrong ending and the baby learns the right one by hearing it
 Simulated world only; temporary memory; no network.
 """
 import pathlib
@@ -85,4 +86,20 @@ with tempfile.TemporaryDirectory() as td:
     assert c.open_problems.keys() == b.open_problems.keys() and len(c.solved_problems) == len(b.solved_problems)
     gv = c.growth_view()
     assert "풀지 못한 것(잊지 않음)" in gv and "푼 것" in gv
+# 6) a person recasts a wrong ending ("불는 뭐야" -> "불은 뭐야"); the baby learns it from hearing
+sp = cw.SimPerson(cw.SimSource([]), random.Random(1))
+assert sp.recast("불는 뭐야", "불") == "불은 뭐야" and sp.recast("사과은 뭐야", "사과") == "사과는 뭐야"
+assert sp.recast("불은 뭐야", "불") is None and sp.recast("물가 뭐야", "물") == "물이 뭐야"
+with tempfile.TemporaryDirectory() as td:
+    baby.MEMORY_FILE = str(pathlib.Path(td) / "memory.json")
+    n = baby.Baby(); m, f = n._language()
+    f.values["_ ~는 뭐야"]["answer"] = [5.0, 1.0]
+    assert n._compose_question("불")[0] == "불는 뭐야"
+    n._hear_recast("불은 뭐야", "불")
+    assert n._compose_question("불")[0] == "불은 뭐야" and n._compose_question("물")[0] == "물은 뭐야"
+    assert n._compose_question("사과")[0] == "사과는 뭐야"
+    w = cw.ComputerWorld(cw.SimSource(baby._sim_entries()), seed=1)
+    w.focus = "불"; w.ask_text = "불는 뭐야"; w.step("ask")
+    assert w.last_answer.get("recast") == "불은 뭐야"
+print("recast ok", flush=True)
 print("ROUND128_PERSISTENCE_OK", flush=True)
