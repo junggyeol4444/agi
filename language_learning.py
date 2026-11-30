@@ -113,6 +113,7 @@ class FrameLearner:
         self.targets = defaultdict(Counter)   # 틀 -> 좋은 반응을 받았을 때 보고 있던 화면 종류
         self.ask_values = defaultdict(lambda: [1.0, 1.0])   # 내가 물을 때 쓴 틀 -> [대답 옴+1, 못 알아들음+1]
         self.forms = defaultdict(Counter)   # 틀 -> 좋은 반응을 받았을 때 누른 이름의 꼬리(''·'.txt'·'.exe' 등)
+        self.not_targets = defaultdict(Counter)   # 틀 -> 보여 줬는데 '아니'였던 화면 종류
 
     # 내용어: 사람 말에서 드물게 나오는 조각(자주 나오는 건 '찾아줘' 같은 기능 조각)
     def content_word(self, segs, known):
@@ -202,6 +203,23 @@ class FrameLearner:
         if b is not None:
             self.targets[b][screen_kind] += 1
 
+    def learn_not_target(self, frame, screen_kind):
+        """이 틀로 부탁받았을 때 이 화면을 보여 줬더니 아니라고 했다."""
+        self.not_targets[frame][screen_kind] += 1
+        b = self._backoff(frame)
+        if b is not None:
+            self.not_targets[b][screen_kind] += 1
+
+    def ruled_out(self, frame):
+        """좋아한 적은 없고 두 번 넘게 아니라고 한 화면 종류(이 틀, 없으면 비슷한 틀)."""
+        out = set()
+        for key in (frame, self._backoff(frame)):
+            if key is None:
+                continue
+            bad, good = self.not_targets.get(key, {}), self.targets.get(key, {})
+            out |= {k for k, n in bad.items() if n >= 2 and not good.get(k)}
+        return out
+
     def target_kind(self, frame):
         own = self.targets.get(frame)
         if own:
@@ -248,7 +266,8 @@ class FrameLearner:
                 "history": self.history,
                 "ask_values": dict(self.ask_values),
                 "targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.targets.items()},
-                "forms": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.forms.items()}}
+                "forms": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.forms.items()},
+                "not_targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.not_targets.items()}}
 
     def restore(self, d):
         if not isinstance(d, dict):
@@ -268,6 +287,9 @@ class FrameLearner:
         for k, v in d.get("forms", {}).items():
             key = tuple(k.split("\x00")) if "\x00" in k else k
             self.forms[key] = Counter(v)
+        for k, v in d.get("not_targets", {}).items():
+            key = tuple(k.split("\x00")) if "\x00" in k else k
+            self.not_targets[key] = Counter(v)
 
 
 def _has_batchim(word):

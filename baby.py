@@ -1585,9 +1585,13 @@ class Baby:
         아직 모르면 내용이 보이는 화면이면 다 해 본다."""
         g = getattr(self, "current_goal", None) or {}
         if g.get("frame"):
-            kind = self._language()[1].target_kind(g["frame"])
+            f = self._language()[1]
+            kind = f.target_kind(g["frame"])
             if kind:
                 return (kind,)
+            # 아직 맞은 적 없으면: 보여 줬다가 여러 번 '아니'였던 화면은 빼고 찾아본다
+            left = tuple(k for k in self.CONTENT_KINDS if k not in f.ruled_out(g["frame"]))
+            return left or self.CONTENT_KINDS
         return self.CONTENT_KINDS
 
     def _clog(self, line):
@@ -2066,6 +2070,8 @@ class Baby:
                     name = src.split(":", 1)[1].split("/")[-1]
                     tail = "." + name.rsplit(".", 1)[1] if "." in name else ""
                 f.learn_form(pend["frame"], tail)                 # 그때 누른 이름의 꼬리
+            elif not good and pend["option"] == "find" and env is not None and env.screen.kind in self.CONTENT_KINDS:
+                f.learn_not_target(pend["frame"], env.screen.kind)   # 이 화면을 보여 줬는데 아니라고 했다
             self._clog(("😊 " if good else "😕 ") + f"'{text}' — '{pend['text']}'에 {self._OPT_KO[pend['option']]} 한 게 "
                        + ("맞았다" if good else "아니었다"))
             g = self.current_goal or {}
