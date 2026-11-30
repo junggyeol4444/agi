@@ -361,6 +361,9 @@ QUESTION_SAYINGS = [lambda x: f"{_josa(x, ('이', '가'))} 뭐야?", lambda x: f
 MENTION_SAYINGS = [lambda x: f"{x} 봤어", lambda x: f"{x} 좋다", lambda x: f"{x} 얘기 들었어"]
 FILE_SAYINGS = [lambda x: f"{x} 파일 열어줘", lambda x: f"{x} 파일 좀 보여줘"]
 RUN_SAYINGS = [lambda x: f"{x} 실행해줘", lambda x: f"{x} 켜줘"]
+# 까닭을 묻는 말투(세상 쪽). 뜻풀이에 까닭이 들어 있는 말에 대해서만 묻는다.
+WHY_SAYINGS = [lambda x: f"{_josa(x, ('은', '는'))} 왜 그래?", lambda x: f"{x} 왜 그런 거야?", lambda x: f"왜 {x}야?"]
+REASON_MARKS = ("때문", "위해", "해서", "므로", "인해", "라서", "니까")
 # 부탁이 이뤄졌다고 사람이 느끼는 화면(세상 쪽 사정 — 아기는 겪어서 배운다)
 SATISFIED_BY = {"request": "page", "file_request": "file", "run_request": "output"}
 GOOD_SAYINGS = ["고마워", "맞아", "잘했어", "그래 그거야"]
@@ -405,7 +408,25 @@ class SimPerson:
         (사람 쪽 사정. 아기는 이 규칙을 모르고, 대답이 오는지로 배운다)"""
         if not word or word not in (text or ""):
             return False
-        return any(q in text for q in ("뭐야", "뭐", "알아", "말해", "?"))
+        return any(q in text for q in ("뭐야", "뭐", "알아", "말해", "왜", "?"))
+
+    def reason_of(self, word):
+        """그 말의 뜻풀이 중 까닭이 든 문장(없으면 None)."""
+        page = self.source.page(word) if word else None
+        if not page:
+            return None
+        for sent in re.split(r"(?<=[.!?])\s+|\n", page["text"]):
+            if any(m in sent for m in REASON_MARKS):
+                return sent.strip()
+        return None
+
+    def answer_to(self, text, word):
+        """아기가 한 말 그대로에 대답: '왜'로 물으면 까닭만, 아니면 보통 대답."""
+        if "왜" in (text or ""):
+            reason = self.reason_of(word)
+            return {"type": "answer", "word": word, "text": reason or "몰라", "truth": True if reason else None,
+                    "why": True}
+        return self.answer(word)
 
     JOSA_PAIRS = (("은", "는"), ("이", "가"), ("을", "를"), ("과", "와"))
 
@@ -452,7 +473,14 @@ class SimPerson:
                     # 모른다고 하면 사람은 꾸짖지 않고 알려 준다(아기가 배우는 큰 길)
                     return {"type": "teach", "word": p["word"], "text": page["text"]}
                 return self._tone(self._answer_ok(p["word"], said))
-            wait = {"mention": 12, "question": self.QUESTION_PATIENCE}.get(p["intent"], self.PATIENCE)
+            elif p["intent"] == "why" and said is not None:
+                self.pending = None
+                reason = self.reason_of(p["word"])
+                if said.strip() == "몰라" and reason:
+                    return {"type": "teach", "word": p["word"], "text": reason}     # 까닭만 알려 준다
+                want = set(split_words(reason or ""))
+                return self._tone(bool(want) and len(want & set(split_words(said))) >= max(2, len(want) // 2))
+            wait = {"mention": 12, "question": self.QUESTION_PATIENCE, "why": self.QUESTION_PATIENCE}.get(p["intent"], self.PATIENCE)
             if p["age"] >= wait:
                 self.pending = None
                 return None if p["intent"] == "mention" else self._tone(False)
@@ -466,6 +494,8 @@ class SimPerson:
         intents = ["request", "question", "mention"]
         if self.files is not None and getattr(self.files, "files", None):
             intents += ["file_request", "run_request"]
+        if self.reason_of(word):
+            intents.append("why")       # 까닭이 있는 말이면 '왜'도 묻는다
         intent = self.rng.choice(intents)
         if intent == "file_request":
             word = self.rng.choice(sorted(self.files.files)).split("/")[-1].rsplit(".", 1)[0]
@@ -475,7 +505,7 @@ class SimPerson:
                 return None
             word = self.rng.choice(progs).split("/")[-1].rsplit(".", 1)[0]
         sayings = {"request": REQUEST_SAYINGS, "question": QUESTION_SAYINGS, "mention": MENTION_SAYINGS,
-                   "file_request": FILE_SAYINGS, "run_request": RUN_SAYINGS}[intent]
+                   "file_request": FILE_SAYINGS, "run_request": RUN_SAYINGS, "why": WHY_SAYINGS}[intent]
         self.pending = {"intent": intent, "word": word, "age": 0}
         return {"type": "utter", "text": self.rng.choice(sayings)(word)}
 
@@ -659,6 +689,8 @@ class ComputerWorld:
                 self.ask_text = None
                 if hasattr(self.person, "understands") and not self.person.understands(said_q, target):
                     ans = {"type": "answer", "word": target, "text": "응?", "truth": None, "understood": False}
+                elif hasattr(self.person, "answer_to"):
+                    ans = self.person.answer_to(said_q, target)    # 아기가 한 말 그대로에 대답('왜'면 까닭)
                 else:
                     ans = self.person.answer(target)
                     ans = dict(ans, understood=None if ans.get("waiting") else True)

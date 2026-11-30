@@ -688,6 +688,7 @@ class Baby:
         self.sleep_state={}       # 잠: 마지막으로 잔 걸음, 잔 횟수, 잠 기록
         self.surprise_state={}    # 놀란 것: 기록과 다시 해 본 결과
         self.lp_state={}          # 배움이 느는 곳: 곳마다 최근 예측이 틀린 정도(learning_progress.LearningProgress)
+        self.frame_shapes={}      # 말투마다 '답이 설명의 얼마만큼이었나'(겪은 것) — 일부만 오면 까닭을 묻는 말투
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
@@ -2077,6 +2078,10 @@ class Baby:
         st["log"] = (st.get("log", []) + [rec])[-30:]
         st["count"] = st.get("count", 0) + 1
         self._clog(f"😮 놀람: '{where}'에서 {action}{'(' + str(focus) + ')' if focus else ''} — 예상과 다름({rec['놀란 정도']})")
+        frames = self._why_frames()
+        about = focus or where
+        if frames and about:
+            self._why_next = {"word": about, "frame": frames[0], "record": len(st["log"]) - 1}
         g = getattr(self, "current_goal", None) or {}
         if where and (not g.get("word") or g.get("from") in ("self", "retry", "recall", "hypothesis")):
             if g.get("word"):
@@ -2120,6 +2125,46 @@ class Baby:
         c = self._concepts()
         gid = c.member_of.get(word)
         return f"무리:{c.label(gid)}" if gid else None
+
+    WHY_SHAPE = 0.6          # 답이 설명의 이만큼보다 적게(일부만) 오던 말투 = 까닭을 묻는 말투(겪어서 앎)
+
+    def _note_answer_shape(self, frame, word, text):
+        """이 말투로 물었을 때(또는 물어 왔을 때) 오간 답이 내가 읽은 설명의 얼마만큼이었나."""
+        page = (getattr(self, "read_pages", {}) or {}).get(word) or {}
+        if not frame or not text or text in ("몰라", "응?") or not page.get("text"):
+            return
+        m, _ = self._language()
+        whole = {x for x in m.segments(page["text"]) if x and not x.startswith("~")}
+        got = {x for x in m.segments(text) if x and not x.startswith("~")}
+        if not whole:
+            return
+        if not isinstance(getattr(self, "frame_shapes", None), dict):
+            self.frame_shapes = {}
+        row = self.frame_shapes.setdefault(frame, [])
+        row.append(round(len(whole & got) / len(whole), 2))
+        del row[:-20]
+
+    def _why_frames(self):
+        """까닭을 묻는 말투(배운 것): 답이 설명의 일부만 오던 질문 말투. 많이 겪은 순."""
+        _, f = self._language()
+        asked = set(f.question_frames())
+        out = []
+        for fr, row in (getattr(self, "frame_shapes", None) or {}).items():
+            if fr in asked and len(row) >= 2 and sum(row) / len(row) < self.WHY_SHAPE:
+                out.append((len(row), fr))
+        return [fr for _, fr in sorted(out, reverse=True)]
+
+    def _heard_why(self, word, text):
+        """'왜'로 물은 것의 대답: 놀란 기록에 까닭으로 남긴다."""
+        why = getattr(self, "_why_asking", None)
+        if not why or why.get("word") != word:
+            return
+        self._why_asking = None
+        st = getattr(self, "surprise_state", None) or {}
+        i = why.get("record")
+        if isinstance(i, int) and 0 <= i < len(st.get("log", [])) and text not in (None, "응?"):
+            st["log"][i]["까닭(물어서 들은 것)"] = text
+        self._clog(f"🙋 까닭을 물어봄: '{word}' → {str(text)[:40]}")
 
     def _after_computer_step(self, env, action):
         """한 걸음 뒤: 본 단어, 읽은 페이지, 들은 말, 사람의 부탁을 기억에 넣는다."""
@@ -2208,6 +2253,8 @@ class Baby:
                 self._hear_recast(ans["recast"], word)
             if answered:
                 self._hear_for_hypotheses(word, rec["text"], tick)
+                self._note_answer_shape(getattr(self, "_asked_frame", None), word, rec["text"])
+            self._heard_why(word, rec["text"])
             self._clog(f"👂 '{word}' 물어봄 — 들은 말: {str(rec['text'])[:40]}")
             g = self.current_goal or {}
             if (g.get("word") == word and g.get("from") in ("self", "retry") and answered
@@ -2468,13 +2515,13 @@ class Baby:
                 "들은 말이 읽은 것과 맞음": [a.get("matches_reading") for a in heard[-3:]],
                 "기억 속 순간": len(self.recall(word, limit=1000))}
 
-    def _compose_question(self, word):
+    def _compose_question(self, word, frame=None):
         """배운 질문 틀에 단어를 넣어 묻는 말을 만든다. 끝부분(~이/~가 등)은 받침 소리에 맞게,
         들은 말에서 배운 대로 고른다. 아직 질문 틀을 모르면 단어만 말한다."""
         if not word:
             return None, None
         m, f = self._language()
-        frame = f.choose_question()
+        frame = frame or f.choose_question()
         if not frame:
             return word, None
         parts = frame.split()
@@ -2565,6 +2612,7 @@ class Baby:
         pend = getattr(self, "pending_utterance", None) or {}
         if pend and pend.get("word") == word:
             f.update(pend["frame"], pend["option"], pend["option"] == "answer", self.lived)
+            self._note_answer_shape(pend["frame"], word, text)
             self.pending_utterance = {}
         self._clog(f"📚 '{word}' — 사람이 알려 줌: {text[:40]}")
 
@@ -2616,6 +2664,8 @@ class Baby:
             if page and text != "몰라":
                 rec["matches_reading"] = (text == page.get("text"))
             self.heard_answers.setdefault(word, []).append(rec)
+            self._note_answer_shape(q.get("frame"), word, text)
+            self._heard_why(word, text)
             self._clog(f"👂 '{word}' 사람에게 들음: {text[:40]}")
             self.save()
             return {"applied": True, "word": word, "understood": True, "heard": text}
@@ -2708,7 +2758,13 @@ class Baby:
             if computer and not (getattr(self, "current_goal", None) or {}).get("word"):
                 action, planned_steps, plan_origin = self._imitate(w, action, planned_steps, plan_origin)
             sg = getattr(self, "current_goal", None) or {}
-            if computer and sg.get("from") == "surprise" and w.screen.title == sg.get("word"):
+            why_next = getattr(self, "_why_next", None)
+            if computer and why_next and sg.get("from") != "human":
+                # 놀란 것: 사람에게 까닭을 묻는다(까닭을 묻는 말투를 배웠을 때)
+                w.focus = why_next["word"]
+                self._why_asking, self._why_next = why_next, None
+                action, planned_steps, plan_origin = "ask", [], "unplanned"
+            elif computer and sg.get("from") == "surprise" and w.screen.title == sg.get("word"):
                 # 놀란 곳에 왔다: 그때 한 걸 다시 해 본다(또 그럴까?)
                 if sg.get("focus"):
                     w.focus = sg["focus"]
@@ -2736,7 +2792,11 @@ class Baby:
             self._where_before = (getattr(w.screen, "title", None), w.focus)
         if computer and action == "ask":
             # 묻기는 말로 한다: 배운 질문 틀로 묻는 말을 만든다(모르면 단어만)
-            w.ask_text, self._asked_frame = self._compose_question(w.focus)
+            why = getattr(self, "_why_asking", None)
+            if why and w.focus == why["word"]:
+                w.ask_text, self._asked_frame = self._compose_question(w.focus, frame=why["frame"])
+            else:
+                w.ask_text, self._asked_frame = self._compose_question(w.focus)
         actual,reward,heard_word,heard_lang=w.step(action, prev, years)
         actual = tuple(actual)
 
@@ -4826,7 +4886,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
