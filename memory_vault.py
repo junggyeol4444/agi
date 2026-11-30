@@ -20,7 +20,9 @@ import stat
 import time
 
 SEAL_INTERVAL = 600   # 10분
-KEEP = 2              # 남기는 잠근 판 수
+KEEP = 2              # 남기는 잠근 판 수(PC 안, USB 사본 모두)
+BACKUP_MARK = "AGI아기_백업"   # USB·외장 하드 맨 위에 이 폴더가 있으면 그 장치에 사본을 둔다
+BACKUP_SCAN_SECONDS = 60       # 꽂혔는지 보는 간격
 
 
 def _sha256(path):
@@ -164,10 +166,11 @@ def _move_aside(path, tag):
     return None
 
 
-def check(memory_file, ledger_path=None, now=None):
+def check(memory_file, ledger_path=None, now=None, backups=()):
     """켤 때: 기억이 멀쩡한지 보고, 망가졌으면 멀쩡한 최신 잠금판으로 되돌린다.
+    PC 안 잠금판이 모두 망가졌으면 PC 밖 사본(backups: 사본을 둔 곳들)에서 찾는다.
     돌려주는 값: {"ok": 멀쩡?, "restored": 되돌린 판 이름 또는 None, "why": 이유, "moved": 옮긴 파일}"""
-    all_seals = seals(memory_file)
+    all_seals = seals(memory_file) + (backup_seals(memory_file, backups) if backups else [])
     if not all_seals:
         return {"ok": True, "restored": None, "why": "잠근 판 없음(확인할 것 없음)", "moved": []}
     problems = []
@@ -216,3 +219,91 @@ def check(memory_file, ledger_path=None, now=None):
         _unlock(dst)
     write_sidecar(memory_file)
     return {"ok": False, "restored": os.path.basename(folder), "why": "; ".join(problems), "moved": moved}
+
+
+# ───────────── PC 밖 사본(USB·외장 하드) ─────────────
+def backup_targets(extra=()):
+    """사본을 둘 곳: config.BACKUP_FOLDERS + 'AGI아기_백업' 폴더가 있는 드라이브(윈도우 D:~Z:)."""
+    out = []
+    for p in extra or ():
+        if p and os.path.isdir(p):
+            out.append(os.path.abspath(p))
+    if os.name == "nt":
+        import string
+        for letter in string.ascii_uppercase[3:]:          # C: (보통 이 PC)는 빼고 D:부터
+            p = f"{letter}:\\{BACKUP_MARK}"
+            try:
+                if os.path.isdir(p):
+                    out.append(p)
+            except OSError:
+                pass
+    seen, uniq = set(), []
+    for p in out:
+        if p not in seen:
+            seen.add(p); uniq.append(p)
+    return uniq
+
+
+def _backup_root(target, memory_file):
+    return os.path.join(target, os.path.basename(os.path.splitext(os.path.abspath(memory_file))[0]))
+
+
+def backup(memory_file, targets, keep=KEEP):
+    """멀쩡한 최신 잠금판을 PC 밖으로 복사한다(지문 확인, 읽기 전용, 거기서도 2개만)."""
+    good = next(((f, m) for f, m in seals(memory_file) if seal_ok(f, m)), None)
+    if good is None:
+        return {"copied": [], "why": "복사할 멀쩡한 잠금판 없음"}
+    folder, manifest = good
+    name = os.path.basename(folder)
+    copied, failed = [], []
+    for t in targets:
+        root = _backup_root(t, memory_file)
+        dst = os.path.join(root, name)
+        try:
+            if os.path.isdir(dst) and seal_ok(dst, _read_manifest(dst)):
+                continue                                   # 이미 있음
+            if os.path.isdir(dst):
+                for fn in os.listdir(dst):
+                    _unlock(os.path.join(dst, fn))
+                shutil.rmtree(dst)
+            os.makedirs(root, exist_ok=True)
+            shutil.copytree(folder, dst)
+            for fn in os.listdir(dst):
+                _lock(os.path.join(dst, fn))
+            if not seal_ok(dst, _read_manifest(dst)):
+                failed.append((t, "복사본 지문이 다름"))
+                continue
+            olds = sorted((d for d in os.listdir(root) if os.path.isfile(os.path.join(root, d, "manifest.json"))), reverse=True)
+            for d in olds[keep:]:
+                full = os.path.join(root, d)
+                for fn in os.listdir(full):
+                    _unlock(os.path.join(full, fn))
+                shutil.rmtree(full)
+            copied.append(dst)
+        except OSError as e:
+            failed.append((t, f"{type(e).__name__}: {e}"))
+    return {"copied": copied, "failed": failed, "seal": name}
+
+
+def _read_manifest(folder):
+    try:
+        with open(os.path.join(folder, "manifest.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def backup_seals(memory_file, targets):
+    """PC 밖 사본들(새것부터) — 켤 때 PC 안 잠금판이 모두 망가졌을 때 쓴다."""
+    out = []
+    for t in targets:
+        root = _backup_root(t, memory_file)
+        if not os.path.isdir(root):
+            continue
+        for d in sorted(os.listdir(root), reverse=True):
+            full = os.path.join(root, d)
+            m = _read_manifest(full)
+            if m is not None:
+                out.append((full, m))
+    out.sort(key=lambda fm: fm[1].get("made", 0), reverse=True)
+    return out

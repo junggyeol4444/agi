@@ -7,6 +7,7 @@
      damaged files moved aside (not deleted)
   4. code lock: changed or missing code files are reported (CRLF-only changes are not), lock = read-only
   5. the repository's code fingerprints match the code
+  6. copies outside the PC (USB folder): verified, read-only, 2 kept, used when all PC seals are broken
 Temporary memory; no network.
 """
 import os
@@ -78,6 +79,39 @@ with tempfile.TemporaryDirectory() as td:
     assert r["past_unchanged"] is False and not r["removed"] and len(mv.seals(baby.MEMORY_FILE)) == before + 1
     assert mv.check(baby.MEMORY_FILE, lp)["ok"] is True   # the newest seal now contains the change
     print("changed past memory detected at sealing ok", flush=True)
+
+# 6) copies outside the PC (a USB folder): copied, verified, read-only, 2 kept; used when every PC seal is broken
+with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as usb:
+    td = pathlib.Path(td)
+    baby.MEMORY_FILE = str(td / "memory.json")
+    baby.Baby._backup_folders = staticmethod(lambda: [usb])
+    mv.SEAL_INTERVAL = 0
+    random.seed(5)
+    b = baby.Baby()
+    for _ in range(3):
+        b.live(8); b.save()
+    root = pathlib.Path(usb) / "memory"
+    copies = sorted(os.listdir(root))
+    assert len(copies) == 2, copies
+    newest = mv.seals(baby.MEMORY_FILE)[0]
+    assert copies[-1] == os.path.basename(newest[0]) and mv.seal_ok(str(root / copies[-1]), newest[1])
+    assert all(not (os.stat(root / copies[-1] / fn).st_mode & stat.S_IWUSR) for fn in os.listdir(root / copies[-1]))
+    sealed_lived = b.lived
+    b._close_long_memory()
+    # ransomware gets the memory and every seal on the PC
+    for f, m in mv.seals(baby.MEMORY_FILE):
+        for fn in os.listdir(f):
+            os.chmod(os.path.join(f, fn), stat.S_IREAD | stat.S_IWRITE)
+            with open(os.path.join(f, fn), "wb") as fh:
+                fh.write(os.urandom(512))
+    for pth in (baby.MEMORY_FILE, baby.long_memory_path()):
+        with open(pth, "wb") as fh:
+            fh.write(os.urandom(512))
+    c = baby.Baby()
+    assert c.load_recovering() and c._vault_check["restored"] == copies[-1] and c.lived == sealed_lived, c._vault_check
+    c._close_long_memory()
+    mv.SEAL_INTERVAL = 10 ** 9
+print("copies outside the PC ok", flush=True)
 
 # 4) code lock on a copy
 with tempfile.TemporaryDirectory() as td:

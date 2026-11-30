@@ -4335,6 +4335,7 @@ class Baby:
                 last = max(made) if made else 0.0
             if _t.time() - last < mv.SEAL_INTERVAL:
                 self._last_seal = last
+                self._vault_backup(mv)
                 return
             lm = getattr(self, "_long", None)
             r = mv.seal(MEMORY_FILE, long_memory_path(), ledger_conn=lm[0].conn if lm else None)
@@ -4344,8 +4345,34 @@ class Baby:
                 self._clog("⚠ 예전 기억이 이전 잠금판과 다름(이전 판 보관)")
             else:
                 self._clog(f"🔒 기억 잠금: 새 판({r['rows']['count'] if r.get('rows') else 0}개 기억), 지운 옛 판 {len(r['removed'])}개")
+            self._vault_backup(mv, force=True)
         except Exception as e:
             print("기억 잠금 실패:", type(e).__name__, e)
+
+    @staticmethod
+    def _backup_folders():
+        try:
+            import config
+            return list(getattr(config, "BACKUP_FOLDERS", []) or [])
+        except Exception:
+            return []
+
+    def _vault_backup(self, mv, force=False):
+        """USB·외장 하드에 'AGI아기_백업' 폴더가 있으면 최신 잠금판을 복사한다(1분에 한 번 살핌)."""
+        import time as _t
+        if not force and _t.time() - getattr(self, "_last_backup_scan", 0.0) < mv.BACKUP_SCAN_SECONDS:
+            return
+        self._last_backup_scan = _t.time()
+        targets = mv.backup_targets(self._backup_folders())
+        if not targets:
+            return
+        r = mv.backup(MEMORY_FILE, targets)
+        for dst in r.get("copied", []):
+            msg = f"💾 기억 사본을 PC 밖에 복사함: {dst} — 다 됐으니 USB·외장 하드는 뽑아 두세요(꽂혀 있으면 랜섬웨어가 같이 암호화할 수 있음)"
+            print(msg); self._clog(msg)
+        for t, why in r.get("failed", []):
+            print("기억 사본 복사 실패:", t, why)
+        self._last_backup_report = r
 
     def _world_snapshot(self):
         w = self.world
@@ -4454,7 +4481,7 @@ class Baby:
         try:
             # 기억 잠금: 켤 때 기억이 망가졌으면(암호화·바뀜·없어짐) 멀쩡한 최신 잠금판으로 되돌린다
             import memory_vault as mv
-            r = mv.check(MEMORY_FILE, long_memory_path())
+            r = mv.check(MEMORY_FILE, long_memory_path(), backups=mv.backup_targets(self._backup_folders()))
             self._vault_check = r
             if r.get("restored"):
                 print(f"⚠ 기억이 망가져서({r['why']}) 잠근 판 {r['restored']}으로 되돌렸어요. 망가진 파일은 옆에 둠: {r['moved']}")
