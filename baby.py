@@ -1687,7 +1687,7 @@ class Baby:
         assoc = self._association(word)
         best = None
         for _ in range(4):
-            text, conf, n = self._speech.generate(word, assoc=lambda t: assoc.get(t, 0.0))
+            text, conf, n = self._speech.generate(word, assoc=lambda t: assoc.get(t, 0.0), jump=assoc)
             if n >= min_len and (best is None or conf > best[1]):
                 best = (text, conf)
         return best[0] if best else None

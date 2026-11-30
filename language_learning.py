@@ -291,16 +291,25 @@ class SpeechLearner:
             return c, 1.0
         return self.bi.get(p1, Counter()), 0.6
 
-    def generate(self, start, assoc=None, max_len=8):
-        """start로 시작해 배운 순서대로 잇는다. assoc(조각)->점수: 그 단어와 함께 겪은 것."""
+    def generate(self, start, assoc=None, max_len=8, jump=None):
+        """start로 시작해 배운 순서대로 잇는다. assoc(조각)->점수: 그 단어와 함께 겪은 것.
+        jump{조각: 점수}: 첫 말 다음에 그 단어와 함께 겪은 말로 건너뛸 수 있다(연상).
+        건너뛴 뒤에는 다시 배운 순서대로 잇는다."""
         out = [start]
         p2, p1 = self.START, start
         conf = 1.0
-        for _ in range(max_len - 1):
+        for step in range(max_len - 1):
             cands, trust = self._candidates(p2, p1)
             total = sum(cands.values())
-            if not total:
+            leaps = {}
+            if step == 0 and jump:
+                known = {t: v for t, v in jump.items() if t != start and t in self.bi and v > 0}
+                z = sum(known.values())
+                leaps = {t: v / z for t, v in known.items()} if z else {}
+            if not total and not leaps:
                 break
+            if not total:
+                cands, total, trust = Counter(), 1, 0.6
             weights = {}
             for tok, n in cands.items():
                 if tok == start and tok != self.END:
@@ -313,6 +322,8 @@ class SpeechLearner:
                 elif assoc is not None and tok != self.END:
                     w *= 1.0 + assoc(tok)
                 weights[tok] = w
+            for tok, v in leaps.items():
+                weights[tok] = weights.get(tok, 0.0) + v
             if not weights:
                 break
             toks = list(weights)
