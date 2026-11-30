@@ -909,8 +909,14 @@ class Baby:
         # context has little action-specific experience.
         if support is not None and action is not None:
             def confidence(tokens):
-                return sum((n / (n + 2.0)) for t in tokens
-                           for n in [support.get(t, {}).get(action, 0)]) / max(1, len(tokens))
+                ck = ("conf", tuple(tokens), action, id(support)) if frozen is not None else None
+                if ck is not None and ck in frozen:
+                    return frozen[ck]
+                v = sum((n / (n + 2.0)) for t in tokens
+                        for n in [support.get(t, {}).get(action, 0)]) / max(1, len(tokens))
+                if ck is not None:
+                    frozen[ck] = v
+                return v
             mix *= min(confidence(left), confidence(right))
         return (1 - mix) * sensory + mix * overlap / union
 
@@ -957,6 +963,70 @@ class Baby:
             frozen["statistics"] = stats
         return stats
 
+    def _pair_index(self, action, relevance):
+        """특징 짝(pair) 효과를 특징별로 찾아보게(걸음마다 한 번). 짝 전체를 매번 돌지 않는다."""
+        frozen = getattr(self, "_frozen_choice", None)
+        key = ("pairidx", action, id(relevance))
+        if frozen is not None and key in frozen:
+            return frozen[key]
+        idx = defaultdict(list)
+        for pair, w in relevance.items():
+            if isinstance(pair, tuple):
+                a, b = pair
+                idx[a].append((b, w))
+                idx[b].append((a, w))
+        if frozen is not None:
+            frozen[key] = idx
+        return idx
+
+    def _group_bases(self, current, actions):
+        """겪은 상황 묶음마다 지금 상황과 닮은 정도(감각·기능, 구별 특징으로 줄임).
+        예측과 '얼마나 겪어 봤나'가 같은 값을 쓴다."""
+        profiles, profile_support, mix, discriminators, _ = self._episode_statistics()
+        _, stats = self._ltm()
+        for action, g in stats.groups_for(OBS_SCHEMA, actions):
+            old = set(g.before)
+            perceptual = 1.0 if old == current else self.sensory_similarity(old, current)
+            functional = 1.0 if old == current else self.experiential_context_similarity(old, current, profiles, mix=1.0, support=profile_support, action=action)
+            if old != current:
+                relevance = discriminators.get(action, {})
+                difference = old ^ current
+                # 짝 중 하나만 다른 것: 다른 특징마다 그 짝을 찾아본다(둘 다 다르면 안 셈)
+                idx = self._pair_index(action, relevance)
+                interaction = sum(w for t in difference for other, w in idx.get(t, ()) if other not in difference)
+                discount = 1.0 / (1.0 + sum(relevance.get(t, 0.0) for t in difference) + interaction)
+                perceptual *= discount
+                functional *= discount
+            base = (1 - mix[action]) * perceptual + mix[action] * functional
+            yield action, g, old, perceptual, functional, base
+
+    def exploration_weights(self, signal):
+        """그 상황에서 행동마다 '얼마나 덜 겪어 봤나'만(예측 결과 목록 없이). 상상한 다음 상황용."""
+        frozen = getattr(self, "_frozen_choice", None)
+        key = ("explore", tuple(signal))
+        if frozen is not None:
+            if key in frozen:
+                return frozen[key]
+            full = frozen.get(("forecast", tuple(signal)))
+            if full is not None:
+                frozen[key] = {a: f["exploration_weight"] for a, f in full.items()}
+                return frozen[key]
+        current = set(signal)
+        support = {a: 0.0 for a in ACTIONS}
+        known = {a: 0.0 for a in ACTIONS}
+        mass = {a: 0.0 for a in ACTIONS}
+        for action, g, old, perceptual, functional, base in self._group_bases(current, support):
+            if not base:
+                continue
+            support[action] += base * sum(v for v in g.rev_mass.values() if v)
+            if g.rev_known:
+                known[action] += base * g.rev_known
+                mass[action] += base * sum(w / (1.0 + abs(self.mood - m / 100.0)) for m, w in g.rev_mood.items())
+        out = {a: 1.0 / (1.0 + max(0.0, support[a] - known[a]) + mass[a]) for a in ACTIONS}
+        if frozen is not None:
+            frozen[key] = out
+        return out
+
     def _experience_forecasts_uncached(self, observed):
         current = set(observed or ())
         votes = {a: defaultdict(float) for a in ACTIONS}
@@ -969,19 +1039,7 @@ class Baby:
         _, stats = self._ltm()
         if observed is not None:
             # One pass over context groups (every remembered experience is in a group).
-            for action, g in stats.groups_for(OBS_SCHEMA, votes):
-                old = set(g.before)
-                perceptual = 1.0 if old == current else self.sensory_similarity(old, current)
-                functional = 1.0 if old == current else self.experiential_context_similarity(old, current, profiles, mix=1.0, support=profile_support, action=action)
-                if old != current:
-                    relevance = discriminators.get(action, {})
-                    difference = old ^ current
-                    interaction = sum(w for pair, w in relevance.items()
-                                      if isinstance(pair, tuple) and len(difference.intersection(pair)) == 1)
-                    discount = 1.0 / (1.0 + sum(relevance.get(t, 0.0) for t in difference) + interaction)
-                    perceptual *= discount
-                    functional *= discount
-                base = (1 - mix[action]) * perceptual + mix[action] * functional
+            for action, g, old, perceptual, functional, base in self._group_bases(current, votes):
                 if not base:
                     continue
                 for after, mass in g.rev_mass.items():
@@ -1148,8 +1206,8 @@ class Baby:
             for alternative in forecast["alternatives"]:
                 key = tuple(sorted(set(alternative["signal"])))
                 if key not in cache:
-                    future = self.experience_forecasts(key)
-                    cache[key] = sum(f["exploration_weight"] for f in future.values()) / len(ACTIONS)
+                    future = self.exploration_weights(key)
+                    cache[key] = sum(future[a] for a in ACTIONS) / len(ACTIONS)
                 result[action] += alternative["weight"] * cache[key]
         return result
 
