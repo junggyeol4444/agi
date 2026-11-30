@@ -114,6 +114,13 @@ LEGACY_ACTIONS=list(ACTIONS)
 IMAGINE_TOP=3   # 컴퓨터 세상에서 행동 하나당 떠올리는 결과 수
 PROSPECT_MASS=0.9   # 컴퓨터 세상: '해 보면 새로울까'를 볼 때 떠올리는 결과(가능성 합이 이만큼 될 때까지)
 REACH_PROB=0.8   # 컴퓨터 세상: 부탁받은 게 화면에 보이면 누르는 끌림(나머지는 평소처럼 고름)
+# 끈질긴 궁금증(사용자 요청): 못 풀면 잊지 않고 남겼다가, 시간이 지나면 안 해 본 방법으로 다시 해 본다
+SELF_GOAL_CURIOSITY=5   # 이만큼 자꾸 마주친 모르는 것은 스스로 '알아낼 것'으로 정한다
+SELF_GOAL_PROB=0.05     # 할 일이 없을 때 한 걸음마다 스스로 목표를 세울 확률
+REVISIT_GAP=200         # 못 푼 것은 이만큼 지난 뒤 다시 꺼낸다
+REVISIT_PROB=0.05       # 할 일이 없을 때 한 걸음마다 못 푼 것을 다시 꺼낼 확률
+TRY_NEW_PROB=0.5        # 다시 할 때 안 해 본(덜 해 본) 방법을 먼저 고를 확률
+SELF_PATIENCE=150       # 스스로 정한 목표·다시 해 보기는 이만큼 해 보고 일단 내려놓는다(잊지는 않음)
 RECENT_EPISODES=300   # 저장 파일에 같이 두는 최근 경험 수(평생 기억은 장부에 전부)
 # 관측 형식 번호. 세상이 바뀌면 번호도 바뀌어 옛 경험과 섞이지 않는다.
 OBS_SCHEMA=3
@@ -662,6 +669,8 @@ class Baby:
         self.heard_answers={}     # 사람에게 물어서 들은 말 {단어: [{text, tick, from, matches_reading}]}
         self.current_goal={}      # 지금 부탁받은 것 {word, since, from}
         self.goal_history=[]      # 부탁 기록 [{word, since, done, steps, found}]
+        self.open_problems={}     # 풀지 못한 것(포기하지 않고 남김) {단어: {from, since, tries, methods, last, why}}
+        self.solved_problems=[]   # 푼 것 [{word, how, tries, methods, at}]
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
@@ -1621,6 +1630,7 @@ class Baby:
         g = self.current_goal or {}
         if not g.get("word"):
             return
+        self._keep_problem(g, found, how)
         self.goal_history.append({"word": g["word"], "since": g.get("since"), "done": self.lived,
                                   "steps": self.lived - (g.get("since") or self.lived),
                                   "found": found, "how": how, "from": g.get("from")})
@@ -1630,7 +1640,72 @@ class Baby:
             env.person.waiting_for = None
         self.current_goal = {}
 
-    GOAL_PATIENCE = 300   # 이만큼 걸어도 못 찾으면 포기(사람도 포기한다)
+    GOAL_PATIENCE = 300   # 이만큼 걸어도 못 찾으면 일단 내려놓는다(사람·스스로 정한 것은 '풀지 못한 것'에 남김)
+
+    PROBLEM_SOURCES = ("human", "self", "retry")
+
+    def _keep_problem(self, g, found, how):
+        """끝난 목표: 못 풀었으면 잊지 않고 남기고(사람이 준 것·스스로 정한 것), 풀었으면 어떻게 풀었는지 남긴다."""
+        if not isinstance(getattr(self, "open_problems", None), dict):
+            self.open_problems = {}
+        if not isinstance(getattr(self, "solved_problems", None), list):
+            self.solved_problems = []
+        word = g["word"]
+        methods = dict(g.get("methods") or {})
+        old = self.open_problems.get(word)
+        if found:
+            if old is not None or g.get("from") in ("self", "retry"):
+                merged = dict((old or {}).get("methods") or {})
+                for k, v in methods.items():
+                    merged[k] = merged.get(k, 0) + v
+                self.solved_problems.append({"word": word, "how": how, "tries": (old or {}).get("tries", 0) + 1,
+                                             "methods": merged, "at": self.lived, "from": (old or {}).get("from", g.get("from"))})
+                self.open_problems.pop(word, None)
+                self._clog(f"💡 풀었다: '{word}' ({how}, {(old or {}).get('tries', 0) + 1}번째 시도)")
+            return
+        if g.get("from") not in self.PROBLEM_SOURCES:
+            return
+        rec = old or {"from": g.get("origin") or g.get("from"), "since": g.get("since"), "tries": 0, "methods": {}}
+        rec["tries"] += 1
+        for k, v in methods.items():
+            rec["methods"][k] = rec["methods"].get(k, 0) + v
+        rec["last"], rec["why"] = self.lived, how
+        self.open_problems[word] = rec
+        self._clog(f"📌 아직 못 풂: '{word}' ({rec['tries']}번 해 봄) — 잊지 않고 나중에 다른 방법으로")
+
+    def _pick_problem(self):
+        """할 일이 없을 때: 못 푼 것을 다시 꺼내거나(시간이 지난 것), 자꾸 마주친 모르는 것을 스스로 목표로 정한다."""
+        if (getattr(self, "current_goal", None) or {}).get("word"):
+            return
+        probs = getattr(self, "open_problems", None) or {}
+        due = [(p.get("last", 0), w) for w, p in probs.items() if self.lived - p.get("last", 0) >= REVISIT_GAP]
+        if due and random.random() < REVISIT_PROB:
+            _, w = min(due)
+            p = probs[w]
+            self.current_goal = {"word": w, "since": self.lived, "from": "retry", "origin": p.get("from"),
+                                 "tried": dict(p.get("methods") or {}), "methods": {}}
+            self._clog(f"🔁 다시 해 보기: '{w}' ({p.get('tries', 0) + 1}번째, 덜 해 본 방법부터)")
+            return
+        cur = getattr(self, "curiosity", None) or {}
+        read = getattr(self, "read_pages", {})
+        cands = [(n, w) for w, n in cur.items() if isinstance(n, (int, float)) and n >= SELF_GOAL_CURIOSITY
+                 and w not in read and w not in probs]
+        if cands and random.random() < SELF_GOAL_PROB:
+            _, w = max(cands)
+            self.current_goal = {"word": w, "since": self.lived, "from": "self", "methods": {}}
+            self._clog(f"🤔 스스로 알아내기로 함: '{w}' ({cur[w]}번 마주침)")
+
+    def _try_new_method(self, action):
+        """다시 해 보는 중이면, 전에 덜 해 본 방법(행동)을 먼저 고른다."""
+        g = getattr(self, "current_goal", None) or {}
+        if g.get("from") != "retry" or random.random() >= TRY_NEW_PROB:
+            return action
+        tried = dict(g.get("tried") or {})
+        for k, v in (g.get("methods") or {}).items():
+            tried[k] = tried.get(k, 0) + v
+        least = min(tried.get(a, 0) for a in ACTIONS)
+        options = [a for a in ACTIONS if tried.get(a, 0) == least]
+        return random.choice(options)
 
     def _after_computer_step(self, env, action):
         """한 걸음 뒤: 본 단어, 읽은 페이지, 들은 말, 사람의 부탁을 기억에 넣는다."""
@@ -1710,6 +1785,10 @@ class Baby:
             rec["asked"] = ans.get("asked")
             rec["understood"] = answered
             self._clog(f"👂 '{word}' 물어봄 — 들은 말: {str(rec['text'])[:40]}")
+            g = self.current_goal or {}
+            if (g.get("word") == word and g.get("from") in ("self", "retry") and answered
+                    and rec["text"] not in (None, "몰라", "응?")):
+                self._finish_goal(True, "물어서 들음")
         for info in getattr(env, "guard_events", None) or []:
             line = f"🛡 내려받은 파일 '{info.get('name')}': {info.get('verdict')}" + (f" ({info.get('why')})" if info.get("why") else "")
             self._clog(line)
@@ -1734,13 +1813,16 @@ class Baby:
         goal = (self.current_goal or {}).get("word")
         if goal:
             g = self.current_goal or {}
+            m = g.setdefault("methods", {})
+            m[action] = m.get(action, 0) + 1            # 이 목표에 어떤 방법을 써 봤나
             pend = getattr(self, "pending_utterance", None) or {}
             waiting_tone = bool(g.get("frame")) and pend.get("frame") == g.get("frame") and pend.get("word") == goal
             # 말로 받은 부탁은 사람 반응으로 끝난다(보여 줬다고 내가 생각해도, 사람이 좋아해야 끝)
             on_it = env.screen.title == goal or (env.screen.kind == "screen" and goal in (env.screen.title or ""))
             if not waiting_tone and (env.screen.kind in self._goal_kinds() or env.screen.kind == "screen") and on_it:
                 self._finish_goal(True, action)
-            elif tick - (self.current_goal.get("since") or tick) >= self.GOAL_PATIENCE:
+            elif tick - (self.current_goal.get("since") or tick) >= (
+                    SELF_PATIENCE if g.get("from") in ("self", "retry") else self.GOAL_PATIENCE):
                 self._finish_goal(False, "오래 못 찾음")
 
     def computer_request(self, word, source="human"):
@@ -1909,6 +1991,10 @@ class Baby:
                 "지금 찾는 것": (self.current_goal or {}).get("word"),
                 "부탁 기록": list(self.goal_history[-10:]),
                 "사람에게 물어본 것(대답 기다림)": self.questions_for_person(),
+                "풀지 못한 것(잊지 않음)": sorted(({"말": w, "해 본 횟수": p.get("tries"), "써 본 방법": p.get("methods"),
+                                              "처음": p.get("from")} for w, p in (getattr(self, "open_problems", None) or {}).items()),
+                                             key=lambda r: -(r["해 본 횟수"] or 0))[:10],
+                "푼 것": list((getattr(self, "solved_problems", None) or [])[-10:]),
                 "최근 한 일": list(self.computer_log[-15:]),
             }
 
@@ -2148,6 +2234,8 @@ class Baby:
         computer = w is not self.world
         goal_steps = None
         if computer:
+            # 할 일이 없으면 못 푼 것을 다시 꺼내거나, 자꾸 마주친 모르는 것을 스스로 목표로 정한다
+            self._pick_problem()
             # 주의: 보이는 것 중 가장 궁금한 단어. 부탁받은 게 있으면 그걸 계속 마음에 둔다.
             self._computer_focus(w)
         # Nothing is learned between here and world.step: reuse identical
@@ -2162,6 +2250,10 @@ class Baby:
                 elif self._sees_what_it_seeks(w) and random.random() < REACH_PROB:
                     # 찾던 게 눈앞에 보이면 손을 뻗는다(누른다) — 타고난 끌림. 가끔은 다른 것도 해 본다.
                     action, planned_steps, plan_origin = "follow", [], "unplanned"
+                else:
+                    new = self._try_new_method(action)
+                    if new != action:
+                        action, planned_steps, plan_origin = new, [], "unplanned"
             forecast = self.experience_forecasts()[action]
         finally:
             self._frozen_choice = None
@@ -4256,7 +4348,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
