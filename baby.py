@@ -671,6 +671,9 @@ class Baby:
         self.goal_history=[]      # 부탁 기록 [{word, since, done, steps, found}]
         self.open_problems={}     # 풀지 못한 것(포기하지 않고 남김) {단어: {from, since, tries, methods, last, why}}
         self.solved_problems=[]   # 푼 것 [{word, how, tries, methods, at}]
+        self.method_state={}      # 예시를 보고 배운 방법·수수께끼(method_learning.MethodLearner)
+        self.concept_state={}     # 묶어서 생각한 무리(concepts.ConceptMemory)
+        self.hypothesis_state={}  # 세운 가설과 확인한 것(hypotheses.HypothesisBook)
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
@@ -1644,6 +1647,14 @@ class Baby:
         if not g.get("word"):
             return
         self._keep_problem(g, found, how)
+        if g.get("from") == "hypothesis" and g.get("hypothesis"):
+            # 가설을 확인하러 갔던 길: 써 본 방법을 가설에 남겨, 다음에는 덜 해 본 방법부터
+            h = self._hypotheses().items.get(g["hypothesis"])
+            if h is not None:
+                hm = h.setdefault("methods", {})
+                for k, v in (g.get("methods") or {}).items():
+                    hm[k] = hm.get(k, 0) + v
+                h["trips"] = h.get("trips", 0) + 1
         self.goal_history.append({"word": g["word"], "since": g.get("since"), "done": self.lived,
                                   "steps": self.lived - (g.get("since") or self.lived),
                                   "found": found, "how": how, "from": g.get("from")})
@@ -1699,6 +1710,13 @@ class Baby:
                                  "tried": dict(p.get("methods") or {}), "methods": {}}
             self._clog(f"🔁 다시 해 보기: '{w}' ({p.get('tries', 0) + 1}번째, 덜 해 본 방법부터)")
             return
+        if random.random() < self.HYPO_TEST_PROB:
+            h = self._hypotheses().to_test(getattr(self, "read_pages", {}))
+            if h is not None:
+                self.current_goal = {"word": h["about"], "since": self.lived, "from": "hypothesis",
+                                     "hypothesis": h["id"], "methods": {}, "tried": dict(h.get("methods") or {})}
+                self._clog(f"🔬 확인하러 감: {h['claim']}")
+                return
         cur = getattr(self, "curiosity", None) or {}
         read = getattr(self, "read_pages", {})
         cands = [(n, w) for w, n in cur.items() if isinstance(n, (int, float)) and n >= SELF_GOAL_CURIOSITY
@@ -1711,7 +1729,7 @@ class Baby:
     def _try_new_method(self, action):
         """다시 해 보는 중이면, 전에 덜 해 본 방법(행동)을 먼저 고른다."""
         g = getattr(self, "current_goal", None) or {}
-        if g.get("from") != "retry" or random.random() >= TRY_NEW_PROB:
+        if g.get("from") not in ("retry", "hypothesis") or random.random() >= TRY_NEW_PROB:
             return action
         tried = dict(g.get("tried") or {})
         for k, v in (g.get("methods") or {}).items():
@@ -1719,6 +1737,125 @@ class Baby:
         least = min(tried.get(a, 0) for a in ACTIONS)
         options = [a for a in ACTIONS if tried.get(a, 0) == least]
         return random.choice(options)
+
+    PUZZLE_WORK_PROB = 0.2   # 걸음마다 이 확률로 남겨 둔 수수께끼를 조금씩 풀어 본다(잊지 않고 끈질기게)
+    PUZZLE_BUDGET = 8        # 한 번에 써 보는 방법 수
+
+    def _methods(self):
+        ml_ = getattr(self, "_mlearner", None)
+        if ml_ is None:
+            import method_learning
+            ml_ = method_learning.MethodLearner()
+            ml_.restore(getattr(self, "method_state", None) or {})
+            self._mlearner = ml_
+        return ml_
+
+    def _learn_methods_from(self, text, where, tick):
+        """읽은 글: 예시(A → B)에서 방법을 배우고, 말 같지 않은 글은 수수께끼로 남긴다."""
+        try:
+            events = self._methods().observe(text, where, tick)
+        except Exception as e:
+            self._clog(f"⚠ 방법 배우기 중 오류: {type(e).__name__}")
+            return
+        for kind, what in events:
+            if kind == "learned":
+                t = self._mlearner.tools.get(what) or {}
+                self._clog(f"🧩 방법 배움: {what} ({t.get('steps')}) — '{where}'의 예시를 보고")
+            elif kind == "puzzle":
+                self._clog(f"❔ 이상한 글을 봄: '{what[:30]}' — 수수께끼로 남김")
+
+    def _work_on_puzzles(self, tick):
+        ml_ = self._methods()
+        if not ml_.puzzles or random.random() >= self.PUZZLE_WORK_PROB:
+            return None
+        r = ml_.work(self.PUZZLE_BUDGET, tick)
+        if r and r.get("solved"):
+            self._clog(f"💡 수수께끼 풂: '{r['text'][:24]}' → '{r['answer'][:30]}' ({r['how']}, {r['tries']}번째 시도)")
+        return r
+
+    CONCEPT_REBUILD = 5      # 새로 읽은 페이지가 이만큼 쌓이면 다시 묶어 본다
+    HYPO_TEST_PROB = 0.05    # 할 일이 없을 때 이 확률로 가설을 확인하러 간다
+    HYPO_PER_REBUILD = 5     # 다시 묶을 때 새로 세우는 구성원 가설 수
+
+    def _concepts(self):
+        c = getattr(self, "_concept_mem", None)
+        if c is None:
+            import concepts
+            c = concepts.ConceptMemory()
+            st = getattr(self, "concept_state", None) or {}
+            c.restore(st)
+            self._concept_pages = st.get("pages_since", 0)
+            self._concept_mem = c
+        return c
+
+    def _hypotheses(self):
+        h = getattr(self, "_hypo_book", None)
+        if h is None:
+            import hypotheses
+            h = hypotheses.HypothesisBook()
+            h.restore(getattr(self, "hypothesis_state", None) or {})
+            self._hypo_book = h
+        return h
+
+    def _group_view(self, word):
+        c = self._concepts()
+        gid, g = c.group_of(word)
+        if gid:
+            return {"무리": gid, "이름 후보": g.get("name"), "같이 가진 것": g.get("shared")[:5], "같은 무리": g["members"][:8]}
+        gid, score = c.guess(word)
+        if gid:
+            return {"짐작(확인 안 함)": gid, "이름 후보": c.label(gid), "닮은 정도": score}
+        return None
+
+    def _think_in_groups(self, title, text, tick):
+        """처음 읽은 글: 쓰임·설명을 세고, 걸린 가설을 확인하고, 쌓이면 다시 묶어 새 가설을 세운다."""
+        try:
+            morph, _ = self._language()
+            c, hb = self._concepts(), self._hypotheses()
+            segs = morph.segments(text)
+            for sent in re.split(r"[.!?]\s*", text):
+                if sent.strip():
+                    c.observe_sentence(morph.segments(sent))
+            c.observe_description(title, segs)
+            for h in hb.check(title, segs, c, "읽어서", tick):
+                self._clog(f"🔬 가설 확인: {h['claim']} → {h['status']} (읽어서)")
+            self._concept_pages = getattr(self, "_concept_pages", 0) + 1
+            if self._concept_pages >= self.CONCEPT_REBUILD:
+                self._concept_pages = 0
+                self._regroup(tick)
+        except Exception as e:
+            self._clog(f"⚠ 묶어 생각하기 중 오류: {type(e).__name__}: {e}")
+
+    def _regroup(self, tick):
+        c, hb = self._concepts(), self._hypotheses()
+        groups = c.rebuild()
+        for gid, g in groups.items():
+            if len(g["members"]) >= 3 and g.get("shared"):
+                h = hb.propose_shared(gid, c.label(gid), g["shared"][0], g["members"], tick)
+                if h:
+                    self._clog(f"💭 가설: {h['claim']}")
+        read = getattr(self, "read_pages", {})
+        cur = getattr(self, "curiosity", {}) or {}
+        made = 0
+        for w, _n in sorted(cur.items(), key=lambda x: -(x[1] if isinstance(x[1], (int, float)) else 0)):
+            if made >= self.HYPO_PER_REBUILD:
+                break
+            if w in read or w in c.member_of:
+                continue
+            gid, score = c.guess(w)
+            if gid:
+                h = hb.propose_member(w, gid, c.label(gid), score, tick)
+                if h:
+                    made += 1
+                    self._clog(f"💭 가설: {h['claim']} — {h['why']}")
+
+    def _hear_for_hypotheses(self, word, text, tick):
+        """사람에게 들은 말로도 가설을 확인한다."""
+        if not text or text in ("몰라", "응?"):
+            return
+        morph, _ = self._language()
+        for h in self._hypotheses().check(word, morph.segments(text), self._concepts(), "물어서", tick):
+            self._clog(f"🔬 가설 확인: {h['claim']} → {h['status']} (물어서)")
 
     def _after_computer_step(self, env, action):
         """한 걸음 뒤: 본 단어, 읽은 페이지, 들은 말, 사람의 부탁을 기억에 넣는다."""
@@ -1765,6 +1902,8 @@ class Baby:
                 # 뜻은 패턴으로 뽑지 않고, 읽은 말들이 어떻게 함께 나오는지로 배운다
                 self._semantic.remember_text(title, text)
                 self._semantic.observe_page(title, morph.segments(text))
+                self._learn_methods_from(text, title, tick)
+                self._think_in_groups(title, text, tick)
                 self.curiosity.pop(title, None)
                 self.explored.add(title)
                 if read["kind"] == "page":
@@ -1799,6 +1938,8 @@ class Baby:
             rec["understood"] = answered
             if ans.get("recast"):
                 self._hear_recast(ans["recast"], word)
+            if answered:
+                self._hear_for_hypotheses(word, rec["text"], tick)
             self._clog(f"👂 '{word}' 물어봄 — 들은 말: {str(rec['text'])[:40]}")
             g = self.current_goal or {}
             if (g.get("word") == word and g.get("from") in ("self", "retry") and answered
@@ -1825,6 +1966,7 @@ class Baby:
             f.update(pend["frame"], pend["option"], False, tick)
             self._clog(f"⌛ '{pend['text']}' — 반응 없음 ({self._OPT_KO[pend['option']]})")
             self.pending_utterance = {}
+        self._work_on_puzzles(tick)
         goal = (self.current_goal or {}).get("word")
         if goal:
             g = self.current_goal or {}
@@ -1837,7 +1979,7 @@ class Baby:
             if not waiting_tone and (env.screen.kind in self._goal_kinds() or env.screen.kind == "screen") and on_it:
                 self._finish_goal(True, action)
             elif tick - (self.current_goal.get("since") or tick) >= (
-                    SELF_PATIENCE if g.get("from") in ("self", "retry") else self.GOAL_PATIENCE):
+                    SELF_PATIENCE if g.get("from") in ("self", "retry", "hypothesis") else self.GOAL_PATIENCE):
                 self._finish_goal(False, "오래 못 찾음")
 
     def computer_request(self, word, source="human"):
@@ -2010,6 +2152,9 @@ class Baby:
                                               "처음": p.get("from")} for w, p in (getattr(self, "open_problems", None) or {}).items()),
                                              key=lambda r: -(r["해 본 횟수"] or 0))[:10],
                 "푼 것": list((getattr(self, "solved_problems", None) or [])[-10:]),
+                "예시를 보고 배운 방법": self._methods().view(),
+                "묶어 생각한 것": self._concepts().view(),
+                "가설": self._hypotheses().view(),
                 "최근 한 일": list(self.computer_log[-15:]),
             }
 
@@ -2033,6 +2178,8 @@ class Baby:
                 "넓은 말 후보": self._semantic.broader(word),
                 "비슷한 말": self._semantic.similar(word),
                 "생김새가 비슷한 말": self.looks_like(word),
+                "묶음": self._group_view(word),
+                "가설": [{"가설": h["claim"], "상태": h["status"]} for h in self._hypotheses().about(word)],
                 "들은 말": [a["text"] for a in heard[-3:]],
                 "들은 말이 읽은 것과 맞음": [a.get("matches_reading") for a in heard[-3:]],
                 "기억 속 순간": len(self.recall(word, limit=1000))}
@@ -4377,7 +4524,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
@@ -4424,6 +4571,14 @@ class Baby:
         env = getattr(self, "_env", None)
         if env is not None:
             self.computer_env_state = {"kind": getattr(env.source, "kind", None), "state": env.snapshot()}
+        ml_ = getattr(self, "_mlearner", None)
+        if ml_ is not None:
+            self.method_state = ml_.snapshot()
+        if getattr(self, "_concept_mem", None) is not None:
+            self.concept_state = self._concept_mem.snapshot()
+            self.concept_state["pages_since"] = getattr(self, "_concept_pages", 0)
+        if getattr(self, "_hypo_book", None) is not None:
+            self.hypothesis_state = self._hypo_book.snapshot()
         lang = getattr(self, "_lang", None)
         if lang is not None:
             self.language_state = {"morph": lang[0].snapshot(), "frames": lang[1].snapshot(),
@@ -4817,6 +4972,9 @@ class Baby:
             if not isinstance(getattr(self,_nm,None), list): setattr(self,_nm,[])
         self._env = None    # 컴퓨터 세상은 저장된 상태(computer_env_state)로 다음 걸음에 다시 만든다
         self._lang = None   # 말 배운 것은 language_state에서 다시 만든다
+        self._mlearner = None   # 배운 방법·수수께끼는 method_state에서 다시 만든다
+        self._concept_mem = None
+        self._hypo_book = None
         self._speech = None
         self._semantic = None
         ledger_path = d.get("event_ledger_path")
