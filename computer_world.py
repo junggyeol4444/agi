@@ -23,7 +23,7 @@
 import random
 import re
 
-ACTIONS = ["read", "follow", "back", "search", "ask", "wait", "run"]
+ACTIONS = ["read", "follow", "back", "search", "ask", "wait", "run", "home"]
 CHUNK = 4            # 한 번에 보이는 단어 수
 HOME_LINKS = 8       # 시작 화면에 보이는 링크 수
 MAX_RESULTS = 6
@@ -574,6 +574,12 @@ class ComputerWorld:
             if pick is not None:
                 self.history.append(s)
                 self.screen = self._open(pick)
+                effect = "new"
+        elif action == "home":
+            # 컴퓨터는 언제든 처음 화면(바탕화면)으로 갈 수 있다. 거기에 '내파일'이 있다.
+            if s.kind != "home":
+                self.history.append(s)
+                self.screen = self._home()
                 effect = "new"
         elif action == "back":
             if self.history:

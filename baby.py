@@ -1439,12 +1439,18 @@ class Baby:
         read = getattr(self, "read_pages", {})
         seen = getattr(self, "grounding", {})
         heard = getattr(self, "heard_answers", {})
+        morph = self._language()[0]
         def interest(word):
-            # 궁금함 + 누를 수 있음 + 새로움. 많이 읽었거나, 물어도 '몰라'만 들은 건 덜 궁금하다.
+            # 궁금함 + 누를 수 있음 + 새로움. 많이 읽었거나, 물어도 '몰라'만 들었거나
+            # 못 알아들었다는 반응만 받은 건 덜 궁금하다.
             link = 1.0 if env.screen.resolve(word) else 0.0
-            novelty = 1.0 / (1.0 + seen.get(word, {}).get("글자로만", 0))
-            dead_ends = sum(1 for a in heard.get(word, []) if a.get("text") == "몰라")
-            return (cur.get(word, 0) + link + novelty) / ((1.0 + read.get(word, {}).get("times", 0)) * (1.0 + dead_ends))
+            # 본 횟수는 내가 단어를 나눈 대로 센다(본 것과 같은 이름으로 봐야 새로움이 줄어든다)
+            key = word if word in seen else morph.split(word)[0]
+            novelty = 1.0 / (1.0 + seen.get(key, {}).get("글자로만", 0))
+            dead_ends = sum(1 for a in heard.get(word, [])
+                            if a.get("text") == "몰라" or a.get("understood") is False)
+            opened = read.get(word, {}).get("times", 0) + seen.get(word, {}).get("열어봄", 0)
+            return (cur.get(word, 0) + link + novelty) / ((1.0 + opened) * (1.0 + dead_ends))
         return interest
 
     def _computer_focus(self, env):
@@ -1524,6 +1530,11 @@ class Baby:
             g["글자로만"] = g.get("글자로만", 0) + 1
             if (env.screen.resolve(token) or word in vocab) and word not in self.read_pages:
                 self._wonder(word)
+        if env.screen.kind == "folder" and env.last_effect == "new" and env.screen.title:
+            # 폴더를 열어 봤다: 안에 뭐가 있는지 봤으니 그만큼 덜 궁금하다(읽은 것처럼)
+            g = self.grounding.setdefault(env.screen.title, {"본적": 0, "들은적": 0, "글자로만": 0, "기분합": 0.0, "기분n": 0})
+            g["열어봄"] = g.get("열어봄", 0) + 1
+            self.curiosity.pop(env.screen.title, None)
         read = env.last_read
         if read and read["kind"] in ("page", "file", "output") and read.get("first_chunk"):
             title, text = read["title"], read.get("text") or ""
@@ -1568,6 +1579,7 @@ class Baby:
             answered = bool(ans.get("understood"))
             self._language()[1].learn_ask(getattr(self, "_asked_frame", None), answered)
             rec["asked"] = ans.get("asked")
+            rec["understood"] = answered
             self._clog(f"👂 '{word}' 물어봄 — 들은 말: {str(rec['text'])[:40]}")
         ev = env.last_event
         if ev:

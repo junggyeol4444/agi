@@ -64,7 +64,10 @@ with tempfile.TemporaryDirectory() as td:
           "outcomes", dict(outcomes), "goals", len(b.goal_history), flush=True)
     assert b.curiosity or b.explored, "curiosity never started on its own"
     assert len(b.read_pages) >= 3, "did not read pages on its own"
-    assert all(p.get("source", "").startswith("sim:") for p in b.read_pages.values())
+    assert all(p.get("source", "").startswith(("sim:", "file:", "run:")) for p in b.read_pages.values())
+    assert any(p["source"].startswith("file:") for p in b.read_pages.values()), "never opened a file on its own"
+    homes = sum(1 for e in eps if e.get("action") == "home")
+    print("went home", homes, "files read", sum(1 for p in b.read_pages.values() if p["source"].startswith("file:")), flush=True)
     assert outcomes["failed"] and (outcomes["pending"] or outcomes["completed"])
     assert "unobserved" not in outcomes
 
