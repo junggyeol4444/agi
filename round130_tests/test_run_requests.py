@@ -4,6 +4,7 @@
   3. 찾기 결과 화면 제목이 찾는 말이어도 '이미 열었다'로 착각하지 않고 손을 뻗는다.
   4. 찾는 걸 물어봐도 두 번 넘게 소용없으면 더 묻지 않고 직접 찾는다.
   5. 실행 결과를 보여 줘야 하는 부탁이면, 열어 놓은 프로그램을 실행한다 → 사람이 좋아한다.
+  6. 말 속에 내가 아는 '것'의 이름이 있으면 그게 말하려는 것이다('나무에 대해 말해줘' → '나무', '대해'가 아님).
 """
 import pathlib
 import random
@@ -61,6 +62,12 @@ def main():
                 break
         results.append(check("실행 결과를 보여 줘야 하는 부탁이면 연 프로그램을 실행함", good
                              and any("😊" in line or "찾음" in line for line in b.computer_log[-4:])))
+
+    import language_learning as ll
+    fl2 = ll.FrameLearner(random.Random(2))
+    segs = ["나무", "~에", "대해", "말해줘"]
+    results.append(check("아는 '것'의 이름을 말하려는 것으로 봄", fl2.content_word(segs, {"나무", "대해"}, {"나무", "사과"}) == "나무"
+                         and fl2.content_word(segs, {"대해"}, None) == "대해"))
 
     print(f"{sum(results)}/{len(results)} 통과")
     return 0 if all(results) else 1

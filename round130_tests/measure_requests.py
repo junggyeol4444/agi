@@ -26,7 +26,7 @@ seed, steps = int(sys.argv[1]), int(sys.argv[2])
 baby.MEMORY_FILE = str(pathlib.Path("memory.json").resolve())
 baby.set_setting("world", "computer")
 random.seed(seed)
-got, done, how = Counter(), Counter(), Counter()
+got, done, how, qhow = Counter(), Counter(), Counter(), Counter()
 orig = cw.SimPerson.maybe_talk
 def maybe_talk(self, screen):
     before = dict(self.pending) if self.pending else None
@@ -40,11 +40,16 @@ def maybe_talk(self, screen):
             done[it] += 1
         if it == "run_request":
             how["해냄" if good else ("말로 대답해서 끝" if before["age"] <= 2 else "기다리다 끝")] += 1
+        if it == "question":
+            kind = (r or {}).get("type")
+            qhow["맞게 대답" if good else ("몰라 → 알려 줌" if kind == "teach" else
+                  ("틀리게 대답" if before["age"] < self.QUESTION_PATIENCE - 1 and kind == "tone" else "대답 안 함"))] += 1
     return r
 cw.SimPerson.maybe_talk = maybe_talk
 b = baby.Baby()
 b.live(steps)
-print(json.dumps({"seed": seed, "got": got, "done": done, "run_how": how}, ensure_ascii=False))
+print(json.dumps({"seed": seed, "got": got, "done": done, "run_how": how, "question_how": qhow,
+                  "read_pages": len(b.read_pages)}, ensure_ascii=False))
 '''
 
 

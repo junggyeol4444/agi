@@ -2609,7 +2609,9 @@ class Baby:
         # 부탁·질문 말투는 말 틀로 배운다. 무엇을 설명하는 말(문장 짓기)은 읽은 글·들은 설명에서만.
         # 받침 소리 뒤 끝부분은 어디서 들었든 같은 소리 규칙이라 사람 말에서도 배운다.
         self._speech.observe_sounds(segs)
-        word = f.content_word(segs, self._known_words())
+        env_ = env if env is not None else getattr(self, "_env", None)
+        things = set(getattr(self, "read_pages", {}) or {}) | set(getattr(getattr(env_, "source", None), "vocab", ()) or ())
+        word = f.content_word(segs, self._known_words(), things)
         if word is None:
             return {"say": "…", "source": "못 알아들음", "mind": "말 조각이 없음"}
         frame = f.frame_of(segs, word)

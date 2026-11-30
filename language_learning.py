@@ -116,10 +116,16 @@ class FrameLearner:
         self.not_targets = defaultdict(Counter)   # 틀 -> 보여 줬는데 '아니'였던 화면 종류
 
     # 내용어: 사람 말에서 드물게 나오는 조각(자주 나오는 건 '찾아줘' 같은 기능 조각)
-    def content_word(self, segs, known):
+    def content_word(self, segs, known, things=None):
         cands = [s for s in segs if not s.startswith("~")]
         if not cands:
             return None
+        if things:
+            # 말 속에 내가 아는 '것'(읽었거나 세상에 있는 이름)이 있으면 그게 말하려는 것이다
+            # ('나무에 대해 말해줘' → '대해'가 아니라 '나무')
+            named = [s for s in cands if s in things]
+            if named:
+                cands = named
         def score(s):
             return ((2.0 if s in known else 1.0) / (1.0 + self.heard.get(s, 0)), -cands.index(s))
         return max(cands, key=score)
