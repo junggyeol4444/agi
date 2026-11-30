@@ -46,8 +46,8 @@ echo [2/4] Preparing pip...
 python -m pip install --upgrade pip >nul 2>&1
 
 REM --- 3) Packages ---
-echo [3/4] Installing packages (Pillow numpy kollocate playwright pytesseract)...
-python -m pip install Pillow numpy kollocate playwright pytesseract
+echo [3/4] Installing packages (Pillow numpy kollocate playwright pytesseract pyautogui pyperclip)...
+python -m pip install Pillow numpy kollocate playwright pytesseract pyautogui pyperclip
 if errorlevel 1 (
   echo [!] Package install failed. Check internet and run again.
   pause & exit /b
@@ -60,7 +60,7 @@ mkdir "%PLAYWRIGHT_BROWSERS_PATH%" 2>nul
 python -m playwright install chromium
 
 echo.
-echo [+] Optional: for "see like human" (OCR), install Tesseract:
+echo [+] Real screen (screen_world.py) and "see like human" need Tesseract OCR:
 echo     https://github.com/UB-Mannheim/tesseract/wiki  (include Korean)
 echo     Then set SEE_LIKE_HUMAN = True in config.py
 echo.
