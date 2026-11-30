@@ -109,6 +109,7 @@ LIGHT=["dark","dim","bright"]; SOUND=["quiet","soft","loud"]
 ACTIONS=["gaze","reach","still","cry"]   # 본다 / 뻗는다 / 가만히 / 운다
 LEGACY_ACTIONS=list(ACTIONS)
 IMAGINE_TOP=3   # 컴퓨터 세상에서 행동 하나당 떠올리는 결과 수
+PROSPECT_MASS=0.9   # 컴퓨터 세상: '해 보면 새로울까'를 볼 때 떠올리는 결과(가능성 합이 이만큼 될 때까지)
 RECENT_EPISODES=300   # 저장 파일에 같이 두는 최근 경험 수(평생 기억은 장부에 전부)
 # 관측 형식 번호. 세상이 바뀌면 번호도 바뀌어 옛 경험과 섞이지 않는다.
 OBS_SCHEMA=3
@@ -1203,12 +1204,23 @@ class Baby:
         result = {a: 0.0 for a in ACTIONS}
         cache = {}
         for action, forecast in forecasts.items():
-            for alternative in forecast["alternatives"]:
+            alternatives = forecast["alternatives"]
+            scale = 1.0
+            if OBS_SCHEMA == 4 and alternatives:
+                # 컴퓨터 세상: 가능성 대부분(PROSPECT_MASS)을 차지하는 결과만 떠올린다(아주 드문 것은 안 떠올림)
+                picked, mass = [], 0.0
+                for alt in sorted(alternatives, key=lambda x: -x["weight"]):
+                    picked.append(alt)
+                    mass += alt["weight"]
+                    if mass >= PROSPECT_MASS:
+                        break
+                alternatives, scale = picked, (1.0 / mass if mass else 1.0)
+            for alternative in alternatives:
                 key = tuple(sorted(set(alternative["signal"])))
                 if key not in cache:
                     future = self.exploration_weights(key)
                     cache[key] = sum(future[a] for a in ACTIONS) / len(ACTIONS)
-                result[action] += alternative["weight"] * cache[key]
+                result[action] += alternative["weight"] * scale * cache[key]
         return result
 
     def choose_action(self):
