@@ -55,7 +55,7 @@ if errorlevel 1 (
   pause & exit /b
 )
 echo [3/4] Installing pinned packages...
-python -m pip install Pillow==12.3.0 numpy==2.5.3 kollocate==0.0.2 playwright==1.63.0 pytesseract==0.3.13 pyautogui==0.9.54 pyperclip==1.11.0
+python -m pip install Pillow==12.3.0 numpy==2.5.3 kollocate==0.0.2 playwright==1.63.0 pytesseract==0.3.13 pyautogui==0.9.54 pyperclip==1.11.0 pynput==1.8.2
 if errorlevel 1 (
   echo [!] Package install failed. Check internet and run again.
   pause & exit /b

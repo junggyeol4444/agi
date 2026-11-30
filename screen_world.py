@@ -19,9 +19,19 @@
   run    마음에 둔 글자를 더블클릭(열기·실행)
   home   바탕화면(Win+D)
 
+인터넷도 사람처럼(2026-11-30 사용자 요청: "인간은 그렇게(HTML로) 보지 않아"):
+  - 브라우저 창을 띄워(윈도우 키 → 브라우저 이름 → Enter) 화면에 뜬 글자를 눈처럼 읽는다.
+  - 링크인지는 마우스를 올려 손가락 모양이 되는지로 안다(사람이 보는 것과 같이). 누르고, 휠로 내린다.
+  - 주소는 주소창에 쳐서 간다(Ctrl+L → 주소 → Enter). 지금 주소는 화면 위쪽 주소창 글자로 읽는다.
+  - 검색은 검색 페이지 주소를 주소창에 쳐서(config.WEB_SEARCH_PAGES 앞의 것), 없으면 지금 페이지에서 찾기(Ctrl+F).
+  - robots.txt는 보지 않는다(사용자가 빼라고 함, 2026-11-30). 캡차는 그대로 통과하지 않는다.
+  - 사람이 하는 걸 보고 배우기(person_watch.py)는 엔진이 watcher를 붙이면 걸음마다 받아 둔다.
+
 실제 PC에 필요한 것: Pillow(화면 찍기), pytesseract + Tesseract-OCR(한국어 kor 데이터),
 pyautogui(마우스·키보드), pyperclip(한글 입력). 윈도우 기준. 여기(개발 환경)에서는 가짜 장치로만 시험한다.
 """
+import re
+import urllib.parse
 import time
 
 from computer_world import ComputerWorld, Screen, CHUNK
@@ -30,6 +40,9 @@ HUMAN_ACTIVE_SECONDS = 30      # 이 안에 사람 입력이 있었으면 '사�
 PERMISSION_WAIT_SECONDS = 600  # 물어보고 이만큼(10분) 대답이 없으면 그냥 쓴다
 CAPTCHA_MARKS = ("captcha", "recaptcha", "로봇이 아닙니다", "i'm not a robot", "자동입력 방지", "보안문자", "자동 입력 방지")
 CONTROL_ACTIONS = ("read", "follow", "back", "search", "run", "home")
+BROWSER_TITLES = ("chrome", "edge", "whale", "firefox", "opera", "brave", "웨일", "크롬", "엣지")
+_URLISH = re.compile(r"^(https?://)?([\w-]+\.)+[a-z가-힣]{2,}(:\d+)?(/\S*)?$", re.I)
+ADDRESS_BAND = 0.15            # 화면 위쪽 이만큼 안에서 주소창 글자를 찾는다
 
 
 class ScreenIO:
@@ -57,9 +70,9 @@ class ScreenIO:
     def now(self):
         return time.time()
 
-    def capture(self):
+    def capture(self, bbox=None):
         from PIL import ImageGrab
-        return ImageGrab.grab()
+        return ImageGrab.grab(bbox=bbox)
 
     def read_text(self, image):
         """화면 글자: [(글자, x, y, w, h)] 읽는 순서대로."""
@@ -103,7 +116,31 @@ class ScreenIO:
         except Exception:
             return None
 
+    def cursor_is_hand(self):
+        """지금 마우스 모양이 손가락(링크 위)인가 — 사람이 링크를 알아보는 것과 같은 신호(윈도우)."""
+        try:
+            import ctypes
+
+            class POINT(ctypes.Structure):
+                _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+            class CURSORINFO(ctypes.Structure):
+                _fields_ = [("cbSize", ctypes.c_uint), ("flags", ctypes.c_uint),
+                            ("hCursor", ctypes.c_void_p), ("ptScreenPos", POINT)]
+            info = CURSORINFO()
+            info.cbSize = ctypes.sizeof(info)
+            if not ctypes.windll.user32.GetCursorInfo(ctypes.byref(info)):
+                return None
+            hand = ctypes.windll.user32.LoadCursorW(None, 32649)     # IDC_HAND
+            return bool(info.hCursor) and info.hCursor == hand
+        except Exception:
+            return None
+
     # 손
+    def move(self, x, y):
+        import pyautogui
+        pyautogui.moveTo(x, y, duration=0.05)
+
     def click(self, x, y, double=False):
         import pyautogui
         (pyautogui.doubleClick if double else pyautogui.click)(x, y)
@@ -167,8 +204,14 @@ class ScreenWorld(ComputerWorld):
         self.action_log = []           # 한 모든 조작(시각, 행동, 내용)
         self._own_input_at = 0.0       # 아기가 마지막으로 입력한 시각(사람 입력과 구별)
         self._boxes = {}
+        self._words_at = []            # [(글자, x, y, w, h)] 지금 화면
+        self._screen_h = None
         self.guard = None              # 내려받은 파일 확인(download_guard.DownloadGuard), 엔진이 붙인다
         self.guard_events = []
+        self.link_seen = {}            # 페이지(주소·창) -> {글자: 손가락 모양이었나}
+        self.search_pages = []         # 브라우저 검색 주소 틀("...{q}...")
+        self.watcher = None            # 사람이 하는 걸 보기(person_watch.PersonWatcher), 엔진이 붙인다
+        self.person_steps = []         # 이번 걸음 사이에 사람이 한 것
         super().__init__(ScreenSource(), person=person, seed=seed, files=None)
 
     # 보기
@@ -179,21 +222,101 @@ class ScreenWorld(ComputerWorld):
             title = self.io.active_title()
         except Exception as e:
             return Screen("error", "화면", ["화면"], (), source=f"screen-error:{type(e).__name__}")
+        size = getattr(img, "size", None)
+        self._screen_h = size[1] if size else (max((y + h for _, _, y, _, h in words), default=0) or None)
         names, boxes = [], {}
         for t, x, y, w, h in words:
             names.append(t)
             boxes.setdefault(t, (x + w // 2, y + h // 2))
         self._boxes = boxes
+        self._words_at = list(words)
         low = " ".join(names).lower()
         self.blocked = "captcha" if any(m in low for m in CAPTCHA_MARKS) else None
-        return Screen("screen", title, names, set(names), source=f"screen:{title}",
+        url = self._url_from(words, title)
+        links = set(names)
+        if self._is_browser(title):
+            # 브라우저: 링크는 손가락 모양을 본 글자만(처음엔 모름). 주소창 글자는 읽을 글에서 뺀다.
+            names = [t for t, x, y, w, h in words if not self._in_address_band(y)] or [title]
+            known = self.link_seen.get(url or title, {})
+            links = {w for w, hand in known.items() if hand}
+        return Screen("screen", title, names, links, source=(url or f"screen:{title}"),
                       text=" ".join(names))
 
     def _home(self):
         return self._look()
 
+    # 브라우저
+    @staticmethod
+    def _is_browser(title):
+        low = (title or "").lower()
+        return any(b in low for b in BROWSER_TITLES)
+
+    def _in_address_band(self, y):
+        return bool(self._screen_h) and y < self._screen_h * ADDRESS_BAND
+
+    def _url_from(self, words, title):
+        """주소창 글자(화면 위쪽)에서 지금 주소를 읽는다. 사람이 주소창을 보는 것과 같다."""
+        if not self._is_browser(title):
+            return None
+        for t, x, y, w, h in words:
+            if self._in_address_band(y) and _URLISH.match(t.strip()):
+                u = t.strip()
+                return u if u.lower().startswith(("http://", "https://")) else "https://" + u
+        return None
+
+    def page_url(self):
+        return self._url_from(self._words_at, self.screen.title if getattr(self, "screen", None) else None)
+
+    def _hover_links(self):
+        """보이는 글자 위에 마우스를 올려 손가락 모양이 되는지 본다 → 링크인지 안다."""
+        s = self.screen
+        if not self._is_browser(s.title) or not hasattr(self.io, "cursor_is_hand") or not hasattr(self.io, "move"):
+            return
+        key = self.page_url() or s.title
+        known = self.link_seen.setdefault(key, {})
+        for w in s.visible():
+            if w in known or w not in self._boxes:
+                continue
+            if not self._do("move", self.io.move, *self._boxes[w]):
+                return
+            self.io.sleep(0.05)
+            hand = self.io.cursor_is_hand()
+            if hand is None:
+                return
+            known[w] = bool(hand)
+        if len(self.link_seen) > 500:
+            for k in list(self.link_seen)[:100]:
+                self.link_seen.pop(k, None)
+        s.links = {w for w, hand in known.items() if hand}
+
+    def _go_url(self, url):
+        """주소창에 주소를 쳐서 간다."""
+        if not self._do("ctrl+l", self.io.hotkey, "ctrl", "l"):
+            return False
+        self.io.sleep(0.3)
+        self._do("type", self.io.type_text, url)
+        self._do("enter", self.io.press, "enter")
+        self.io.sleep(1.5)
+        return True
+
+    def _web_search(self, query):
+        """브라우저 검색: 검색 페이지 주소를 쳐서. 없으면 이 페이지에서 찾기(Ctrl+F)."""
+        q = urllib.parse.quote(str(query))
+        for tpl in self.search_pages:
+            return self._go_url(tpl.replace("{q}", q))
+        if self._do("ctrl+f", self.io.hotkey, "ctrl", "f"):
+            self.io.sleep(0.3)
+            self._do("type", self.io.type_text, str(query))
+            self._do("enter", self.io.press, "enter")
+            self.io.sleep(0.4)
+            self._do("esc", self.io.press, "esc")
+            return True
+        return False
+
     # 사람이 쓰는 중인가(아기 자신의 입력은 빼고)
     def _human_active(self):
+        if self.person_steps:
+            return True                # 방금 사람이 한 게 보였다
         idle = self.io.idle_seconds()
         if idle is None:
             return False
@@ -235,30 +358,48 @@ class ScreenWorld(ComputerWorld):
                 self.action_log[-1]["error"] = f"{type(e).__name__}: {e}"
             return False
         self._own_input_at = self.io.now()
+        if self.watcher is not None:
+            self.watcher.own_input(self._own_input_at)
         return True
 
-    def step(self, action, prev_sit=None, years=None, query=None):
-        s = self.screen
-        target = query or self.focus
-        effect = "same"
-        before = list(s.words)
+    def _before_step(self):
+        """걸음 전에: 내려받은 파일 확인, 그 사이 사람이 한 것 받기."""
         self.guard_events = []
         if self.guard is not None:
             try:
                 self.guard_events = self.guard.poll()
             except Exception as e:
                 self.guard_events = [{"name": "?", "verdict": "확인 못 함", "why": f"{type(e).__name__}: {e}"}]
+        self.person_steps = []
+        if self.watcher is not None:
+            try:
+                self.person_steps = self.watcher.drain()
+            except Exception as e:
+                self.person_steps = []
+                self.last_control = f"사람 보기 오류: {type(e).__name__}"
+
+    def step(self, action, prev_sit=None, years=None, query=None):
+        s = self.screen
+        target = query or self.focus
+        effect = "same"
+        before = list(s.words)
+        self._before_step()
+        controlled = False
         if action in CONTROL_ACTIONS:
             ok, why = self.may_control()
             self.last_control = why
             if not ok:
                 action = "wait"        # 못 쓰면 보기만 한다
+            else:
+                controlled = True
         if action in ("follow", "run") and self.guard is not None and target:
             hit = self.guard.blocked(target) or self.guard.blocked(s.resolve(target))
             if hit:
                 # 내려받은 파일이 '깨끗'으로 확인되지 않았으면 누르거나 열지 않는다
                 self.last_control = f"내려받은 파일 '{hit['name']}' — {hit['verdict']}: 사람이 확인해 줘야 열어요"
                 action = "wait"
+                controlled = False
+        navigated = False
         if action == "read":
             if s.cursor + CHUNK < len(s.words):
                 s.cursor += CHUNK
@@ -278,13 +419,21 @@ class ScreenWorld(ComputerWorld):
                 self.io.sleep(0.8)
                 self.screen = self._look()
                 effect = "new" if self.screen.words != before else "same"
+                navigated = True
         elif action == "back":
             if self._do("alt+left", self.io.hotkey, "alt", "left"):
                 self.io.sleep(0.8)
                 self.screen = self._look()
                 effect = "new" if self.screen.words != before else "same"
         elif action == "search":
-            if target and self._do("win", self.io.press, "win"):
+            if target and self._is_browser(s.title):
+                # 브라우저에서는 웹 검색(사람이 주소창·검색창에 치듯)
+                if self._web_search(target):
+                    self.history.append(s)
+                    self.screen = self._look()
+                    effect = "new" if self.screen.words != before else "same"
+                    navigated = True
+            elif target and self._do("win", self.io.press, "win"):
                 self.io.sleep(0.6)
                 self._do("type", self.io.type_text, str(target))
                 self.io.sleep(0.6)
@@ -294,10 +443,11 @@ class ScreenWorld(ComputerWorld):
                 self.screen = self._look()
                 effect = "new" if self.screen.words != before else "same"
         elif action == "home":
-            if self._do("win+d", self.io.hotkey, "win", "d"):
+            if self._go_home():
                 self.io.sleep(0.6)
                 self.screen = self._look()
                 effect = "new" if self.screen.words != before else "same"
+                navigated = True
         elif action == "ask":
             if target:
                 said_q = self.ask_text or target
@@ -314,6 +464,9 @@ class ScreenWorld(ComputerWorld):
             look = self._look()
             if look.words != before or look.title != s.title:
                 self.screen, effect = look, "new"
+        if (controlled or getattr(self, "_just_opened", False)) and self.screen.kind == "screen":
+            self._hover_links()         # 사람처럼: 보이는 글자에 마우스를 올려 링크인지 본다
+        self._just_opened = False
         if len(self.history) > 50:
             self.history = self.history[-50:]
         self.last_effect = effect
@@ -327,6 +480,9 @@ class ScreenWorld(ComputerWorld):
         self.last_event = self.person.maybe_talk(self.screen)
         heard = self.last_event.get("word") if self.last_event else None
         return self.observation(), 0.0, heard, ("ko" if heard else None)
+
+    def _go_home(self):
+        return self._do("win+d", self.io.hotkey, "win", "d")
 
     def observation(self):
         tokens = [f"scr:{self.screen.kind}", f"chg:{self.last_effect}",
@@ -342,6 +498,7 @@ class ScreenWorld(ComputerWorld):
                 "stopped": self.stopped, "last_control": getattr(self, "last_control", None),
                 "missing": list(getattr(self.io, "missing", [])),
                 "downloads": self.guard.summary() if self.guard is not None else None,
+                "watching_person": self.watcher is not None and getattr(self.watcher, "running", False),
                 "recent_actions": self.action_log[-10:]}
 
     def snapshot(self):
@@ -353,3 +510,55 @@ class ScreenWorld(ComputerWorld):
         # 화면은 다시 보면 된다(옛 화면을 믿지 않는다). 허락 '아니'만 이어 간다.
         if isinstance(d, dict) and d.get("permission") == "no":
             self.permission = "no"
+
+
+class BrowserSource(ScreenSource):
+    kind = "internet"
+
+
+class BrowserWorld(ScreenWorld):
+    """인터넷을 사람처럼: 브라우저 창을 띄우고 화면으로 읽는다(HTML을 바로 읽지 않는다)."""
+
+    def __init__(self, io, person=None, seed=None, start_urls=(), browsers=("chrome", "edge"), search_pages=()):
+        self.start_urls = list(start_urls)
+        self.browsers = list(browsers)
+        self.opened = False
+        super().__init__(io, person=person, seed=seed)
+        self.source = BrowserSource()
+        self.search_pages = list(search_pages)
+
+    def _open_browser(self):
+        """윈도우 키 → 브라우저 이름 → Enter. 브라우저 창이 뜰 때까지 다음 이름도 해 본다."""
+        if self._is_browser(self.io.active_title()):
+            return True
+        for name in self.browsers:
+            if not self._do("win", self.io.press, "win"):
+                return False
+            self.io.sleep(0.6)
+            self._do("type", self.io.type_text, name)
+            self.io.sleep(0.6)
+            self._do("enter", self.io.press, "enter")
+            self.io.sleep(2.5)
+            if self._is_browser(self.io.active_title()):
+                return True
+            self._do("esc", self.io.press, "esc")
+        self.last_control = "브라우저 창을 못 띄움(config.WEB_BROWSERS 확인)"
+        return False
+
+    def _go_home(self):
+        if not self._open_browser():
+            return False
+        for u in self.start_urls:
+            if self._go_url(u):
+                return True
+        return False
+
+    def step(self, action, prev_sit=None, years=None, query=None):
+        if not self.opened and action in CONTROL_ACTIONS:
+            ok, why = self.may_control()
+            if ok and self._go_home():
+                self.opened = True
+                self._just_opened = True
+                self.screen = self._look()
+                action = "wait"         # 이번 걸음은 연 화면을 보기만
+        return super().step(action, prev_sit, years, query)

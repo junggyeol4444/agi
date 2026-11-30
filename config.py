@@ -42,7 +42,7 @@ BROWSER_DIR = os.path.join(INSTALL_DIR, "browsers")
 SEARCH_ENGINES = ["google", "bing", "duckduckgo", "naver"]
 
 # ── 인터넷 전체 읽기 (web_source.py) ──
-# True면 위키백과만이 아니라 어느 사이트든 링크를 따라 읽는다(robots.txt 지킴, 사이트마다 1초 이상 간격).
+# True면 위키백과만이 아니라 어느 사이트든 링크를 따라 읽는다(사이트마다 1초 이상 간격).
 # False면 예전처럼 위키백과만 읽는다(computer_world.RealSource).
 WEB_EVERYWHERE = True
 # 처음 들어갈 주소들. 비워 두면 한국어 위키백과 대문에서 시작해 링크를 따라 다른 사이트로 넘어간다.
@@ -51,6 +51,25 @@ WEB_START_URLS = []
 # 찾기(search)를 어떻게 할지: "wiki" = 위키백과 공개 검색 + 읽은 페이지에서 찾기(기본)
 #   "browser" = browser_search.py로 검색엔진을 브라우저로 엶, "none" = 읽은 페이지에서만 찾기
 WEB_SEARCH = "wiki"
+# 인터넷을 사람처럼 화면으로 볼지(브라우저 창을 띄워 화면 글자를 읽고 마우스로 누름). True가 기본.
+# 화면 장치(Pillow·pytesseract·pyautogui)가 없으면 그동안만 페이지 원본(HTML)을 읽는다.
+WEB_BY_SCREEN = True
+# 띄울 브라우저(윈도우 키 → 이 이름 → Enter, 앞에서부터 해 봄)
+WEB_BROWSERS = ["chrome", "edge", "whale", "firefox"]
+# 브라우저 검색 주소 틀({q} 자리에 찾을 말). 맨 앞의 것을 쓴다. 비워 두면 지금 페이지에서 찾기(Ctrl+F).
+WEB_SEARCH_PAGES = [
+    "https://search.naver.com/search.naver?query={q}",
+    "https://www.bing.com/search?q={q}",
+    "https://duckduckgo.com/?q={q}",
+    "https://www.google.com/search?q={q}",
+    "https://ko.wikipedia.org/w/index.php?search={q}",
+]
+
+# ── 사람이 하는 걸 보고 배우기(따라 하기) ──
+# 프로그램이 켜져 있으면 사람이 PC로 하는 것(누른 곳의 글자, 휠, 단축키, 친 글자)을 보고 배운다.
+# 사용자가 정한 것: 친 글자 전부, 모든 창. ※ 친 글자에는 비밀번호도 섞일 수 있고 기억 파일에 남는다.
+# 끄려면 False. (pynput 필요)
+WATCH_PERSON = True
 
 # ── 로그인 계정 (회원가입한 사이트, 어려운 곳 들어가기용) ──
 # 네가 만든 계정을 여기 넣으면 그 사이트에 로그인해서 들어간다.

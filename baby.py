@@ -592,6 +592,15 @@ def _weighted_overlap(a, b, sa=None, sb=None):
     return inter, sa + sb - inter
 
 _SIM_ENTRIES_CACHE = []
+def _config_value(name, default):
+    """config.py 값(없거나 못 읽으면 기본값)."""
+    try:
+        import config
+        return getattr(config, name, default)
+    except Exception:
+        return default
+
+
 def _sim_entries():
     """시뮬 내용: 사전(국립국어원 한국어기초사전) 뜻풀이. 없으면 내장 페이지."""
     if not _SIM_ENTRIES_CACHE:
@@ -674,6 +683,7 @@ class Baby:
         self.method_state={}      # 예시를 보고 배운 방법·수수께끼(method_learning.MethodLearner)
         self.concept_state={}     # 묶어서 생각한 무리(concepts.ConceptMemory)
         self.hypothesis_state={}  # 세운 가설과 확인한 것(hypotheses.HypothesisBook)
+        self.imitation_state={}   # 사람이 하는 걸 보고 배운 것(person_watch.Imitation)
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
@@ -1481,24 +1491,18 @@ class Baby:
         if env is None or getattr(env.source, "kind", None) != want:
             import computer_world as cw
             files = None
+            old_watch = getattr(env, "watcher", None) if env is not None else None
+            if old_watch is not None and hasattr(old_watch.events, "stop"):
+                old_watch.events.stop()      # 세상을 바꾸면 예전 '사람 보기'는 끈다
             if want == "screen":
-                import screen_world as sw
-                env = sw.ScreenWorld(sw.make_io(), person=cw.RealPerson(), seed=self.lived)
+                return self._make_screen_world(want)
+            if want == "internet" and _config_value("WEB_BY_SCREEN", True):
                 try:
-                    import download_guard as dg   # 내려받은 파일은 VirusTotal로 확인(지문만, 파일은 안 올림)
-                    env.guard = dg.DownloadGuard(dg.default_folders(), dg.VirusTotal(dg.api_key()))
-                    if not dg.api_key():
-                        print("내려받은 파일 확인: VirusTotal 키가 없어서 새 파일은 '확인 못 함'으로 두고 열지 않아요(config.VIRUSTOTAL_API_KEY)")
+                    env = self._make_screen_world(want)     # 인터넷도 사람처럼 화면으로
                 except ImportError:
-                    pass
-                st = getattr(self, "computer_env_state", None) or {}
-                if st.get("kind") == want:
-                    env.restore(st.get("state"))
-                missing = getattr(env.io, "missing", None)
-                if missing:
-                    print("진짜 화면에 필요한 것:", ", ".join(missing))
-                self._env = env
-                return env
+                    env = None
+                if env is not None:
+                    return env
             if want == "internet":
                 src = None
                 try:
@@ -1508,7 +1512,7 @@ class Baby:
                     everywhere = True
                 if everywhere:
                     try:
-                        import web_source as ws   # 위키백과만이 아니라 어느 사이트든(robots.txt 지킴)
+                        import web_source as ws   # 위키백과만이 아니라 어느 사이트든
                         src = ws.WebSource(ws.default_start_urls(), search=ws.default_search())
                     except ImportError:
                         src = None
@@ -1541,6 +1545,55 @@ class Baby:
             self._env = env
             if getattr(self, "_lang", None) is not None:
                 self._lang[0].add_prior(getattr(src, "vocab", ()))
+        return env
+
+    def _make_screen_world(self, want):
+        """진짜 화면 세상. want == "internet"이면 브라우저 창을 띄워 인터넷도 화면으로 읽는다(사람처럼).
+        화면 장치가 없으면(인터넷일 때) None → 예전처럼 페이지 원본을 읽는다."""
+        import computer_world as cw
+        import screen_world as sw
+        io = sw.make_io()
+        missing = list(getattr(io, "missing", None) or [])
+        if want == "internet" and missing:
+            print("인터넷을 화면으로 보려면 필요한 것:", ", ".join(missing), "— 그동안은 페이지 원본을 읽어요")
+            return None
+        starts = []
+        try:
+            import web_source as ws     # 시작 주소(config.WEB_START_URLS)
+            starts = ws.default_start_urls()
+        except ImportError:
+            pass
+        search_pages = list(_config_value("WEB_SEARCH_PAGES", []) or [])
+        if want == "internet":
+            env = sw.BrowserWorld(io, person=cw.RealPerson(), seed=self.lived, start_urls=starts,
+                                  browsers=_config_value("WEB_BROWSERS", ["chrome", "edge"]),
+                                  search_pages=search_pages)
+        else:
+            env = sw.ScreenWorld(io, person=cw.RealPerson(), seed=self.lived)
+            env.search_pages = search_pages
+        try:
+            import download_guard as dg   # 내려받은 파일은 VirusTotal로 확인(지문만, 파일은 안 올림)
+            env.guard = dg.DownloadGuard(dg.default_folders(), dg.VirusTotal(dg.api_key()))
+            if not dg.api_key():
+                print("내려받은 파일 확인: VirusTotal 키가 없어서 새 파일은 '확인 못 함'으로 두고 열지 않아요(config.VIRUSTOTAL_API_KEY)")
+        except ImportError:
+            pass
+        if _config_value("WATCH_PERSON", True):
+            try:
+                import person_watch as pw      # 사람이 하는 걸 보고 배우기(따라 하기·같이 보기)
+                events = pw.make_events(io)
+                if getattr(events, "missing", None):
+                    print("사람이 하는 걸 보려면 필요한 것:", events.missing)
+                else:
+                    env.watcher = pw.PersonWatcher(io, events)
+            except ImportError:
+                pass
+        st = getattr(self, "computer_env_state", None) or {}
+        if st.get("kind") == want:
+            env.restore(st.get("state"))
+        if missing:
+            print("진짜 화면에 필요한 것:", ", ".join(missing))
+        self._env = env
         return env
 
     def _computer_seed_words(self):
@@ -1857,6 +1910,54 @@ class Baby:
         for h in self._hypotheses().check(word, morph.segments(text), self._concepts(), "물어서", tick):
             self._clog(f"🔬 가설 확인: {h['claim']} → {h['status']} (물어서)")
 
+    IMITATE_PROB = 0.3       # 사람이 이 화면에서 했던 게 있으면 이 확률로 따라 해 본다
+
+    def _imitation(self):
+        im = getattr(self, "_imit", None)
+        if im is None:
+            import person_watch
+            im = person_watch.Imitation()
+            im.restore(getattr(self, "imitation_state", None) or {})
+            self._imit = im
+        return im
+
+    def _see_person(self, env, tick):
+        """사람이 한 것을 본다: 따라 하기 위해 기억하고, 사람이 누른 말·친 말은 아기도 궁금해한다(같이 보기)."""
+        steps = getattr(env, "person_steps", None) or []
+        if not steps:
+            return
+        im = self._imitation()
+        morph, _ = self._language()
+        for st in steps:
+            im.observe(st)
+            if st.get("do") == "type":
+                # 친 말은 스스로 배운 단어 나누기로(조사 떼기)
+                looked = [morph.split(x)[0] or x for x in re.split(r"\s+", st.get("text") or "") if x][:6]
+            else:
+                looked = [st["word"]] if st.get("word") else []     # 누른 것은 그 이름 그대로
+            for word in looked:
+                if word not in getattr(self, "read_pages", {}):
+                    self._wonder(word)
+            what = st.get("word") or st.get("text") or st.get("keys") or ""
+            self._clog(f"👀 사람이 함: {st.get('do')} '{str(what)[:30]}' ({st.get('app')})")
+
+    def _imitate(self, w, action, planned_steps, plan_origin):
+        """사람이 이 프로그램에서 하던 것이 지금 할 수 있으면 따라 해 본다."""
+        if not hasattr(w, "person_steps") or random.random() >= self.IMITATE_PROB:
+            return action, planned_steps, plan_origin
+        import person_watch
+        im = self._imitation()
+        vis = [w.screen.resolve(t) or t for t in w.screen.visible()]
+        sug = im.suggest(person_watch.app_of(w.screen.title), vis, im.last_key)
+        if sug is None:
+            return action, planned_steps, plan_origin
+        act, what, _n = sug
+        if act in ("follow", "run", "search") and what:
+            w.focus = what
+        self._imitating = f"{act}|{what}"
+        self._clog(f"🪞 따라 해 봄: {act} '{what[:30]}'")
+        return act, [], "unplanned"
+
     def _after_computer_step(self, env, action):
         """한 걸음 뒤: 본 단어, 읽은 페이지, 들은 말, 사람의 부탁을 기억에 넣는다."""
         tick = self.lived
@@ -1945,6 +2046,10 @@ class Baby:
             if (g.get("word") == word and g.get("from") in ("self", "retry") and answered
                     and rec["text"] not in (None, "몰라", "응?")):
                 self._finish_goal(True, "물어서 들음")
+        self._see_person(env, tick)
+        if getattr(self, "_imitating", None):
+            self._imitation().result(self._imitating, env.last_effect in ("new", "more"))
+            self._imitating = None
         for info in getattr(env, "guard_events", None) or []:
             line = f"🛡 내려받은 파일 '{info.get('name')}': {info.get('verdict')}" + (f" ({info.get('why')})" if info.get("why") else "")
             self._clog(line)
@@ -2155,6 +2260,7 @@ class Baby:
                 "예시를 보고 배운 방법": self._methods().view(),
                 "묶어 생각한 것": self._concepts().view(),
                 "가설": self._hypotheses().view(),
+                "사람을 보고 배운 것": self._imitation().view(),
                 "최근 한 일": list(self.computer_log[-15:]),
             }
 
@@ -2419,6 +2525,8 @@ class Baby:
         self._frozen_choice = {}
         try:
             action, planned_steps, plan_origin = self.select_experiential_plan()
+            if computer and not (getattr(self, "current_goal", None) or {}).get("word"):
+                action, planned_steps, plan_origin = self._imitate(w, action, planned_steps, plan_origin)
             if computer and (getattr(self, "current_goal", None) or {}).get("word"):
                 goal_steps = self._goal_plan()
                 if goal_steps:
@@ -4524,7 +4632,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
@@ -4579,6 +4687,8 @@ class Baby:
             self.concept_state["pages_since"] = getattr(self, "_concept_pages", 0)
         if getattr(self, "_hypo_book", None) is not None:
             self.hypothesis_state = self._hypo_book.snapshot()
+        if getattr(self, "_imit", None) is not None:
+            self.imitation_state = self._imit.snapshot()
         lang = getattr(self, "_lang", None)
         if lang is not None:
             self.language_state = {"morph": lang[0].snapshot(), "frames": lang[1].snapshot(),
@@ -4975,6 +5085,7 @@ class Baby:
         self._mlearner = None   # 배운 방법·수수께끼는 method_state에서 다시 만든다
         self._concept_mem = None
         self._hypo_book = None
+        self._imit = None
         self._speech = None
         self._semantic = None
         ledger_path = d.get("event_ledger_path")

@@ -1,7 +1,7 @@
 """인터넷 전체 읽기 — 위키백과만이 아니라 어느 사이트든 링크를 따라 사람처럼 돌아다니며 읽는다.
 
   - 아무 사이트의 페이지를 열어 글과 링크를 읽고, 링크를 따라 다른 사이트로 넘어간다.
-  - 사이트마다 robots.txt를 먼저 보고, 막아 둔 곳은 들어가지 않는다(Crawl-delay도 지킨다).
+  - robots.txt는 보지 않는다(사용자가 빼라고 함, 2026-11-30).
   - 같은 사이트에는 간격을 두고 들어간다(기본 1초). 자기가 누구인지 정직하게 밝힌다(User-Agent).
   - 보기만 한다: GET만 쓰고, 폼 보내기·로그인은 하지 않는다. 글(html·text)만 읽고 큰 파일은 안 받는다.
   - 찾기: 지금까지 읽은 페이지에서 찾고, 설정한 찾기 방법이 있으면 그것도 쓴다.
@@ -12,12 +12,11 @@ import html
 import re
 import time
 import urllib.parse
-import urllib.robotparser
 from html.parser import HTMLParser
 
 from computer_world import split_words, MAX_RESULTS
 
-USER_AGENT = "AGI-baby/1.0 (personal learning program; reads public pages, respects robots.txt)"
+USER_AGENT = "AGI-baby/1.0 (personal learning program; reads public pages)"
 MIN_INTERVAL = 1.0            # 같은 사이트에 들어가는 최소 간격(초)
 MAX_BYTES = 2_000_000
 TEXT_LIMIT = 4000             # 한 페이지에서 읽어 두는 글자 수
@@ -104,12 +103,10 @@ class WebSource:
         self.min_interval = min_interval
         self.urls = {}                        # 보이는 이름(링크 글자·제목) -> 주소
         self._cache = {}                      # 주소 -> 페이지
-        self._robots = {}                     # 사이트 -> RobotFileParser 또는 None(못 읽음 = 허용)
         self._last = {}                       # 사이트 -> 마지막 요청 시각
         self.vocab = set()
         self.last_error = None
         self.visited = []                     # 읽은 주소(순서대로)
-        self.refused = []                     # robots.txt 때문에 안 들어간 주소
         self._links_of = {}                   # 페이지 주소 -> {링크 글자: 주소} (그 페이지 안에서의 뜻)
         self.seed_titles = []
         for u in start_urls:
@@ -128,42 +125,14 @@ class WebSource:
         p = urllib.parse.urlparse(url)
         return f"{p.scheme}://{p.netloc}"
 
-    # ── 예의: robots.txt와 간격 ──
-    def _wait_turn(self, site, delay=None):
-        gap = max(self.min_interval, delay or 0)
+    # ── 예의: 간격 ──
+    def _wait_turn(self, site):
         last = self._last.get(site)
         if last is not None:
-            w = gap - (self.now() - last)
+            w = self.min_interval - (self.now() - last)
             if w > 0:
                 self.sleep(w)
         self._last[site] = self.now()
-
-    def allowed(self, url):
-        site = self._site(url)
-        if site not in self._robots:
-            rp = urllib.robotparser.RobotFileParser()
-            try:
-                self._wait_turn(site)
-                status, ctype, body = self.fetch(site + "/robots.txt")
-                if status == 200:
-                    rp.parse(_decode(body, ctype).splitlines())
-                    self._robots[site] = rp
-                elif status in (401, 403):
-                    rp.disallow_all = True       # 목록 자체를 막아 두면 들어가지 않는다
-                    self._robots[site] = rp
-                else:
-                    self._robots[site] = None    # 없으면 막은 게 없다
-            except Exception:
-                self._robots[site] = None
-        rp = self._robots[site]
-        return True if rp is None else rp.can_fetch(USER_AGENT, url)
-
-    def _delay(self, url):
-        rp = self._robots.get(self._site(url))
-        try:
-            return rp.crawl_delay(USER_AGENT) if rp is not None else None
-        except Exception:
-            return None
 
     # ── 페이지 ──
     def _get_url(self, url, title):
@@ -173,12 +142,7 @@ class WebSource:
         if p.scheme not in ("http", "https"):
             self.last_error = "http/https가 아님"
             return None
-        if not self.allowed(url):
-            self.refused.append(url)
-            self.last_error = "robots.txt가 막아 둔 곳"
-            self._cache[url] = None
-            return None
-        self._wait_turn(self._site(url), self._delay(url))
+        self._wait_turn(self._site(url))
         try:
             status, ctype, body = self.fetch(url)
         except Exception as e:
@@ -271,7 +235,7 @@ class WebSource:
 
 def wiki_search(lang="ko"):
     """찾기 방법(기본): 위키백과 공개 검색(opensearch API) — 찾은 제목을 그 주소와 함께 준다.
-    검색엔진 결과 페이지는 대부분 robots.txt가 막아 두어서 기본으로는 쓰지 않는다."""
+    (config.WEB_SEARCH = "browser"면 검색엔진을 브라우저로 연다.)"""
     def search(query):
         import crawler
         out = []

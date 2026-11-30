@@ -1,8 +1,8 @@
 """인터넷 전체 읽기(web_source.py) 시험 — 가짜 응답만 쓴다(인터넷 접속 안 함).
 
 확인하는 것:
-  1. robots.txt가 막은 곳은 들어가지 않는다(refused, 에러 화면).
-  2. 같은 사이트는 간격을 두고, Crawl-delay가 있으면 그만큼 기다린다.
+  1. robots.txt는 보지 않는다(사용자가 빼라고 함) — 가져오지도 않고, 막아 둔 곳도 읽는다.
+  2. 같은 사이트는 간격을 두고 들어간다(1초).
   3. 링크를 따라 다른 사이트로 넘어간다(ComputerWorld의 follow로).
   4. 스크립트·스타일 글은 읽지 않는다.
   5. 글이 아닌 내용(그림 등)은 읽지 않는다.
@@ -85,11 +85,10 @@ def main():
     results.append(check("페이지 제목", pg["page_title"] == "시작 페이지"))
     results.append(check("링크가 보임", {"비밀", "고래 이야기", "그림", "다음"} <= pg["links"]))
 
-    # robots.txt가 막은 곳
-    bad = src.page("비밀")
-    results.append(check("robots.txt가 막은 곳은 안 들어감",
-                         bad is None and "https://a.example/private/secret" in src.refused
-                         and "https://a.example/private/secret" not in requested))
+    # robots.txt는 보지 않음: 막아 둔 곳도 읽고, robots.txt는 가져오지 않음
+    other = src.page("비밀")
+    results.append(check("robots.txt를 보지 않음(막아 둔 곳도 읽음)",
+                         other is not None and not any(u.endswith("/robots.txt") for u in requested)))
 
     # 글이 아닌 내용
     results.append(check("그림은 안 읽음", src.page("그림") is None and "글이 아닌" in (src.last_error or "")))
@@ -103,14 +102,11 @@ def main():
     results.append(check("링크 따라 다른 사이트로 넘어감",
                          world.screen.kind == "page" and world.screen.source == "https://b.example/whale"))
 
-    # 다른 사이트의 Crawl-delay: b 사이트 두 번째 요청은 5초 기다림
-    before = list(clock.slept)
+    # 같은 사이트 안에서 링크 따라가기
     scroll_to(world, "크릴")
     world.focus = "크릴"
     world.step("follow")
-    waited = clock.slept[len(before):]
-    results.append(check("Crawl-delay(5초)를 지킴", world.screen.source == "https://b.example/krill"
-                         and any(w >= 4.9 for w in waited)))
+    results.append(check("같은 사이트 안 링크도 따라감", world.screen.source == "https://b.example/krill"))
 
     # 같은 글자 '다음'이 사이트마다 다른 곳: b 사이트 고래 페이지에서는 b의 다음 쪽
     world.step("back")
@@ -132,7 +128,7 @@ def main():
     results.append(check("읽은 페이지에서 찾기", "고래 이야기" in found and "크릴" in found))
 
     # 정직한 이름, GET 주소만
-    results.append(check("정직한 User-Agent", "AGI-baby" in ws.USER_AGENT and "robots.txt" in ws.USER_AGENT))
+    results.append(check("정직한 User-Agent", "AGI-baby" in ws.USER_AGENT and "learning program" in ws.USER_AGENT))
     results.append(check("요청은 http(s) 주소뿐", all(u.startswith(("http://", "https://")) for u in requested)))
 
     print(f"{sum(results)}/{len(results)} 통과")
