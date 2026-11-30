@@ -112,6 +112,7 @@ class FrameLearner:
         self.history = []                 # (tick, 틀, 선택, 성공) — 얼마나 늘었는지 보기용
         self.targets = defaultdict(Counter)   # 틀 -> 좋은 반응을 받았을 때 보고 있던 화면 종류
         self.ask_values = defaultdict(lambda: [1.0, 1.0])   # 내가 물을 때 쓴 틀 -> [대답 옴+1, 못 알아들음+1]
+        self.forms = defaultdict(Counter)   # 틀 -> 좋은 반응을 받았을 때 누른 이름의 꼬리(''·'.txt'·'.exe' 등)
 
     # 내용어: 사람 말에서 드물게 나오는 조각(자주 나오는 건 '찾아줘' 같은 기능 조각)
     def content_word(self, segs, known):
@@ -210,6 +211,20 @@ class FrameLearner:
             return self.targets[b].most_common(1)[0][0]
         return None
 
+    def learn_form(self, frame, tail):
+        """이 틀의 부탁에는 이런 꼬리가 붙은 이름을 눌렀을 때 사람이 좋아했다(겪은 대로)."""
+        self.forms[frame][tail] += 1
+        b = self._backoff(frame)
+        if b is not None:
+            self.forms[b][tail] += 1
+
+    def form_counts(self, frame):
+        own = self.forms.get(frame)
+        if own:
+            return own
+        b = self._backoff(frame)
+        return self.forms.get(b, Counter()) if b is not None else Counter()
+
     def learn_tone(self, segs, good):
         for s in set(segs):
             self.tone_words[s][0 if good else 1] += 1
@@ -232,7 +247,8 @@ class FrameLearner:
                 "tone_words": {k: v for k, v in self.tone_words.items()},
                 "history": self.history,
                 "ask_values": dict(self.ask_values),
-                "targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.targets.items()}}
+                "targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.targets.items()},
+                "forms": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.forms.items()}}
 
     def restore(self, d):
         if not isinstance(d, dict):
@@ -249,6 +265,9 @@ class FrameLearner:
         for k, v in d.get("targets", {}).items():
             key = tuple(k.split("\x00")) if "\x00" in k else k
             self.targets[key] = Counter(v)
+        for k, v in d.get("forms", {}).items():
+            key = tuple(k.split("\x00")) if "\x00" in k else k
+            self.forms[key] = Counter(v)
 
 
 def _has_batchim(word):

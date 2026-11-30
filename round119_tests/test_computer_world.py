@@ -165,6 +165,14 @@ with tempfile.TemporaryDirectory() as td:
     w.step("run"); assert w.screen.kind == "file", "run guard ignored"
     w.run_guard = lambda p: True
     w.step("run"); assert w.screen.kind == "output" and "걸음째" in w.screen.text
+    # search finds files and programs too, like a computer search; the extension does not break 'match'
+    w.focus = "시계"; obs, *_ = w.step("search")
+    assert w.screen.kind == "results" and "시계.exe" in w.screen.words and w.screen.targets["시계.exe"][0] == "file"
+    w.focus = "시계.exe"
+    while "시계.exe" not in w.screen.visible():
+        w.step("read")
+    obs, *_ = w.step("follow")
+    assert w.screen.kind == "file" and w.screen.title == "시계" and "match:yes" in obs
     print("sim files and programs ok", flush=True)
 
     # 12b) saying "몰라" to a question gets taught, not scolded; the baby keeps it as heard
@@ -193,6 +201,7 @@ with tempfile.TemporaryDirectory() as td:
     for bad in ("허락/../밖/비밀.txt", "허락/../밖", "밖/비밀.txt", "../밖/비밀.txt"):
         assert rf.read(bad) is None and rf.list(bad) is None, bad
     assert not rf.is_program("허락/메모.txt") and rf.run("허락/메모.txt", 0, random) is None
+    assert rf.find("메모") == ["허락/메모.txt"] and rf.find("비밀") == [], "file search must stay inside the allowed folder"
     w = cw.ComputerWorld(cw.RealSource(fetch=fetch, seed_titles=["사과"]), person=cw.RealPerson(), seed=1, files=rf)
     go(cw.FILES_LINK); go("허락"); go("메모.txt")
     assert w.screen.kind == "file" and w.screen.text == "사과는 과일이다."

@@ -1526,9 +1526,22 @@ class Baby:
         return interest
 
     def _computer_focus(self, env):
-        goal = (getattr(self, "current_goal", None) or {}).get("word")
+        g = getattr(self, "current_goal", None) or {}
+        goal = g.get("word")
         if goal:
             env.focus = goal            # 부탁받은 것을 계속 마음에 둔다
+            # 화면에 그 말로 시작하는 링크가 여럿이면('사과'·'사과.txt'), 이 말투의 부탁에
+            # 어떤 꼬리를 눌렀을 때 사람이 좋아했는지 겪은 대로 고른다. 모르면 골고루 해 본다.
+            cands = []
+            for t in env.screen.visible():
+                name = env.screen.resolve(t)
+                if name and (name == goal or (name.startswith(goal) and name[len(goal):len(goal) + 1] == ".")):
+                    cands.append(name)
+            if len(set(cands)) > 1:
+                counts = self._language()[1].form_counts(g.get("frame")) if g.get("frame") else {}
+                score = {c: random.betavariate(1 + counts.get(c[len(goal):], 0), 1 + sum(counts.values()) - counts.get(c[len(goal):], 0))
+                         for c in sorted(set(cands))}
+                env.focus = max(score, key=score.get)
         else:
             env.choose_focus(self._computer_interest(env))
 
@@ -2014,6 +2027,12 @@ class Baby:
             env = getattr(self, "_env", None)
             if good and pend["option"] == "find" and env is not None:
                 f.learn_target(pend["frame"], env.screen.kind)   # 이 화면을 보여 주니 좋아했다
+                src = env.screen.source or ""
+                tail = ""
+                if src.startswith(("file:", "run:")):
+                    name = src.split(":", 1)[1].split("/")[-1]
+                    tail = "." + name.rsplit(".", 1)[1] if "." in name else ""
+                f.learn_form(pend["frame"], tail)                 # 그때 누른 이름의 꼬리
             self._clog(("😊 " if good else "😕 ") + f"'{text}' — '{pend['text']}'에 {self._OPT_KO[pend['option']]} 한 게 "
                        + ("맞았다" if good else "아니었다"))
             g = self.current_goal or {}

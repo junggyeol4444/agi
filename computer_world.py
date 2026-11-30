@@ -243,6 +243,13 @@ class SimFiles:
     def is_program(self, path):
         return path in self.programs
 
+    def find(self, query, limit=3):
+        """컴퓨터 검색처럼: 이름에 그 말이 든 파일·프로그램(경로)."""
+        names = sorted(set(self.files) | self.programs)
+        exact = [p for p in names if p.split("/")[-1].rsplit(".", 1)[0] == query]
+        part = [p for p in names if p not in exact and query in p.split("/")[-1]]
+        return (exact + part)[:limit]
+
     def run(self, path, tick, rng):
         if path.endswith("시계.exe"):
             return f"지금은 {tick}걸음째"
@@ -302,6 +309,25 @@ class RealFiles:
     def is_program(self, path):
         full = self._abs(path)
         return full is not None and full in self.programs
+
+    def find(self, query, limit=3, max_seen=3000):
+        """허락한 폴더 안에서만, 이름에 그 말이 든 파일(목록만 본다. 읽거나 바꾸지 않음)."""
+        os = self.os
+        exact, part, seen = [], [], 0
+        for root_name, base in sorted(self.roots.items()):
+            for dirpath, dirnames, filenames in os.walk(base):
+                dirnames.sort()
+                if dirpath[len(base):].count(os.sep) >= 4:
+                    dirnames[:] = []
+                for fn in sorted(filenames):
+                    seen += 1
+                    if seen > max_seen:
+                        return (exact + part)[:limit]
+                    if query in fn:
+                        rel = os.path.relpath(os.path.join(dirpath, fn), base).replace(os.sep, "/")
+                        path = f"{root_name}/{rel}"
+                        (exact if fn.rsplit(".", 1)[0] == query else part).append(path)
+        return (exact + part)[:limit]
 
     def run(self, path, tick, rng):
         import subprocess
@@ -590,10 +616,18 @@ class ComputerWorld:
                 effect = "new"
         elif action == "search":
             if target:
-                found = self.source.search(target)
+                found = list(self.source.search(target))
+                targets = {}
+                if self.files is not None and hasattr(self.files, "find"):
+                    # 컴퓨터 검색처럼 이름이 맞는 파일·프로그램도 나온다
+                    for path in self.files.find(target):
+                        name = path.split("/")[-1]
+                        if name not in targets and name not in found:
+                            targets[name] = ("file", path)
+                            found.append(name)
                 self.history.append(s)
                 if found:
-                    self.screen = Screen("results", target, found, found, source="search")
+                    self.screen = Screen("results", target, found, found, source="search", targets=targets)
                 else:
                     self.screen = Screen("error", target, [target], (), source="search")
                 effect = "new"
@@ -649,7 +683,8 @@ class ComputerWorld:
             # 어떤 단어인지는 넣지 않는다(내용 기억은 엔진의 읽은 것·들은 것으로 따로 간다).
             # 여기서 배우는 건 '컴퓨터가 어떻게 움직이나'. 마음에 둔 단어가 화면 제목과
             # 같은지(찾던 걸 보고 있나)만 본다.
-            tokens.append("match:yes" if self.screen.title == self.focus else "match:no")
+            focus = self.focus.rsplit(".", 1)[0] if isinstance(self.focus, str) else self.focus
+            tokens.append("match:yes" if self.screen.title in (self.focus, focus) else "match:no")
         return tuple(tokens)
 
     # 저장/복원(내용 자체는 source에서 다시 만든다)
