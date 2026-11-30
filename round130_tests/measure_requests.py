@@ -1,0 +1,67 @@
+"""부탁 해내기 재기(시험이 아니라 재는 도구): 시뮬 세상에서 N걸음 살며 사람이 한 부탁마다 해냈는지 센다.
+
+쓰기: python round130_tests/measure_requests.py [씨앗] [걸음]
+  (저장소 폴더에서 직접 돌리지 말고, 아래처럼 임시 폴더에 복사해서 돌린다 — 기억 파일이 임시 폴더에 생김)
+결과: 말투(부탁 종류)마다 해냄/받음, 실행 부탁은 어떻게 끝났는지(대답하기로 끝 / 기다리다 끝 / 해냄).
+"""
+import json
+import pathlib
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections import Counter
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+FILES = ("baby.py", "computer_world.py", "long_memory.py", "language_learning.py", "memory_vault.py",
+         "method_learning.py", "concepts.py", "hypotheses.py", "person_watch.py", "recall_practice.py",
+         "learning_progress.py", "screen_world.py", "web_source.py")
+
+INNER = r'''
+import json, random, sys, pathlib
+from collections import Counter
+import baby, computer_world as cw
+seed, steps = int(sys.argv[1]), int(sys.argv[2])
+baby.MEMORY_FILE = str(pathlib.Path("memory.json").resolve())
+baby.set_setting("world", "computer")
+random.seed(seed)
+got, done, how = Counter(), Counter(), Counter()
+orig = cw.SimPerson.maybe_talk
+def maybe_talk(self, screen):
+    before = dict(self.pending) if self.pending else None
+    r = orig(self, screen)
+    if before is None and self.pending is not None:
+        got[self.pending["intent"]] += 1
+    elif before is not None and self.pending is None:
+        it = before["intent"]
+        good = bool(r) and r.get("type") == "tone" and r.get("good")
+        if good:
+            done[it] += 1
+        if it == "run_request":
+            how["해냄" if good else ("말로 대답해서 끝" if before["age"] <= 2 else "기다리다 끝")] += 1
+    return r
+cw.SimPerson.maybe_talk = maybe_talk
+b = baby.Baby()
+b.live(steps)
+print(json.dumps({"seed": seed, "got": got, "done": done, "run_how": how}, ensure_ascii=False))
+'''
+
+
+def main():
+    seed = int(sys.argv[1]) if len(sys.argv) > 1 else 13
+    steps = int(sys.argv[2]) if len(sys.argv) > 2 else 1500
+    with tempfile.TemporaryDirectory(prefix="baby-measure-") as td:
+        d = pathlib.Path(td)
+        for name in FILES:
+            shutil.copy(ROOT / name, d / name)
+        (d / "inner.py").write_text(INNER, encoding="utf-8")
+        r = subprocess.run([sys.executable, "-B", "inner.py", str(seed), str(steps)], cwd=d, text=True,
+                           encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           timeout=7200)
+        line = [l for l in r.stdout.splitlines() if l.startswith("{")]
+        print(line[-1] if line else r.stdout[-2000:])
+
+
+if __name__ == "__main__":
+    main()

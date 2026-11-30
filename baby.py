@@ -1637,8 +1637,10 @@ class Baby:
         """부탁받은 것(마음에 둔 이름)이 지금 화면에 누를 수 있게 보이고, 아직 거기 가 있지 않은가."""
         goal = (getattr(self, "current_goal", None) or {}).get("word")
         tgt = env.focus
-        if not goal or not tgt or env.screen.title in (tgt, str(tgt).rsplit(".", 1)[0]):
+        if not goal or not tgt:
             return False
+        if env.screen.kind not in ("results", "home", "folder") and env.screen.title in (tgt, str(tgt).rsplit(".", 1)[0]):
+            return False            # 이미 그걸 열어 놓았다(찾기 결과 화면 제목은 찾은 말이라 빼고 본다)
         return any(env.screen.resolve(t) == tgt for t in env.screen.visible())
 
     def _computer_focus(self, env):
@@ -1653,11 +1655,16 @@ class Baby:
                 name = env.screen.resolve(t)
                 if name and (name == goal or (name.startswith(goal) and name[len(goal):len(goal) + 1] == ".")):
                     cands.append(name)
+            counts = self._language()[1].form_counts(g.get("frame")) if g.get("frame") else {}
             if len(set(cands)) > 1:
-                counts = self._language()[1].form_counts(g.get("frame")) if g.get("frame") else {}
                 score = {c: random.betavariate(1 + counts.get(c[len(goal):], 0), 1 + sum(counts.values()) - counts.get(c[len(goal):], 0))
                          for c in sorted(set(cands))}
                 env.focus = max(score, key=score.get)
+            elif cands and cands[0] != goal:
+                # 그 말로 시작하는 게 하나뿐('시계.exe')이면 그걸 마음에 둔다 — 이 말투에서 다른 꼬리만 좋아했던 게 아니면
+                tail = cands[0][len(goal):]
+                if not counts or counts.get(tail, 0) > 0:
+                    env.focus = cands[0]
         else:
             env.choose_focus(self._computer_interest(env))
 
@@ -1681,6 +1688,32 @@ class Baby:
         return random.choices([f[1] for f in found], weights=[f[0] for f in found], k=1)[0]
 
     CONTENT_KINDS = ("page", "file", "output")
+
+    def _wants_output(self):
+        """이 말투의 부탁은 '실행 결과'를 보여 줘야 하나(겪은 대로): 좋아했던 화면이 실행 결과였거나,
+        아직 모르는데 열어서 보여 준 화면(파일·글)이 여러 번 '아니'였으면."""
+        g = getattr(self, "current_goal", None) or {}
+        if not g.get("frame"):
+            return False
+        f = self._language()[1]
+        kind = f.target_kind(g["frame"])
+        if kind is not None:
+            return kind == "output"
+        out = f.ruled_out(g["frame"])
+        return "file" in out or "page" in out
+
+    def _reach_action(self, w):
+        """찾던 것에 손을 뻗을 때: 실행해야 하는 부탁이면, 목록에서 바로 실행할 수 있는 곳(진짜 화면: 두 번 누르기)은 실행,
+        아니면 먼저 연다(누르기)."""
+        if self._wants_output() and hasattr(w, "person_steps"):
+            return "run"
+        return "follow"
+
+    def _at_target_file(self, w):
+        """찾던 것을 열어 놓은 화면인가(그 이름의 파일 화면)."""
+        goal = (getattr(self, "current_goal", None) or {}).get("word")
+        t = w.screen.title or ""
+        return bool(goal) and w.screen.kind == "file" and (t == goal or t.rsplit(".", 1)[0] == goal)
 
     def _goal_kinds(self):
         """부탁받은 걸 '보여 준' 것으로 칠 화면: 그 말 틀로 좋은 반응을 받았던 화면(배운 것).
@@ -2012,7 +2045,7 @@ class Baby:
         st = getattr(self, "sleep_state", None)
         if not isinstance(st, dict) or not st:
             st = self.sleep_state = {"last": tick, "count": 0, "log": []}
-        if (self.current_goal or {}).get("from") == "human":
+        if (self.current_goal or {}).get("from") in self.PERSON_SOURCES:
             return None
         if tick - st.get("last", tick) >= self.SLEEP_AFTER:
             return self._sleep(tick)
@@ -2057,6 +2090,7 @@ class Baby:
         return rec
 
     SURPRISE_AT = 0.5        # 이만큼 자신 있던 예측이 틀리면 '놀람'
+    PERSON_SOURCES = ("human", "simulation")   # 사람이 준 부탁(진짜 사람·시뮬 사람)
     SURPRISE_EXTRA = 2       # 놀란 일은 이만큼 더 세게 배운다(겪은 횟수에 더함)
 
     def _notice_surprise(self, w, action, forecast, agreement, actual, key):
@@ -2085,28 +2119,33 @@ class Baby:
         if frames and about:
             self._why_next = {"word": about, "frame": frames[0], "record": len(st["log"]) - 1}
         g = getattr(self, "current_goal", None) or {}
-        if where and (not g.get("word") or g.get("from") in ("self", "retry", "recall", "hypothesis")):
-            if g.get("word"):
-                self._finish_goal(False, "놀란 것을 먼저 시험")
-            self.current_goal = {"word": where, "since": self.lived, "from": "surprise", "redo": action,
-                                 "focus": focus, "expect": list(actual), "methods": {}, "record": len(st["log"]) - 1}
+        if where and g.get("from") not in self.PERSON_SOURCES:
+            # 놀란 그 자리에서 바로 다시 해 본다(아기가 이상하게 움직인 물건을 그 자리에서 두드려 보듯).
+            # 자리를 떠나면 그만둔다(찾아다니지 않음).
+            self._retest = {"where": where, "focus": focus, "redo": action, "expect": list(actual),
+                            "record": len(st["log"]) - 1, "tick": self.lived, "armed": False}
         return rec
 
-    def _surprise_retest(self, env, action, g):
-        """놀란 곳에서 그때 한 걸 다시 해 봤으면: 또 그랬는지 기록하고 끝낸다."""
-        if not g.get("armed"):
-            g["armed"] = True          # 놀란 그 걸음은 빼고, 다음 걸음부터 시험
+    def _surprise_retest(self, env, action):
+        """놀란 자리에서 그때 한 걸 다시 해 봤으면: 또 그랬는지 기록한다. 자리를 떠났거나 오래되면 그만둔다."""
+        rt = getattr(self, "_retest", None)
+        if not rt:
+            return False
+        if not rt.get("armed"):
+            rt["armed"] = True         # 놀란 그 걸음은 빼고, 다음 걸음부터
             return False
         where, focus = getattr(self, "_where_before", (None, None))
-        if where != g.get("word") or action != g.get("redo"):
+        if where != rt["where"] or action != rt["redo"]:
+            if self.lived - rt["tick"] > 3:
+                self._retest = None
             return False
-        again = set(env.observation()) == set(g.get("expect") or ())
+        again = set(env.observation()) == set(rt.get("expect") or ())
         st = getattr(self, "surprise_state", None) or {}
-        i = g.get("record")
+        i = rt.get("record")
         if isinstance(i, int) and 0 <= i < len(st.get("log", [])):
             st["log"][i]["다시 해 봄"] = "또 그랬음" if again else "이번엔 달랐음"
         self._clog(f"🔬 놀란 것 다시 해 봄: '{where}'에서 {action} → {'또 그랬음(진짜 그런 것)' if again else '이번엔 달랐음'}")
-        self._finish_goal(True, "다시 해 봄")
+        self._retest = None
         return True
 
     LP_WEIGHT = 2.0          # 배움이 느는 곳의 말에 더 끌리는 정도
@@ -2268,6 +2307,10 @@ class Baby:
             rec["understood"] = answered
             if ans.get("recast"):
                 self._hear_recast(ans["recast"], word)
+            g_now = self.current_goal or {}
+            if g_now.get("word") and str(word).rsplit(".", 1)[0] == str(g_now["word"]).rsplit(".", 1)[0] and (
+                    not answered or rec["text"] in (None, "몰라", "응?")):
+                g_now["ask_fail"] = g_now.get("ask_fail", 0) + 1      # 찾는 걸 물어봤는데 소용없었다
             if answered:
                 self._hear_for_hypotheses(word, rec["text"], tick)
                 self._note_answer_shape(getattr(self, "_asked_frame", None), word, rec["text"])
@@ -2304,6 +2347,7 @@ class Baby:
             self.pending_utterance = {}
         self._work_on_puzzles(tick)
         self._practice_recall(tick)
+        self._surprise_retest(env, action)
         goal = (self.current_goal or {}).get("word")
         if goal:
             g = self.current_goal or {}
@@ -2313,14 +2357,10 @@ class Baby:
             waiting_tone = bool(g.get("frame")) and pend.get("frame") == g.get("frame") and pend.get("word") == goal
             # 말로 받은 부탁은 사람 반응으로 끝난다(보여 줬다고 내가 생각해도, 사람이 좋아해야 끝)
             on_it = env.screen.title == goal or (env.screen.kind == "screen" and goal in (env.screen.title or ""))
-            if g.get("from") == "surprise":
-                if self._surprise_retest(env, action, g):
-                    return
-                on_it = False
             if not waiting_tone and (env.screen.kind in self._goal_kinds() or env.screen.kind == "screen") and on_it:
                 self._finish_goal(True, action)
             elif tick - (self.current_goal.get("since") or tick) >= (
-                    SELF_PATIENCE if g.get("from") in ("self", "retry", "hypothesis", "recall", "surprise") else self.GOAL_PATIENCE):
+                    SELF_PATIENCE if g.get("from") in ("self", "retry", "hypothesis", "recall") else self.GOAL_PATIENCE):
                 self._finish_goal(False, "오래 못 찾음")
 
     def computer_request(self, word, source="human"):
@@ -2776,23 +2816,35 @@ class Baby:
                 action, planned_steps, plan_origin = self._imitate(w, action, planned_steps, plan_origin)
             sg = getattr(self, "current_goal", None) or {}
             why_next = getattr(self, "_why_next", None)
-            if computer and why_next and sg.get("from") != "human":
+            rt = getattr(self, "_retest", None)
+            if computer and why_next and sg.get("from") not in self.PERSON_SOURCES:
                 # 놀란 것: 사람에게 까닭을 묻는다(까닭을 묻는 말투를 배웠을 때)
                 w.focus = why_next["word"]
                 self._why_asking, self._why_next = why_next, None
                 action, planned_steps, plan_origin = "ask", [], "unplanned"
-            elif computer and sg.get("from") == "surprise" and w.screen.title == sg.get("word"):
-                # 놀란 곳에 왔다: 그때 한 걸 다시 해 본다(또 그럴까?)
-                if sg.get("focus"):
-                    w.focus = sg["focus"]
-                action, planned_steps, plan_origin = sg["redo"], [], "unplanned"
+            elif (computer and rt and rt.get("armed") and w.screen.title == rt["where"]
+                  and sg.get("from") not in self.PERSON_SOURCES):
+                # 놀란 자리 그대로다: 그때 한 걸 다시 해 본다(또 그럴까?)
+                if rt.get("focus"):
+                    w.focus = rt["focus"]
+                action, planned_steps, plan_origin = rt["redo"], [], "unplanned"
+            elif (computer and sg.get("word") and self._at_target_file(w) and self._wants_output()
+                  and random.random() < REACH_PROB):
+                # 찾던 걸 열었는데 실행 결과를 보여 줘야 하는 부탁이면, 연 것을 실행해 본다
+                action, planned_steps, plan_origin = "run", [], "unplanned"
+            elif computer and sg.get("word") and action == "ask" and sg.get("ask_fail", 0) >= 2:
+                # 이걸 물어봐도 두 번 넘게 못 알아듣거나 모른다고 했다 → 묻지 말고 직접 찾아본다
+                tried = sg.get("methods") or {}
+                action = "search" if tried.get("search", 0) < 3 else random.choice(
+                    [a for a in ACTIONS if a not in ("ask", "wait")])
+                planned_steps, plan_origin = [], "unplanned"
             elif computer and sg.get("word"):
                 goal_steps = self._goal_plan()
                 if goal_steps:
                     action, planned_steps, plan_origin = goal_steps[0]["action"], goal_steps, "formed"
                 elif self._sees_what_it_seeks(w) and random.random() < REACH_PROB:
-                    # 찾던 게 눈앞에 보이면 손을 뻗는다(누른다) — 타고난 끌림. 가끔은 다른 것도 해 본다.
-                    action, planned_steps, plan_origin = "follow", [], "unplanned"
+                    # 찾던 게 눈앞에 보이면 손을 뻗는다 — 타고난 끌림. 누를지 두 번 누를지(열기·실행)는 겪은 대로.
+                    action, planned_steps, plan_origin = self._reach_action(w), [], "unplanned"
                 else:
                     new = self._try_new_method(action)
                     if new != action:
