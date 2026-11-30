@@ -24,7 +24,27 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("Content-Type",ctype)
         self.send_header("Content-Length",str(len(body))); self.end_headers()
         self.wfile.write(body)
+    # ── 보안: 이 PC의 이 화면에서 온 요청만 받는다 ──
+    #  - Host가 localhost/127.0.0.1이 아니면 거절(DNS 리바인딩 막기)
+    #  - 다른 웹사이트(Origin)가 보낸 요청은 거절(몰래 보내는 요청 막기)
+    #  - POST는 JSON만(다른 사이트가 폼으로 몰래 보내지 못하게)
+    def _local_hosts(self):
+        return {f"localhost:{PORT}", f"127.0.0.1:{PORT}", f"[::1]:{PORT}"}
+    def _request_allowed(self, post):
+        hosts = self._local_hosts()
+        if self.headers.get("Host", "") not in hosts:
+            return False
+        origin = self.headers.get("Origin")
+        if origin is not None and origin not in {"http://" + h for h in hosts}:
+            return False
+        if post and not (self.headers.get("Content-Type", "").split(";")[0].strip() == "application/json"):
+            return False
+        return True
+    def _refuse(self):
+        self._json({"ok": False, "error": "이 PC의 아기 화면에서 온 요청만 받아요"}, 403)
     def do_GET(self):
+        if not self._request_allowed(post=False):
+            return self._refuse()
         if self.path in ("/","/index.html"):
             self._file(os.path.join(HERE,"index.html"),"text/html; charset=utf-8")
         elif self.path.startswith("/browsing"):
@@ -54,6 +74,8 @@ class Handler(BaseHTTPRequestHandler):
             s=baby.get_baby().stats(); s["auto"]=baby.auto.status(); self._json(s)
         else: self._json({"error":"not found"},404)
     def do_POST(self):
+        if not self._request_allowed(post=True):
+            return self._refuse()
         n=int(self.headers.get("Content-Length",0))
         raw=self.rfile.read(n) if n else b"{}"
         try: data=json.loads(raw.decode("utf-8") or "{}")

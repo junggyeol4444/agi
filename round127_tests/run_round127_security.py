@@ -1,0 +1,28 @@
+"""Run the server security test in an isolated temporary folder (no network).
+
+Usage: python round127_tests/run_round127_security.py
+"""
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+TEST = Path(__file__).resolve().parent / "test_server_security.py"
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="baby-round127s-") as td:
+        d = Path(td)
+        for name in ("baby.py", "computer_world.py", "long_memory.py", "language_learning.py", "server.py", "index.html"):
+            shutil.copy(ROOT / name, d / name)
+        shutil.copy(TEST, d / TEST.name)
+        r = subprocess.run([sys.executable, "-B", TEST.name], cwd=d, text=True,
+                           encoding="utf-8", errors="replace", stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=600)
+        print(r.stdout)
+        print("exit", r.returncode)
+        return r.returncode
+
+if __name__ == "__main__":
+    raise SystemExit(main())
