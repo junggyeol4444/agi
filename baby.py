@@ -686,6 +686,7 @@ class Baby:
         self.imitation_state={}   # 사람이 하는 걸 보고 배운 것(person_watch.Imitation)
         self.recall_state={}      # 꺼내 보기: 기억 세기와 떠올려 본 기록(recall_practice.RecallPractice)
         self.sleep_state={}       # 잠: 마지막으로 잔 걸음, 잔 횟수, 잠 기록
+        self.surprise_state={}    # 놀란 것: 기록과 다시 해 본 결과
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
@@ -2048,6 +2049,55 @@ class Baby:
                    f"(약했던 것일수록 더 굳힘), 다시 묶기, 수수께끼 생각")
         return rec
 
+    SURPRISE_AT = 0.5        # 이만큼 자신 있던 예측이 틀리면 '놀람'
+    SURPRISE_EXTRA = 2       # 놀란 일은 이만큼 더 세게 배운다(겪은 횟수에 더함)
+
+    def _notice_surprise(self, w, action, forecast, agreement, actual, key):
+        """놀람: 자신 있던 예측이 크게 틀렸다. 그 일을 더 세게 배우고, 다시 가서 또 그런지 시험해 본다
+        (아기는 예상을 어긴 물건을 더 잘 배우고 더 만져 본다 — Stahl & Feigenson 2015)."""
+        alts = forecast.get("alternatives") or []
+        if not alts or agreement is None:
+            return None
+        conf = max(a["weight"] for a in alts)
+        surprise = conf * (1.0 - agreement)
+        if surprise < self.SURPRISE_AT:
+            return None
+        if key is not None:
+            self.memory[key][actual] += self.SURPRISE_EXTRA          # 더 세게 배운다
+        st = getattr(self, "surprise_state", None)
+        if not isinstance(st, dict) or not st:
+            st = self.surprise_state = {"log": [], "count": 0}
+        where, focus = getattr(self, "_where_before", (None, None))
+        rec = {"tick": self.lived, "어디서": where, "무엇에": focus, "행동": action, "놀란 정도": round(surprise, 2),
+               "예상": list(alts[0]["signal"]), "실제": list(actual), "다시 해 봄": None}
+        st["log"] = (st.get("log", []) + [rec])[-30:]
+        st["count"] = st.get("count", 0) + 1
+        self._clog(f"😮 놀람: '{where}'에서 {action}{'(' + str(focus) + ')' if focus else ''} — 예상과 다름({rec['놀란 정도']})")
+        g = getattr(self, "current_goal", None) or {}
+        if where and (not g.get("word") or g.get("from") in ("self", "retry", "recall", "hypothesis")):
+            if g.get("word"):
+                self._finish_goal(False, "놀란 것을 먼저 시험")
+            self.current_goal = {"word": where, "since": self.lived, "from": "surprise", "redo": action,
+                                 "focus": focus, "expect": list(actual), "methods": {}, "record": len(st["log"]) - 1}
+        return rec
+
+    def _surprise_retest(self, env, action, g):
+        """놀란 곳에서 그때 한 걸 다시 해 봤으면: 또 그랬는지 기록하고 끝낸다."""
+        if not g.get("armed"):
+            g["armed"] = True          # 놀란 그 걸음은 빼고, 다음 걸음부터 시험
+            return False
+        where, focus = getattr(self, "_where_before", (None, None))
+        if where != g.get("word") or action != g.get("redo"):
+            return False
+        again = set(env.observation()) == set(g.get("expect") or ())
+        st = getattr(self, "surprise_state", None) or {}
+        i = g.get("record")
+        if isinstance(i, int) and 0 <= i < len(st.get("log", [])):
+            st["log"][i]["다시 해 봄"] = "또 그랬음" if again else "이번엔 달랐음"
+        self._clog(f"🔬 놀란 것 다시 해 봄: '{where}'에서 {action} → {'또 그랬음(진짜 그런 것)' if again else '이번엔 달랐음'}")
+        self._finish_goal(True, "다시 해 봄")
+        return True
+
     def _after_computer_step(self, env, action):
         """한 걸음 뒤: 본 단어, 읽은 페이지, 들은 말, 사람의 부탁을 기억에 넣는다."""
         tick = self.lived
@@ -2176,10 +2226,14 @@ class Baby:
             waiting_tone = bool(g.get("frame")) and pend.get("frame") == g.get("frame") and pend.get("word") == goal
             # 말로 받은 부탁은 사람 반응으로 끝난다(보여 줬다고 내가 생각해도, 사람이 좋아해야 끝)
             on_it = env.screen.title == goal or (env.screen.kind == "screen" and goal in (env.screen.title or ""))
+            if g.get("from") == "surprise":
+                if self._surprise_retest(env, action, g):
+                    return
+                on_it = False
             if not waiting_tone and (env.screen.kind in self._goal_kinds() or env.screen.kind == "screen") and on_it:
                 self._finish_goal(True, action)
             elif tick - (self.current_goal.get("since") or tick) >= (
-                    SELF_PATIENCE if g.get("from") in ("self", "retry", "hypothesis", "recall") else self.GOAL_PATIENCE):
+                    SELF_PATIENCE if g.get("from") in ("self", "retry", "hypothesis", "recall", "surprise") else self.GOAL_PATIENCE):
                 self._finish_goal(False, "오래 못 찾음")
 
     def computer_request(self, word, source="human"):
@@ -2357,6 +2411,7 @@ class Baby:
                 "가설": self._hypotheses().view(),
                 "사람을 보고 배운 것": self._imitation().view(),
                 "꺼내 보기": self._recall().view(self.lived),
+                "놀란 것": list((getattr(self, "surprise_state", None) or {}).get("log", [])[-8:]),
                 "잠": {"잔 횟수": (getattr(self, "sleep_state", None) or {}).get("count", 0),
                        "최근 잠": list((getattr(self, "sleep_state", None) or {}).get("log", [])[-5:])},
                 "최근 한 일": list(self.computer_log[-15:]),
@@ -2628,7 +2683,13 @@ class Baby:
             action, planned_steps, plan_origin = self.select_experiential_plan()
             if computer and not (getattr(self, "current_goal", None) or {}).get("word"):
                 action, planned_steps, plan_origin = self._imitate(w, action, planned_steps, plan_origin)
-            if computer and (getattr(self, "current_goal", None) or {}).get("word"):
+            sg = getattr(self, "current_goal", None) or {}
+            if computer and sg.get("from") == "surprise" and w.screen.title == sg.get("word"):
+                # 놀란 곳에 왔다: 그때 한 걸 다시 해 본다(또 그럴까?)
+                if sg.get("focus"):
+                    w.focus = sg["focus"]
+                action, planned_steps, plan_origin = sg["redo"], [], "unplanned"
+            elif computer and sg.get("word"):
                 goal_steps = self._goal_plan()
                 if goal_steps:
                     action, planned_steps, plan_origin = goal_steps[0]["action"], goal_steps, "formed"
@@ -2647,6 +2708,8 @@ class Baby:
         years=self.lived/TICKS_PER_YEAR
         world_before = w.action_state() if injected is None else None
         effect_prediction = self.action_effect_prediction(action, world_before)
+        if computer:
+            self._where_before = (getattr(w.screen, "title", None), w.focus)
         if computer and action == "ask":
             # 묻기는 말로 한다: 배운 질문 틀로 묻는 말을 만든다(모르면 단어만)
             w.ask_text, self._asked_frame = self._compose_question(w.focus)
@@ -2681,6 +2744,8 @@ class Baby:
         first=(k is not None and actual not in self.memory[k])
         if k is not None: self.memory[k][actual]+=1
         self.hist.append(actual)
+        if computer and injected is None:
+            self._notice_surprise(w, action, forecast, agreement, actual, k)
 
         # 1단계 기분 = 예측안정 + 호기심 + (2단계)행동보상
         # Continuous relational feedback affects internal state even when
@@ -4733,7 +4798,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
