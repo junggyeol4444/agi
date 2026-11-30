@@ -687,6 +687,7 @@ class Baby:
         self.recall_state={}      # 꺼내 보기: 기억 세기와 떠올려 본 기록(recall_practice.RecallPractice)
         self.sleep_state={}       # 잠: 마지막으로 잔 걸음, 잔 횟수, 잠 기록
         self.surprise_state={}    # 놀란 것: 기록과 다시 해 본 결과
+        self.lp_state={}          # 배움이 느는 곳: 곳마다 최근 예측이 틀린 정도(learning_progress.LearningProgress)
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
@@ -1625,7 +1626,10 @@ class Baby:
                             if a.get("text") == "몰라" or a.get("understood") is False)
             dead_ends += 1 if word in (getattr(self, "open_questions", None) or {}) else 0   # 물어 놓고 기다리는 중
             opened = read.get(word, {}).get("times", 0) + seen.get(word, {}).get("열어봄", 0)
-            return (cur.get(word, 0) + link + novelty) / ((1.0 + opened) * (1.0 + dead_ends))
+            # 요즘 배움이 느는 곳(무리)의 말이면 더 끌린다
+            grow = 1.0 + self.LP_WEIGHT * lpm.pull(self._region_of(word)) if self._region_of(word) else 1.0
+            return grow * (cur.get(word, 0) + link + novelty) / ((1.0 + opened) * (1.0 + dead_ends))
+        lpm = self._lp()
         return interest
 
     def _sees_what_it_seeks(self, env):
@@ -2098,6 +2102,25 @@ class Baby:
         self._finish_goal(True, "다시 해 봄")
         return True
 
+    LP_WEIGHT = 2.0          # 배움이 느는 곳의 말에 더 끌리는 정도
+
+    def _lp(self):
+        m = getattr(self, "_lp_mem", None)
+        if m is None:
+            import learning_progress
+            m = learning_progress.LearningProgress()
+            m.restore(getattr(self, "lp_state", None) or {})
+            self._lp_mem = m
+        return m
+
+    def _region_of(self, word):
+        """말이 속한 곳: 묶어 생각한 무리(있으면)."""
+        if not word:
+            return None
+        c = self._concepts()
+        gid = c.member_of.get(word)
+        return f"무리:{c.label(gid)}" if gid else None
+
     def _after_computer_step(self, env, action):
         """한 걸음 뒤: 본 단어, 읽은 페이지, 들은 말, 사람의 부탁을 기억에 넣는다."""
         tick = self.lived
@@ -2412,6 +2435,7 @@ class Baby:
                 "사람을 보고 배운 것": self._imitation().view(),
                 "꺼내 보기": self._recall().view(self.lived),
                 "놀란 것": list((getattr(self, "surprise_state", None) or {}).get("log", [])[-8:]),
+                "배움이 느는 곳": self._lp().view(),
                 "잠": {"잔 횟수": (getattr(self, "sleep_state", None) or {}).get("count", 0),
                        "최근 잠": list((getattr(self, "sleep_state", None) or {}).get("log", [])[-5:])},
                 "최근 한 일": list(self.computer_log[-15:]),
@@ -2746,6 +2770,10 @@ class Baby:
         self.hist.append(actual)
         if computer and injected is None:
             self._notice_surprise(w, action, forecast, agreement, actual, k)
+            if agreement is not None:
+                where = (getattr(self, "_where_before", None) or (None, None))[0]
+                region = self._region_of(where) or (f"화면:{world_before.get('screen')}" if world_before else None)
+                self._lp().record(region, 1.0 - agreement)     # 이 곳에서 예측이 얼마나 틀렸나
 
         # 1단계 기분 = 예측안정 + 호기심 + (2단계)행동보상
         # Continuous relational feedback affects internal state even when
@@ -4798,7 +4826,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
@@ -4857,6 +4885,8 @@ class Baby:
             self.imitation_state = self._imit.snapshot()
         if getattr(self, "_recall_mem", None) is not None:
             self.recall_state = self._recall_mem.snapshot()
+        if getattr(self, "_lp_mem", None) is not None:
+            self.lp_state = self._lp_mem.snapshot()
         lang = getattr(self, "_lang", None)
         if lang is not None:
             self.language_state = {"morph": lang[0].snapshot(), "frames": lang[1].snapshot(),
@@ -5255,6 +5285,7 @@ class Baby:
         self._hypo_book = None
         self._imit = None
         self._recall_mem = None
+        self._lp_mem = None
         self._speech = None
         self._semantic = None
         ledger_path = d.get("event_ledger_path")
