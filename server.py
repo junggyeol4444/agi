@@ -13,6 +13,14 @@ PORT = 8000
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*a): pass
+    def end_headers(self):
+        # 보안: 다른 사이트가 아기 화면을 몰래 자기 페이지에 넣고 누르게 속이지 못하게(클릭재킹),
+        # 받은 내용을 다른 종류로 짐작해서 실행하지 않게
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        super().end_headers()
     def _json(self,obj,code=200):
         body=json.dumps(obj).encode("utf-8")
         self.send_response(code)

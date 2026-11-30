@@ -265,9 +265,10 @@ class RealFiles:
     def __init__(self, roots, programs=(), max_bytes=20000):
         import os
         self.os = os
-        self.roots = {os.path.basename(os.path.normpath(r)) or r: os.path.abspath(r)
+        # realpath: 바로가기(심볼릭 링크)를 따라간 진짜 위치로 비교한다(허락한 폴더 밖으로 못 나가게)
+        self.roots = {os.path.basename(os.path.normpath(r)) or r: os.path.realpath(r)
                       for r in roots if os.path.isdir(r)}
-        self.programs = {os.path.abspath(p) for p in programs}
+        self.programs = {os.path.realpath(p) for p in programs}
         self.max_bytes = max_bytes
 
     def _abs(self, path):
@@ -278,7 +279,7 @@ class RealFiles:
         base = self.roots.get(root)
         if base is None:
             return None
-        full = os.path.abspath(os.path.join(base, rest)) if rest else base
+        full = os.path.realpath(os.path.join(base, rest)) if rest else base
         if os.path.commonpath([full, base]) != base:      # 허락한 폴더 밖은 못 본다
             return None
         return full

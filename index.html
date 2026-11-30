@@ -56,6 +56,7 @@
   </div>
 </div>
 <script>
+function esc(x){ return String(x==null?"":x).replace(/[&<>]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }  // 밖에서 온 글이 화면에서 코드로 돌지 않게
 const STEPS = [
   { n:10, name:"🧠 자라는 모습", age:"기억·말·부탁 보기",
     desc:"아이가 겪어서 생긴 것을 그대로 보여줘요: 평생 기억 크기, 스스로 찾은 말 조각, 말 틀을 듣고 무엇을 해야 하는지 배운 정도, 반응 단어, 지어낸 문장, 부탁 기록. 아래 '도구'에는 화면 버튼이 없던 기능도 모았어요." },
@@ -90,7 +91,7 @@ function drawSteps(){
   for(const s of STEPS){
     const d = document.createElement("div");
     d.className = "step" + (s.n===cur ? " on":"");
-    d.innerHTML = `<span class="n">${s.n>0?s.n:"⚙"}</span>` + s.name + `<span class="age">${s.age}</span>`;
+    d.innerHTML = `<span class="n">${esc(s.n>0?s.n:"⚙")}</span>` + s.name + `<span class="age">${esc(s.age)}</span>`;
     d.onclick = ()=>{ cur=s.n; drawSteps(); drawContent(); };
     el.appendChild(d);
   }
@@ -99,7 +100,7 @@ async function refreshStatus(){
   try{
     const s = await (await fetch("/stats")).json();
     document.getElementById("status").innerHTML =
-      `나이 <b>${s.age_label||"?"}</b> · 단계 <b>${s.stage_name||"?"}</b> · 아는 단어 <b>${s.words_known||0}</b>개 · 들은 문장 <b>${s.sentences_heard||0}</b>`;
+      `나이 <b>${esc(s.age_label||"?")}</b> · 단계 <b>${esc(s.stage_name||"?")}</b> · 아는 단어 <b>${esc(s.words_known||0)}</b>개 · 들은 문장 <b>${esc(s.sentences_heard||0)}</b>`;
     // 자동 화면이면 활동 로그·버튼 갱신
     if((cur===3||cur===4)) loadMind();
     if(cur===6) loadWeb();
@@ -110,7 +111,7 @@ async function refreshStatus(){
       const slog=document.getElementById("side_log");
       if(slog){
         const acts=s.auto.activity||[];
-        slog.innerHTML = acts.length? acts.map(a=>`<div class="actline">${a}</div>`).join("") : "<div class='hint'>자동 성장을 켜면 여기 실시간으로 떠요.</div>";
+        slog.innerHTML = acts.length? acts.map(a=>`<div class="actline">${esc(a)}</div>`).join("") : "<div class='hint'>자동 성장을 켜면 여기 실시간으로 떠요.</div>";
       }
     }
     // 진짜 화면: 아기가 '컴퓨터 써도 돼?' 하고 물으면 어느 화면에서든 위에 띄운다
@@ -152,25 +153,25 @@ async function loadSelf(){
     const r=await post("/self",{});
     const a=r.assess||{};
     const e1=document.getElementById("m_assess");
-    if(e1) e1.innerHTML=`<div class="actline">확실히 아는 것 <b>${a["확실"]||0}</b> · 배우는 중 <b>${a["배우는중"]||0}</b> · 궁금한 것 <b>${a["궁금"]||0}</b> · 의심 <b>${a["의심"]||0}</b> · 관계 <b>${a["관계"]||0}</b> · 비유 <b>${a["비유"]||0}</b></div>`
-      + ((a["추상으로_아는것"]||[]).length? `<div class="actline">추상으로 아는 것: ${(a["추상으로_아는것"]||[]).join(", ")}</div>`:"");
+    if(e1) e1.innerHTML=`<div class="actline">확실히 아는 것 <b>${esc(a["확실"]||0)}</b> · 배우는 중 <b>${esc(a["배우는중"]||0)}</b> · 궁금한 것 <b>${esc(a["궁금"]||0)}</b> · 의심 <b>${esc(a["의심"]||0)}</b> · 관계 <b>${esc(a["관계"]||0)}</b> · 비유 <b>${esc(a["비유"]||0)}</b></div>`
+      + ((a["추상으로_아는것"]||[]).length? `<div class="actline">추상으로 아는 것: ${esc((a["추상으로_아는것"]||[]).join(", "))}</div>`:"");
     const e2=document.getElementById("m_plan");
-    if(e2){const p=r.plan||[]; e2.innerHTML=p.length? p.map((x,i)=>`<div class="actline">${i+1}) ${x["할일"]} — ${x["이유"]}</div>`).join("") : "<div class='hint'>아직 계획이 없어요 — 궁금한 게 생기면 스스로 세워요.</div>";}
+    if(e2){const p=r.plan||[]; e2.innerHTML=p.length? p.map((x,i)=>`<div class="actline">${esc(i+1)}) ${esc(x["할일"])} — ${esc(x["이유"])}</div>`).join("") : "<div class='hint'>아직 계획이 없어요 — 궁금한 게 생기면 스스로 세워요.</div>";}
     const e3=document.getElementById("m_first");
-    if(e3){const f=r.first_words||[]; e3.innerHTML=f.length? f.map(x=>`<div class="actline">• '${x["단어"]}' → “${x["말"]}”</div>`).join("") : "<div class='hint'>아직 없어요 — 살면서 처음 확실히 알게 되면 여기 떠요.</div>";}
+    if(e3){const f=r.first_words||[]; e3.innerHTML=f.length? f.map(x=>`<div class="actline">• '${esc(x["단어"])}' → “${esc(x["말"])}”</div>`).join("") : "<div class='hint'>아직 없어요 — 살면서 처음 확실히 알게 되면 여기 떠요.</div>";}
   }catch(e){}
 }
 async function loadSocial(){
   try{
     const r=await post("/social",{});
-    const f=(id,arr,fn,empty)=>{const e=document.getElementById(id); if(e) e.innerHTML=(arr&&arr.length)? arr.map(fn).join("") : `<div class="hint">${empty}</div>`;};
-    f("m_pref", r.prefs, x=>`<div class="actline">• ${x["것"]} — ${x["느낌"]}</div>`, "아직 없어요 — 겪을 때 기분이 쌓이면 생겨요.");
-    f("m_meta", r.metaphors, x=>`<div class="actline">• ${x["말"]} ~ ${x["처럼"]}처럼 (${(x["같이쓰는말"]||[]).slice(0,3).join(", ")})</div>`, "아직 없어요 — \"시간은 돈이다\" 같은 말을 들으면 생겨요.");
-    f("m_invented", r.invented_metaphors, x=>`<div class="actline">• ${x["말"]||x.a||""} ~ ${x["처럼"]||x.b||""}처럼 (${((x["같이쓰는말"]||x.shared||[])).slice(0,3).join(", ")})</div>`, "아직 없어요 — 아는 개념이 늘고, 하는 일이 겹치는 짝이 생기면 스스로 만들어요.");
-    f("m_partner", r.partner, x=>`<div class="actline">• ${x["말"]} (${x["번"]}번)</div>`, "아직 없어요 — 말을 걸면 기억해요.");
-    f("m_partnermind", r.partner_mind, x=>`<div class="actline">• ${typeof x==="string"?x:(x["말"]||"")+" — "+(x["추측"]||x["생각"]||"")}</div>`, "아직 없어요 — 같은 걸 자꾸 물으면 상대 마음을 추측해요.");
-    f("m_empathy", r.empathy, x=>`<div class="actline">• ${x["것"]}: ${x["말"]}${x["내기분"]?` (내 기분: ${x["내기분"]})`:""}</div>`, "아직 없어요 — 내가 겪은 기분이 쌓이면 공감해요.");
-    f("m_doubt", r.doubts, x=>`<div class="actline">• ${x["말"]}: ${(x["사이"]||[]).join(" ↔ ")}</div>`, "지금 의심은 없어요.");
+    const f=(id,arr,fn,empty)=>{const e=document.getElementById(id); if(e) e.innerHTML=(arr&&arr.length)? arr.map(fn).join("") : `<div class="hint">${esc(empty)}</div>`;};
+    f("m_pref", r.prefs, x=>`<div class="actline">• ${esc(x["것"])} — ${esc(x["느낌"])}</div>`, "아직 없어요 — 겪을 때 기분이 쌓이면 생겨요.");
+    f("m_meta", r.metaphors, x=>`<div class="actline">• ${esc(x["말"])} ~ ${esc(x["처럼"])}처럼 (${esc((x["같이쓰는말"]||[]).slice(0,3).join(", "))})</div>`, "아직 없어요 — \"시간은 돈이다\" 같은 말을 들으면 생겨요.");
+    f("m_invented", r.invented_metaphors, x=>`<div class="actline">• ${esc(x["말"]||x.a||"")} ~ ${esc(x["처럼"]||x.b||"")}처럼 (${esc(((x["같이쓰는말"]||x.shared||[])).slice(0,3).join(", "))})</div>`, "아직 없어요 — 아는 개념이 늘고, 하는 일이 겹치는 짝이 생기면 스스로 만들어요.");
+    f("m_partner", r.partner, x=>`<div class="actline">• ${esc(x["말"])} (${esc(x["번"])}번)</div>`, "아직 없어요 — 말을 걸면 기억해요.");
+    f("m_partnermind", r.partner_mind, x=>`<div class="actline">• ${esc(typeof x==="string"?x:(x["말"]||"")+" — "+(x["추측"]||x["생각"]||""))}</div>`, "아직 없어요 — 같은 걸 자꾸 물으면 상대 마음을 추측해요.");
+    f("m_empathy", r.empathy, x=>`<div class="actline">• ${esc(x["것"])}: ${esc(x["말"])}${x["내기분"]?` (내 기분: ${esc(x["내기분"])})`:""}</div>`, "아직 없어요 — 내가 겪은 기분이 쌓이면 공감해요.");
+    f("m_doubt", r.doubts, x=>`<div class="actline">• ${esc(x["말"])}: ${esc((x["사이"]||[]).join(" ↔ "))}</div>`, "지금 의심은 없어요.");
   }catch(e){}
 }
 async function loadWeb(){
@@ -182,19 +183,19 @@ async function loadWeb(){
     if(!items.length){ e.innerHTML = "<div class='hint'>아직 관계망이 없어요. 자동 성장 + ⚙검색을 켜고 살게 두면, 찾아 배우며 스스로 관계를 쌓아요.</div>"; return; }
     e.innerHTML = items.map(x=>{
       const c = (typeof x.confidence==="number") ? x.confidence : null;
-      const bar = c===null ? "" : ` <span style="color:${c>=0.6?'#6fcf97':c>=0.3?'#e0b34a':'#9aa0b0'}">[확신 ${c}]</span>`;
-      return `<div class="actline">• <b>${x.from}</b> —[${x.kind}]→ <b>${x.to}</b>${bar}</div>`;
+      const bar = c===null ? "" : ` <span style="color:${esc(c>=0.6?'#6fcf97':c>=0.3?'#e0b34a':'#9aa0b0')}">[확신 ${esc(c)}]</span>`;
+      return `<div class="actline">• <b>${esc(x.from)}</b> —[${esc(x.kind)}]→ <b>${esc(x.to)}</b>${bar}</div>`;
     }).join("");
     const ab=document.getElementById("m_abstract");
-    if(ab){ const arr=r.abstract||[]; ab.innerHTML = arr.length? arr.map(x=>`<div class="actline">• <b>${x.word}</b> (${x.kind}) — 추상</div>`).join("") : "<div class='hint'>아직 추상 개념을 구분 못 했어요.</div>"; }
+    if(ab){ const arr=r.abstract||[]; ab.innerHTML = arr.length? arr.map(x=>`<div class="actline">• <b>${esc(x.word)}</b> (${esc(x.kind)}) — 추상</div>`).join("") : "<div class='hint'>아직 추상 개념을 구분 못 했어요.</div>"; }
     const an=document.getElementById("m_analogy");
-    if(an){ const arr=r.analogy||[]; an.innerHTML = arr.length? arr.map(x=>`<div class="actline">• <b>${x.a}</b> ~ <b>${x.b}</b> (${x.why})</div>`).join("") : "<div class='hint'>아직 닮은 개념을 못 찾았어요.</div>"; }
+    if(an){ const arr=r.analogy||[]; an.innerHTML = arr.length? arr.map(x=>`<div class="actline">• <b>${esc(x.a)}</b> ~ <b>${esc(x.b)}</b> (${esc(x.why)})</div>`).join("") : "<div class='hint'>아직 닮은 개념을 못 찾았어요.</div>"; }
   }catch(e){}
 }
 async function loadMind(){
   try{
     const m = await post("/mind",{});
-    const fill=(id,arr,empty)=>{const e=document.getElementById(id); if(e) e.innerHTML = (arr&&arr.length)? arr.map(x=>`<div class="actline">• ${x}</div>`).join("") : `<div class="hint">${empty}</div>`;};
+    const fill=(id,arr,empty)=>{const e=document.getElementById(id); if(e) e.innerHTML = (arr&&arr.length)? arr.map(x=>`<div class="actline">• ${esc(x)}</div>`).join("") : `<div class="hint">${esc(empty)}</div>`;};
     fill("m_curious", m.curious, "아직 궁금한 게 없어요. 자동 성장을 켜고 살게 두면 생겨요.");
     fill("m_learned", m.learned, "아직 찾아 배운 게 없어요. 자동 성장 + ⚙검색을 켜보세요.");
     fill("m_inferred", m.inferred, "아직 추론한 게 없어요. 더 배우면 스스로 추론해요.");
@@ -239,8 +240,8 @@ function _appendChat(who, text, cls){
   const d=document.createElement("div");
   d.style.margin="6px 0";
   d.innerHTML = (who==="나")
-    ? `<b style="color:#7aa2f7">나:</b> ${text}`
-    : `<b style="color:#9ece6a">아이:</b> ${text}` + (cls?` <span class="hint">(${cls})</span>`:"");
+    ? `<b style="color:#7aa2f7">나:</b> ${esc(text)}`
+    : `<b style="color:#9ece6a">아이:</b> ${esc(text)}` + (cls?` <span class="hint">(${esc(cls)})</span>`:"");
   log.appendChild(d); log.scrollTop=log.scrollHeight;
 }
 function v1(){ return (document.getElementById("i_tool")||{}).value?.trim()||""; }
@@ -348,7 +349,7 @@ function _appendFeedback(mind){
   const log=document.getElementById("chat_log"); if(!log) return;
   const d=document.createElement("div");
   d.style.margin="2px 0 8px 18px";
-  d.innerHTML = (mind?`<span class="hint">${mind}</span> `:"")
+  d.innerHTML = (mind?`<span class="hint">${esc(mind)}</span> `:"")
     + `<button onclick="sendFeedback(true,this)" style="padding:2px 8px">👍</button> `
     + `<button onclick="sendFeedback(false,this)" style="padding:2px 8px">👎</button>`;
   log.appendChild(d); log.scrollTop=log.scrollHeight;
@@ -358,7 +359,7 @@ async function sendFeedback(good, el){
     const r=await post("/feedback",{good:good});
     const box=el.parentElement;
     box.innerHTML = (r.learned&&r.learned.applied)
-      ? `<span class="hint">${good?"👍":"👎"} 알려줌 — '${r.learned.about}'에 ${r.learned.option} 한 게 ${good?"맞았다":"아니었다"}고 배움</span>`
+      ? `<span class="hint">${esc(good?"👍":"👎")} 알려줌 — '${esc(r.learned.about)}'에 ${esc(r.learned.option)} 한 게 ${esc(good?"맞았다":"아니었다")}고 배움</span>`
       : `<span class="hint">(반응할 말이 없음)</span>`;
   }catch(e){}
 }
@@ -465,7 +466,7 @@ async function doSay(){
   if(!w) return;
   const r=await post("/respond",{word:w});
   document.getElementById("o_say").innerHTML =
-    `<span class="me">나: ${w}</span>\n<span class="ai">AGI: ${(r.reply&&r.reply.say)||"…"}</span>`;
+    `<span class="me">나: ${esc(w)}</span>\n<span class="ai">AGI: ${esc((r.reply&&r.reply.say)||"…")}</span>`;
 }
 async function toggleAuto(){
   _auto=!_auto;
@@ -482,55 +483,55 @@ async function doLiveLoop(){
   const btn=document.getElementById("btn_live"); if(btn){btn.disabled=true; btn.textContent="사는 중…";}
   try{
     for(let i=1;i<=loops;i++){
-      show("o_live",`사는 중… (${i}/${loops}번째, 한 번에 ${ticks}틱)`);
+      show("o_live",`사는 중… (${esc(i)}/${esc(loops)}번째, 한 번에 ${esc(ticks)}틱)`);
       await post("/live",{steps:ticks});
       await refreshStatus();
     }
-    show("o_live",`다 살았어요. 총 ${ticks*loops}틱 (${ticks}틱 × ${loops}번). 부족하면 또 누르세요.`);
+    show("o_live",`다 살았어요. 총 ${esc(ticks*loops)}틱 (${esc(ticks)}틱 × ${esc(loops)}번). 부족하면 또 누르세요.`);
   }catch(e){ show("o_live","오류 — 서버가 켜져 있나요?"); }
   finally{ _living=false; if(btn){btn.disabled=false; btn.textContent="살게 하기 시작";} }
 }
 async function doSpeak(){
   const w=document.getElementById("i_speak").value.trim();
   const r=await post("/talk",{word:w});
-  show("o_speak", r.recalled_exp?`${w} → ${r.recalled_exp}${r.reply?' ("'+r.reply+'")':''}`:"그건 아직 몰라요");
+  show("o_speak", r.recalled_exp?`${esc(w)} → ${esc(r.recalled_exp)}${esc(r.reply?' ("'+r.reply+'")':'')}`:"그건 아직 몰라요");
 }
 async function doTeach(){
   const obj=document.getElementById("i_t_obj").value.trim();
   const word=document.getElementById("i_t_word").value.trim();
   await post("/teach",{obj:obj,word:word,lang:"ko",times:15});
-  show("o_teach",`'${obj}'을(를) '${word}'(으)로 가르쳤어요.`); refreshStatus();
+  show("o_teach",`'${esc(obj)}'을(를) '${esc(word)}'(으)로 가르쳤어요.`); refreshStatus();
 }
 async function doSentence(){
   const loops=Math.max(1, parseInt(document.getElementById("i_sent_loops").value)||1);
   let lines=[];
   for(let i=0;i<loops;i++){
     const r=await post("/sentence3",{lang:"ko"});
-    lines.push(r.sentence? `"${r.sentence}"` : (r.note||"(문장 못 만듦)"));
+    lines.push(r.sentence? `"${esc(r.sentence)}"` : esc(r.note||"(문장 못 만듦)"));
   }
   show("o_sent", lines.join("\n"));
 }
 async function doTalk(){
   const w=document.getElementById("i_talk").value.trim();
   const r=await post("/talk",{word:w});
-  show("o_talk", `<span class="me">나: ${w}</span>\n<span class="ai">AGI: ${r.recalled_exp||r.reply||"…"}</span>`);
+  show("o_talk", `<span class="me">나: ${esc(w)}</span>\n<span class="ai">AGI: ${esc(r.recalled_exp||r.reply||"…")}</span>`);
 }
 async function doConcept(){
   const w=document.getElementById("i_con").value.trim();
   const r=await post("/concept",{word:w});
-  if(!r.concept){ show("o_con",`'${w}'를 아직 몰라요.`); return; }
+  if(!r.concept){ show("o_con",`'${esc(w)}'를 아직 몰라요.`); return; }
   const c=r.concept, u=r.understand;
-  let t=`개념: ${c.개념}\n`;
-  if(c.이름&&Object.keys(c.이름).length) t+=`이름: ${Object.values(c.이름).join(", ")}\n`;
-  if(c.하는일&&c.하는일.length) t+=`하는 일: ${c.하는일.slice(0,5).join(", ")}\n`;
-  if(c.종류) t+=`종류: ${c.종류}\n`;
-  if(u) t+=`이해 깊이: ${u.수준} (${u.이해깊이}/7)`;
+  let t=`개념: ${esc(c.개념)}\n`;
+  if(c.이름&&Object.keys(c.이름).length) t+=`이름: ${esc(Object.values(c.이름).join(", "))}\n`;
+  if(c.하는일&&c.하는일.length) t+=`하는 일: ${esc(c.하는일.slice(0,5).join(", "))}\n`;
+  if(c.종류) t+=`종류: ${esc(c.종류)}\n`;
+  if(u) t+=`이해 깊이: ${esc(u.수준)} (${esc(u.이해깊이)}/7)`;
   show("o_con", t);
 }
 async function doRespond(){
   const w=document.getElementById("i_resp").value.trim();
   const r=await post("/respond",{word:w});
-  show("o_resp", `<span class="me">나: ${w}</span>\n<span class="ai">AGI: ${(r.reply&&r.reply.say)||"…"}</span>`);
+  show("o_resp", `<span class="me">나: ${esc(w)}</span>\n<span class="ai">AGI: ${esc((r.reply&&r.reply.say)||"…")}</span>`);
 }
 async function toggleSet(key, el){
   const want = !el.classList.contains("on");

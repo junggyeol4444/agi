@@ -269,18 +269,17 @@ def _make_browser():
     pw = sync_playwright().start()
     # 사람처럼 '진짜 창'을 띄운다(SHOW_BROWSER=True). 창을 못 띄우는 환경이면
     # 화면(스크린샷)만이라도 나오게 headless로 자동 전환한다.
-    _args = ["--no-sandbox", "--disable-blink-features=AutomationControlled",
-             "--start-maximized"]
+    # 보안: 크롬 보호막(샌드박스)은 켜 둔다(--no-sandbox 안 씀) — 나쁜 사이트가 PC에 손대지 못하게.
+    # 자동 프로그램이 아닌 척하는 설정(AutomationControlled 끄기, 가짜 브라우저 이름)은 쓰지 않는다(봇 탐지 우회 금지).
+    _args = ["--start-maximized"]
     try:
         browser = pw.chromium.launch(headless=not SHOW_BROWSER, args=_args)
     except Exception:
-        browser = pw.chromium.launch(headless=True, args=["--no-sandbox"])
+        browser = pw.chromium.launch(headless=True)
     ctx = browser.new_context(
-        user_agent=("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) "
-                    "Chrome/120.0 Safari/537.36"),
         viewport={"width": 1280, "height": 900},
         locale="ko-KR",
+        accept_downloads=False,          # 사이트가 파일을 몰래 내려받게 하지 못하게
     )
     return pw, browser, ctx
 

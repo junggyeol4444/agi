@@ -4,6 +4,7 @@
   2. another website's request (foreign Origin) is refused — e.g. /reset, /talk
   3. a form-like POST (text/plain) is refused (cannot be sent silently by other sites)
   4. a different Host (DNS rebinding) is refused, also for GET
+  5. the page cannot be put inside another site (clickjacking); outside text is escaped
 Runs the server on a free port on 127.0.0.1 in a temporary folder; no network.
 """
 import http.client
@@ -21,13 +22,13 @@ srv = server.ThreadingHTTPServer(("127.0.0.1", port), server.Handler)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 
 
-def call(method, path, body=None, headers=None):
+def call(method, path, body=None, headers=None, want_headers=False):
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
     h = {"Host": f"127.0.0.1:{port}"}
     h.update(headers or {})
     c.request(method, path, body=body, headers=h)
-    r = c.getresponse(); data = r.read(); c.close()
-    return r.status, data
+    r = c.getresponse(); data = r.read(); hd = dict(r.getheaders()); c.close()
+    return (r.status, data, hd) if want_headers else (r.status, data)
 
 
 own = {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json"}
@@ -52,5 +53,19 @@ assert st == 403, st
 st, _ = call("POST", "/growth", b"{}", {"Host": f"evil.example:{port}", "Content-Type": "application/json"})
 assert st == 403, st
 print("other hosts refused ok", flush=True)
+# 5) the page cannot be framed by other sites; what it shows from outside is escaped
+st, page, hd = call("GET", "/", want_headers=True)
+assert st == 200 and hd.get("X-Frame-Options") == "DENY" and "frame-ancestors 'none'" in hd.get("Content-Security-Policy", "")
+assert hd.get("X-Content-Type-Options") == "nosniff"
+html = page.decode("utf-8")
+assert "function esc(" in html
+import re, shutil, subprocess
+if shutil.which("node"):
+    m = re.search(r"function esc\(x\)\{.*?\}\s*(?=//)", html)
+    js = m.group(0) + ' console.log(esc("<img src=x onerror=alert(1)>&"));'
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True).stdout.strip()
+    assert out == "&lt;img src=x onerror=alert(1)&gt;&amp;", out
+    print("escape checked with node", flush=True)
+print("framing and escaping ok", flush=True)
 srv.shutdown()
 print("ROUND127_SERVER_SECURITY_OK", flush=True)

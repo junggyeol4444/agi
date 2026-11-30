@@ -202,6 +202,13 @@ with tempfile.TemporaryDirectory() as td:
         assert rf.read(bad) is None and rf.list(bad) is None, bad
     assert not rf.is_program("허락/메모.txt") and rf.run("허락/메모.txt", 0, random) is None
     assert rf.find("메모") == ["허락/메모.txt"] and rf.find("비밀") == [], "file search must stay inside the allowed folder"
+    try:                                   # a shortcut (symlink) inside the allowed folder must not lead outside
+        import os
+        os.symlink(str(outside / "비밀.txt"), str(root / "링크.txt"))
+        assert rf.read("허락/링크.txt") is None, "symlink escaped the allowed folder"
+        os.unlink(str(root / "링크.txt"))
+    except (OSError, NotImplementedError):
+        pass
     w = cw.ComputerWorld(cw.RealSource(fetch=fetch, seed_titles=["사과"]), person=cw.RealPerson(), seed=1, files=rf)
     go(cw.FILES_LINK); go("허락"); go("메모.txt")
     assert w.screen.kind == "file" and w.screen.text == "사과는 과일이다."
