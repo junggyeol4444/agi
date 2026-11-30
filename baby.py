@@ -33,6 +33,9 @@ SETTINGS = {
     # computer 세상의 내용: False = 시뮬레이션(사전으로 만든 페이지, 인터넷 안 씀)
     #                      True  = 진짜 인터넷(위키백과, 사용자 PC에서만)
     'internet': False,
+    # 진짜 화면: 켜면 사용자 PC의 실제 화면을 보고(글자 읽기) 마우스·키보드로 쓴다(screen_world.py).
+    # 컴퓨터 전체, 막는 것 없음(사용자 선택). 사람이 쓰는 중이면 묻고 10분 대답 없으면 씀. 기본은 꺼짐.
+    'screen': False,
     'real_search': True,   # 사람처럼 브라우저로 검색엔진 조사 — 기본 켜짐(네 컴퓨터).
                            # 아이가 찾는 방법 = 사람: 검색창에 치고 → 사이트 열어 읽음.
                            # (⚙설정에서 끌 수 있음. playwright 없으면 자동으로 못 켜짐)
@@ -52,7 +55,7 @@ def set_setting(key, value):
     else:
         SETTINGS[key] = bool(value)
     b = _current.get('baby')
-    if b is not None and key in ('world', 'internet'):
+    if b is not None and key in ('world', 'internet', 'screen'):
         b._env = None              # 다음 걸음에 새 세상으로 다시 만든다
         b.last_signal = None
     if b is not None:
@@ -1460,11 +1463,22 @@ class Baby:
         """지금 사는 세상. legacy면 예전 World, computer면 ComputerWorld."""
         if SETTINGS.get('world') != 'computer':
             return self.world
-        want = "internet" if SETTINGS.get('internet') else "simulation"
+        want = "screen" if SETTINGS.get('screen') else ("internet" if SETTINGS.get('internet') else "simulation")
         env = getattr(self, "_env", None)
         if env is None or getattr(env.source, "kind", None) != want:
             import computer_world as cw
             files = None
+            if want == "screen":
+                import screen_world as sw
+                env = sw.ScreenWorld(sw.make_io(), person=cw.RealPerson(), seed=self.lived)
+                st = getattr(self, "computer_env_state", None) or {}
+                if st.get("kind") == want:
+                    env.restore(st.get("state"))
+                missing = getattr(env.io, "missing", None)
+                if missing:
+                    print("진짜 화면에 필요한 것:", ", ".join(missing))
+                self._env = env
+                return env
             if want == "internet":
                 src = cw.RealSource(seed_titles=self._computer_seed_words)
                 person = cw.RealPerson()
@@ -1621,7 +1635,7 @@ class Baby:
             g["열어봄"] = g.get("열어봄", 0) + 1
             self.curiosity.pop(env.screen.title, None)
         read = env.last_read
-        if read and read["kind"] in ("page", "file", "output") and read.get("first_chunk"):
+        if read and read["kind"] in ("page", "file", "output", "screen") and read.get("first_chunk"):
             title, text = read["title"], read.get("text") or ""
             rp = self.read_pages.setdefault(title, {"text": text, "source": read.get("source"),
                                                     "times": 0, "first_tick": tick})
@@ -1697,7 +1711,8 @@ class Baby:
             pend = getattr(self, "pending_utterance", None) or {}
             waiting_tone = bool(g.get("frame")) and pend.get("frame") == g.get("frame") and pend.get("word") == goal
             # 말로 받은 부탁은 사람 반응으로 끝난다(보여 줬다고 내가 생각해도, 사람이 좋아해야 끝)
-            if not waiting_tone and env.screen.kind in self._goal_kinds() and env.screen.title == goal:
+            on_it = env.screen.title == goal or (env.screen.kind == "screen" and goal in (env.screen.title or ""))
+            if not waiting_tone and (env.screen.kind in self._goal_kinds() or env.screen.kind == "screen") and on_it:
                 self._finish_goal(True, action)
             elif tick - (self.current_goal.get("since") or tick) >= self.GOAL_PATIENCE:
                 self._finish_goal(False, "오래 못 찾음")
@@ -1980,6 +1995,24 @@ class Baby:
             f.update(pend["frame"], pend["option"], pend["option"] == "answer", self.lived)
             self.pending_utterance = {}
         self._clog(f"📚 '{word}' — 사람이 알려 줌: {text[:40]}")
+
+    def screen_status(self):
+        """화면용: 진짜 화면 쓰기 상태(허락·멈춤·최근 조작). 화면 세상이 아니면 꺼짐."""
+        env = getattr(self, "_env", None)
+        if env is None or getattr(env.source, "kind", None) != "screen":
+            return {"on": bool(SETTINGS.get('screen')), "active": False}
+        return dict(env.status(), on=True, active=True)
+
+    def answer_screen_permission(self, yes):
+        """사람이 '컴퓨터 써도 돼?'에 대답했다."""
+        env = getattr(self, "_env", None)
+        if env is None or getattr(env.source, "kind", None) != "screen":
+            return {"applied": False, "why": "진짜 화면을 쓰는 중이 아님"}
+        with self.lock:
+            env.answer_permission(bool(yes))
+            self._clog("🖥 컴퓨터 써도 돼? → " + ("응" if yes else "안 돼"))
+            self.save()
+        return {"applied": True, "permission": env.permission}
 
     def questions_for_person(self):
         """화면용: 진짜 사람에게 물었는데 아직 대답 못 받은 것(오래된 것부터)."""

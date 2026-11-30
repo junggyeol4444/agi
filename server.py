@@ -216,6 +216,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok":True,"learned":b.feedback(bool(data.get("good")), (data.get("text") or "").strip())})
         elif self.path=="/growth":
             self._json({"ok":True,"growth":baby.get_baby().growth_view()})
+        elif self.path=="/screen_status":
+            self._json({"ok":True,"screen":baby.get_baby().screen_status()})
+        elif self.path=="/screen_permission":
+            self._json({"ok":True,**baby.get_baby().answer_screen_permission(bool(data.get("yes")))})
         elif self.path=="/questions":
             self._json({"ok":True,"questions":baby.get_baby().questions_for_person()})
         elif self.path=="/answer":

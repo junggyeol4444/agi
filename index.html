@@ -113,6 +113,20 @@ async function refreshStatus(){
         slog.innerHTML = acts.length? acts.map(a=>`<div class="actline">${a}</div>`).join("") : "<div class='hint'>자동 성장을 켜면 여기 실시간으로 떠요.</div>";
       }
     }
+    // 진짜 화면: 아기가 '컴퓨터 써도 돼?' 하고 물으면 어느 화면에서든 위에 띄운다
+    try{
+      const sc=((await post("/screen_status",{})).screen)||{};
+      let bar=document.getElementById("screen_ask_bar");
+      if(sc.active && sc.permission==="asked"){
+        if(!bar){
+          bar=document.createElement("div"); bar.id="screen_ask_bar"; bar.className="card";
+          bar.innerHTML='🖥 아기: 컴퓨터 써도 돼? (10분 동안 대답이 없으면 그냥 써요) '+
+            '<button onclick="post(\'/screen_permission\',{yes:true}).then(()=>document.getElementById(\'screen_ask_bar\').remove())">응</button> '+
+            '<button onclick="post(\'/screen_permission\',{yes:false}).then(()=>document.getElementById(\'screen_ask_bar\').remove())">안 돼</button>';
+          document.getElementById("status").after(bar);
+        }
+      } else if(bar){ bar.remove(); }
+    }catch(e){}
     if(cur===9 && s.auto){
       const b=document.getElementById("btn_auto_main");
       if(b){ _auto=!!s.auto.running; b.textContent=_auto?"⏸ 자동 멈추기":"▶ 자동 성장 시작"; b.classList.toggle("go",_auto); }
@@ -252,6 +266,23 @@ async function loadGrowth(){
 }
 async function loadQuestions(){
   const o=document.getElementById("o_q");
+  const sr=await post("/screen_status",{}); const sc=sr.screen||{};
+  const ps=document.getElementById("o_screen");
+  if(ps){
+    ps.innerHTML="";
+    if(sc.active){
+      const info=document.createElement("div"); info.className="hint";
+      info.textContent=`🖥 진짜 화면: 허락=${sc.permission}${sc.blocked?" · "+sc.blocked:""}${sc.stopped?" · "+sc.stopped:""} · ${sc.last_control||""}`+(sc.missing&&sc.missing.length?` · 설치 필요: ${sc.missing.join(", ")}`:"");
+      ps.appendChild(info);
+      if(sc.permission==="asked"){
+        const d=document.createElement("div"); d.className="row"; d.style.gap="6px";
+        const lab=document.createElement("span"); lab.textContent="❓ 컴퓨터 써도 돼? (10분 동안 대답이 없으면 그냥 써요)";
+        const y=document.createElement("button"); y.textContent="응"; y.onclick=async()=>{ await post("/screen_permission",{yes:true}); loadQuestions(); };
+        const n=document.createElement("button"); n.textContent="안 돼"; n.onclick=async()=>{ await post("/screen_permission",{yes:false}); loadQuestions(); };
+        d.append(lab,y,n); ps.appendChild(d);
+      }
+    }
+  }
   const r=await post("/questions",{}); const qs=(r.questions||[]);
   if(!qs.length){ o.textContent="물어본 것 없음(진짜 인터넷 🌍 켜면 아기가 사람에게 물어요)"; return; }
   o.innerHTML="";
@@ -519,6 +550,7 @@ const CONTENT = {
       <div class="label">❓ 아기가 물어본 것 — 대답해 주세요</div>
       <div class="hint">대답하면 아기는 '들은 것'으로 기억하고(읽어서 확인해요), 그 묻는 말투가 통했다고 배워요. '못 알아듣겠어'를 누르면 그 말투가 안 통했다고 배워요.</div>
       <div class="row"><button class="go" onclick="loadQuestions()">새로 보기</button></div>
+      <div id="o_screen"></div>
       <div id="o_q"></div>
     </div>
     <div class="card">
@@ -717,6 +749,7 @@ const CONTENT = {
         ※ 만든 환경에선 막혀서 못 켰고, 네 컴퓨터에서만 작동해요. 검색은 사람처럼 브라우저를 띄워요.</div>
       <div>
         <span class="toggle" data-key="world" onclick="toggleSet('world',this)" title="켜면 몸 없는 컴퓨터로 산다(화면·링크·검색·사람). 끄면 예전 빛·소리 세상">💻 컴퓨터 세상</span>
+        <span class="toggle" data-key="screen" onclick="toggleSet('screen',this)" title="켜면 이 PC의 실제 화면을 보고(글자 읽기) 마우스·키보드로 써요. 컴퓨터 전체를 쓰고 막는 것이 없어요. 쓰는 중이면 써도 되는지 묻고, 10분 동안 대답이 없으면 그냥 써요. 마우스를 화면 왼쪽 위 구석으로 밀면 멈춰요.">🖥 진짜 화면 쓰기</span>
         <span class="toggle" data-key="internet" onclick="toggleSet('internet',this)" title="컴퓨터 세상의 내용: 켜면 진짜 인터넷(위키백과), 끄면 시뮬레이션(사전으로 만든 페이지)">🌍 진짜 인터넷</span>
         <span class="toggle" data-key="real_translation" onclick="toggleSet('real_translation',this)">🌐 번역</span>
         <span class="toggle" data-key="real_image" onclick="toggleSet('real_image',this)">🖼 사진</span>
