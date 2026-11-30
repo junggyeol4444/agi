@@ -684,6 +684,7 @@ class Baby:
         self.concept_state={}     # 묶어서 생각한 무리(concepts.ConceptMemory)
         self.hypothesis_state={}  # 세운 가설과 확인한 것(hypotheses.HypothesisBook)
         self.imitation_state={}   # 사람이 하는 걸 보고 배운 것(person_watch.Imitation)
+        self.recall_state={}      # 꺼내 보기: 기억 세기와 떠올려 본 기록(recall_practice.RecallPractice)
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
@@ -1958,6 +1959,44 @@ class Baby:
         self._clog(f"🪞 따라 해 봄: {act} '{what[:30]}'")
         return act, [], "unplanned"
 
+    RECALL_PROB = 0.1        # 할 일이 없을 때 이 확률로 흐려진 기억을 보지 않고 떠올려 본다
+
+    def _recall(self):
+        rc = getattr(self, "_recall_mem", None)
+        if rc is None:
+            import recall_practice
+            rc = recall_practice.RecallPractice(random.Random(self.lived + 41))
+            rc.restore(getattr(self, "recall_state", None) or {})
+            self._recall_mem = rc
+        return rc
+
+    def _practice_recall(self, tick):
+        """꺼내 보기: 흐려지기 시작한 것을 보지 않고 떠올려 보고, 적어 둔 글과 맞춰 본다.
+        못 떠올리면 다시 읽으러 간다(사람이 '잊었네, 다시 보자' 하듯)."""
+        if (self.current_goal or {}).get("word") or random.random() >= self.RECALL_PROB:
+            return None
+        rc = self._recall()
+        due = rc.due(tick)
+        if not due:
+            return None
+        word = due[0]
+        page = (getattr(self, "read_pages", {}) or {}).get(word) or {}
+        if not page.get("text"):
+            return None
+        morph, _ = self._language()
+        truth = [x for x in morph.segments(page["text"]) if x and not x.startswith("~")]
+        stored = list((self._semantic.cooc.get(word) or {}).keys())    # 머릿속 연결(읽을 때 생긴 것)
+        r = rc.attempt(word, stored, truth, tick)
+        if r is None:
+            return None
+        if r["ok"]:
+            self._clog(f"💭 떠올림: '{word}' ({int(r['share'] * 100)}% 기억, {r['gap']}걸음 만에)")
+        else:
+            self._clog(f"🤔 잘 기억 안 남: '{word}' ({int(r['share'] * 100)}%) — 다시 읽으러 감")
+            self._wonder(word)
+            self.current_goal = {"word": word, "since": self.lived, "from": "recall", "methods": {}}
+        return r
+
     def _after_computer_step(self, env, action):
         """한 걸음 뒤: 본 단어, 읽은 페이지, 들은 말, 사람의 부탁을 기억에 넣는다."""
         tick = self.lived
@@ -1988,6 +2027,10 @@ class Baby:
                                                     "times": 0, "first_tick": tick})
             rp["times"] += 1
             rp["last_tick"] = tick
+            if rp["times"] == 1:
+                self._recall().learned(title, tick)     # 처음 읽음: 기억 세기 시작
+            else:
+                self._recall().reread(title, tick)      # 다시 읽음: 조금 세짐
             if rp["times"] == 1:
                 morph.observe(text)          # 읽은 글로 말 조각을 배운다
                 for sent in re.split(r"[.!?]\s*", text):
@@ -2072,6 +2115,7 @@ class Baby:
             self._clog(f"⌛ '{pend['text']}' — 반응 없음 ({self._OPT_KO[pend['option']]})")
             self.pending_utterance = {}
         self._work_on_puzzles(tick)
+        self._practice_recall(tick)
         goal = (self.current_goal or {}).get("word")
         if goal:
             g = self.current_goal or {}
@@ -2084,7 +2128,7 @@ class Baby:
             if not waiting_tone and (env.screen.kind in self._goal_kinds() or env.screen.kind == "screen") and on_it:
                 self._finish_goal(True, action)
             elif tick - (self.current_goal.get("since") or tick) >= (
-                    SELF_PATIENCE if g.get("from") in ("self", "retry", "hypothesis") else self.GOAL_PATIENCE):
+                    SELF_PATIENCE if g.get("from") in ("self", "retry", "hypothesis", "recall") else self.GOAL_PATIENCE):
                 self._finish_goal(False, "오래 못 찾음")
 
     def computer_request(self, word, source="human"):
@@ -2261,6 +2305,7 @@ class Baby:
                 "묶어 생각한 것": self._concepts().view(),
                 "가설": self._hypotheses().view(),
                 "사람을 보고 배운 것": self._imitation().view(),
+                "꺼내 보기": self._recall().view(self.lived),
                 "최근 한 일": list(self.computer_log[-15:]),
             }
 
@@ -2285,6 +2330,7 @@ class Baby:
                 "비슷한 말": self._semantic.similar(word),
                 "생김새가 비슷한 말": self.looks_like(word),
                 "묶음": self._group_view(word),
+                "기억 남은 정도": round(self._recall().retention(word, self.lived), 2) if word in self._recall().items else None,
                 "가설": [{"가설": h["claim"], "상태": h["status"]} for h in self._hypotheses().about(word)],
                 "들은 말": [a["text"] for a in heard[-3:]],
                 "들은 말이 읽은 것과 맞음": [a.get("matches_reading") for a in heard[-3:]],
@@ -4632,7 +4678,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
@@ -4689,6 +4735,8 @@ class Baby:
             self.hypothesis_state = self._hypo_book.snapshot()
         if getattr(self, "_imit", None) is not None:
             self.imitation_state = self._imit.snapshot()
+        if getattr(self, "_recall_mem", None) is not None:
+            self.recall_state = self._recall_mem.snapshot()
         lang = getattr(self, "_lang", None)
         if lang is not None:
             self.language_state = {"morph": lang[0].snapshot(), "frames": lang[1].snapshot(),
@@ -5086,6 +5134,7 @@ class Baby:
         self._concept_mem = None
         self._hypo_book = None
         self._imit = None
+        self._recall_mem = None
         self._speech = None
         self._semantic = None
         ledger_path = d.get("event_ledger_path")
