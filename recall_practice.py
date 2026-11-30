@@ -7,6 +7,7 @@
   - 잘 꺼냈으면 기억이 크게 세진다(흐릿할 때 애써 꺼냈을수록 더). 다시 읽기만 하면 조금만 세진다.
   - 못 꺼냈으면 기억이 약해진 것을 알고 다시 궁금해한다(엔진이 다시 읽으러 가게 됨).
   - 그래서 떠올리는 간격이 저절로 점점 벌어진다(띄엄띄엄 복습).
+  - 잠(consolidate): 깨어 있는 동안 겪은 것을 다시 돌려 봐서 굳힌다. 약했던 것일수록 더 굳는다.
 숫자(처음 세기·늘어나는 정도)는 정해 둔 값이고, 연구에서 온 값이 아니다.
 """
 import math
@@ -19,6 +20,8 @@ RECALL_GAIN = 2.0         # 꺼내기에 성공했을 때 기본(흐릿했을수
 FAIL_KEEP = 0.6           # 못 꺼냈을 때 남는 세기
 DUE_RETENTION = 0.7       # 이만큼 흐려지면 꺼내 볼 때
 OK_SHARE = 0.6            # 설명 속 말을 이만큼 꺼내면 성공
+SLEEP_GAIN = 0.8          # 잠: 약했던(흐려진) 만큼 더 굳는 정도
+SLEEP_BASE = 0.1          # 잠: 그날 겪은 것은 조금씩은 다 굳는다
 
 
 class RecallPractice:
@@ -77,6 +80,20 @@ class RecallPractice:
         it["history"] = (it["history"] + [[tick, ok, round(share, 2), gap]])[-12:]
         return {"word": word, "ok": ok, "share": round(share, 2), "retention": round(r, 2),
                 "recalled": right[:8], "missed": sorted(truth - set(right))[:8], "gap": gap, "strength": round(it["S"], 1)}
+
+    def consolidate(self, since, tick, gain=None):
+        """잠: 깨어 있는 동안(since 뒤) 읽거나 떠올린 것을 다시 돌려 봐서 굳힌다. 약했던 것일수록 더 굳는다.
+        바뀐 것 [(말, 전 세기, 뒤 세기)]."""
+        gain = SLEEP_GAIN if gain is None else gain
+        out = []
+        for w, it in self.items.items():
+            if it["last"] < since:
+                continue
+            r = self.retention(w, tick)
+            before = it["S"]
+            it["S"] = before * (1.0 + gain * (1.0 - r) + SLEEP_BASE)
+            out.append((w, round(before, 1), round(it["S"], 1)))
+        return out
 
     def snapshot(self):
         return {"items": self.items}

@@ -685,6 +685,7 @@ class Baby:
         self.hypothesis_state={}  # 세운 가설과 확인한 것(hypotheses.HypothesisBook)
         self.imitation_state={}   # 사람이 하는 걸 보고 배운 것(person_watch.Imitation)
         self.recall_state={}      # 꺼내 보기: 기억 세기와 떠올려 본 기록(recall_practice.RecallPractice)
+        self.sleep_state={}       # 잠: 마지막으로 잔 걸음, 잔 횟수, 잠 기록
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
@@ -1997,6 +1998,56 @@ class Baby:
             self.current_goal = {"word": word, "since": self.lived, "from": "recall", "methods": {}}
         return r
 
+    SLEEP_AFTER = 1500       # 이만큼 깨어 있으면 잔다(걸음). 사람이 부탁한 걸 하는 중이면 미룬다.
+
+    def _maybe_sleep(self, tick):
+        st = getattr(self, "sleep_state", None)
+        if not isinstance(st, dict) or not st:
+            st = self.sleep_state = {"last": tick, "count": 0, "log": []}
+        if (self.current_goal or {}).get("from") == "human":
+            return None
+        if tick - st.get("last", tick) >= self.SLEEP_AFTER:
+            return self._sleep(tick)
+        return None
+
+    def _sleep(self, tick):
+        """잠: 깨어 있는 동안 겪은 것을 다시 돌려 본다.
+        - 읽고 떠올린 것을 굳힌다(약했던 것일수록 더).
+        - 단어 나누기가 늘었으면 예전에 읽은 글도 다시 나눠 뜻을 정리한다.
+        - 다시 묶어 보고(묶어서 생각하기) 새 가설을 세운다.
+        - 남겨 둔 수수께끼를 평소보다 길게 생각해 본다."""
+        st = getattr(self, "sleep_state", None)
+        if not isinstance(st, dict) or not st:
+            st = self.sleep_state = {"last": tick, "count": 0, "log": []}
+        since = st.get("last", 0)
+        firmed = self._recall().consolidate(since, tick)
+        try:
+            self._language()
+            self._semantic_fresh()
+        except Exception:
+            pass
+        groups_before = len(self._concepts().groups)
+        try:
+            self._regroup(tick)
+        except Exception as e:
+            self._clog(f"⚠ 잠 중 묶기 오류: {type(e).__name__}")
+        solved = 0
+        ml_ = self._methods()
+        for _ in range(min(5, len(ml_.puzzles))):
+            r = ml_.work(60, tick)
+            if r and r.get("solved"):
+                solved += 1
+                self._clog(f"💡 자다가 풂: '{r['text'][:24]}' → '{r['answer'][:30]}' ({r['how']})")
+        rec = {"tick": tick, "깨어 있던 걸음": tick - since, "굳힌 것": len(firmed),
+               "무리": len(self._concepts().groups), "새 무리": max(0, len(self._concepts().groups) - groups_before),
+               "자다가 푼 수수께끼": solved}
+        st["log"] = (st.get("log", []) + [rec])[-30:]
+        st["count"] = st.get("count", 0) + 1
+        st["last"] = tick
+        self._clog(f"😴 잠: 깨어 있던 {rec['깨어 있던 걸음']}걸음 동안 겪은 것 {len(firmed)}개를 다시 돌려 봄"
+                   f"(약했던 것일수록 더 굳힘), 다시 묶기, 수수께끼 생각")
+        return rec
+
     def _after_computer_step(self, env, action):
         """한 걸음 뒤: 본 단어, 읽은 페이지, 들은 말, 사람의 부탁을 기억에 넣는다."""
         tick = self.lived
@@ -2306,6 +2357,8 @@ class Baby:
                 "가설": self._hypotheses().view(),
                 "사람을 보고 배운 것": self._imitation().view(),
                 "꺼내 보기": self._recall().view(self.lived),
+                "잠": {"잔 횟수": (getattr(self, "sleep_state", None) or {}).get("count", 0),
+                       "최근 잠": list((getattr(self, "sleep_state", None) or {}).get("log", [])[-5:])},
                 "최근 한 일": list(self.computer_log[-15:]),
             }
 
@@ -2562,6 +2615,8 @@ class Baby:
         computer = w is not self.world
         goal_steps = None
         if computer:
+            # 오래 깨어 있었으면 잔다: 그동안 겪은 것을 다시 돌려 봐서 굳히고 정리한다
+            self._maybe_sleep(self.lived)
             # 할 일이 없으면 못 푼 것을 다시 꺼내거나, 자꾸 마주친 모르는 것을 스스로 목표로 정한다
             self._pick_problem()
             # 주의: 보이는 것 중 가장 궁금한 단어. 부탁받은 게 있으면 그걸 계속 마음에 둔다.
@@ -4678,7 +4733,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
