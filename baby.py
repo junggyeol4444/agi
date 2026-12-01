@@ -692,6 +692,7 @@ class Baby:
         self.emotion_state={}     # 마음이 크게 움직인 일과 그때 더 세게 기억한 것
         self.step_state={}        # 하던 일을 돕는 말(귀띔)마다 어떤 행동이 맞았나(겪은 것)
         self.social_state={}      # 사람이 곁에 있던 때, 사람이 말하거나 누른 것(같이 보기)
+        self.practice_state={}    # 스스로 정한 일을 어떤 길로 해냈나, 늘 하던 길 말고 해 본 것(여러 길 연습)
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
@@ -1671,13 +1672,18 @@ class Baby:
         else:
             env.choose_focus(self._computer_interest(env))
 
-    def _goal_plan(self):
+    def _goal_plan(self, avoid=()):
         """부탁받은 걸 찾는 계획: 겪어서 배운 전이로 상상해서, '그 단어 페이지를 보는'
-        관측(scr:page + match:yes)에 닿는 길을 고른다. 배운 게 없으면 None(탐색으로 배움)."""
+        관측(scr:page + match:yes)에 닿는 길을 고른다. 배운 게 없으면 None(탐색으로 배움).
+        avoid: 이번에는 쓰지 않을 행동(늘 하던 길 말고 해 볼 때)."""
         kinds = self._goal_kinds()
         found = []
         for a in ACTIONS:
+            if a in avoid:
+                continue
             for path in self.imagine_action_sequences(depth=2, width=8, first_action=a):
+                if any(st.get("action") in avoid for st in path["steps"]):
+                    continue
                 for i, st in enumerate(path["steps"]):
                     after = set(st["after"])
                     if "match:yes" in after and any("scr:" + k in after for k in kinds):
@@ -1758,6 +1764,7 @@ class Baby:
         if g.get("from") in self.PERSON_SOURCES:
             st = self._steps()
             st["tasks"] = (st["tasks"] + [[self.lived, g.get("helped", 0), bool(found)]])[-400:]
+        self._note_way(g, found)
         self._step = None
         self._clog(("✅ 찾음: " if found else "⏹ 포기: ") + f"'{g['word']}' ({self.lived - (g.get('since') or self.lived)}걸음, {how})")
         env = getattr(self, "_env", None)
@@ -2388,6 +2395,14 @@ class Baby:
             g = self.current_goal or {}
             m = g.setdefault("methods", {})
             m[action] = m.get(action, 0) + 1            # 이 목표에 어떤 방법을 써 봤나
+            if action in self.WAY_KEYS and env.screen.kind == "error":
+                # 넘어졌다(그 길이 막힘): 자꾸 막히면 이번 일은 다른 길로 간다
+                fails = g.setdefault("way_fails", {})
+                fails[action] = fails.get(action, 0) + 1
+                if fails[action] >= self.WAY_FAIL_SWITCH and action not in (g.get("avoid") or []):
+                    g["avoid"] = list(g.get("avoid") or []) + [action]
+                    g["switched"] = True
+                    self._clog(f"🧱 '{goal}': {self._WAY_KO.get(action, action)} 길이 자꾸 막힘 → 이번엔 다른 길로")
             pend = getattr(self, "pending_utterance", None) or {}
             waiting_tone = bool(g.get("frame")) and pend.get("frame") == g.get("frame") and pend.get("word") == goal
             # 말로 받은 부탁은 사람 반응으로 끝난다(보여 줬다고 내가 생각해도, 사람이 좋아해야 끝)
@@ -2578,6 +2593,7 @@ class Baby:
                 "마음이 움직인 일": list((getattr(self, "emotion_state", None) or {}).get("log", [])[-8:]),
                 "도움말로 배운 것": self._step_view(),
                 "사람과 함께 배운 것": self._social_view(),
+                "여러 길 연습": self._practice_view(),
                 "잠": {"잔 횟수": (getattr(self, "sleep_state", None) or {}).get("count", 0),
                        "최근 잠": list((getattr(self, "sleep_state", None) or {}).get("log", [])[-5:])},
                 "최근 한 일": list(self.computer_log[-15:]),
@@ -2687,6 +2703,77 @@ class Baby:
                 env.agent_say(reply)
         self._clog(f"🗣 '{text}' → {self._OPT_KO[option]}" + (f": {str(reply)[:30]}" if option == "answer" else ""))
         return {"say": reply, "source": where, "mind": mind}
+
+    # ───────────── 여러 길 연습(이것저것 해 보며 넘어지기) ─────────────
+    VARY_PROB = 0.3          # 스스로 정한 일은 이 확률로 늘 하던 길 말고 다른 길로 해 본다
+    WAY_FAIL_SWITCH = 2      # 한 가지 일에서 같은 길이 이만큼 막히면(결과 없음) 그 일은 다른 길로
+    VARY_SOURCES = ("self", "retry", "hypothesis", "recall")    # 스스로 정한 일(사람 부탁은 늘 하던 대로)
+    WAY_KEYS = ("search", "home")                               # 길을 가르는 행동: 찾기로 갔나, 처음 화면에서 갔나
+
+    def _practice(self):
+        st = getattr(self, "practice_state", None)
+        if not isinstance(st, dict) or "ways" not in st:
+            st = self.practice_state = {"ways": {}, "varied": [0, 0], "usual": [0, 0], "log": []}
+        return st
+
+    @staticmethod
+    def _way_of(methods):
+        """해낸 길: 찾기를 썼으면 '찾기', 아니고 처음 화면을 썼으면 '처음 화면', 둘 다 아니면 '이어진 글'(누르며 감)."""
+        m = methods or {}
+        if m.get("search"):
+            return "search"
+        if m.get("home"):
+            return "home"
+        return "links"
+
+    def _habit(self):
+        """늘 하던 길: 가장 많이 해낸 길(두 번 넘게 해낸 것만)."""
+        ways = self._practice()["ways"]
+        best = max(ways.items(), key=lambda kv: kv[1][0], default=(None, [0, 0]))
+        return best[0] if best[1][0] >= 2 else None
+
+    def _vary_way(self, g):
+        """스스로 정한 일을 시작할 때 한 번 정한다: 가끔은 늘 하던 길(그 길의 행동)을 안 쓰고 해 본다
+        (아기는 걸음마를 늘 같은 길로 익히지 않고, 여러 곳에서 넘어지며 익힌다 — Adolph 2012)."""
+        if not isinstance(g, dict) or not g.get("word"):
+            return ()
+        if "vary" not in g:
+            habit = self._habit()
+            g["vary"] = bool(g.get("from") in self.VARY_SOURCES and habit in self.WAY_KEYS
+                             and random.random() < self.VARY_PROB)
+            if g["vary"]:
+                g["avoid"] = [habit]
+                self._clog(f"🔀 '{g['word']}': 늘 하던 길({self._WAY_KO[habit]}) 말고 다른 길로 해 봄")
+        return tuple(g.get("avoid") or ())
+
+    _WAY_KO = {"search": "찾기", "home": "처음 화면", "links": "이어진 글 누르기"}
+
+    def _note_way(self, g, found):
+        st = self._practice()
+        way = self._way_of(g.get("methods"))
+        row = st["ways"].setdefault(way, [0, 0])
+        row[0] += bool(found)
+        row[1] += 1
+        if g.get("switched"):
+            sw = st.setdefault("switched", [0, 0])         # 막혀서 다른 길로 바꾼 일
+            sw[0] += bool(found)
+            sw[1] += 1
+        if g.get("from") in self.VARY_SOURCES:
+            k = "varied" if g.get("vary") else "usual"
+            st[k][0] += bool(found)
+            st[k][1] += 1
+            if g.get("vary"):
+                st["log"] = (st["log"] + [{"tick": self.lived, "목표": g["word"], "안 쓴 길": [self._WAY_KO.get(a, a) for a in g.get("avoid") or []],
+                                           "간 길": self._WAY_KO.get(way, way), "해냄": bool(found),
+                                           "걸음": self.lived - (g.get("since") or self.lived)}])[-30:]
+
+    def _practice_view(self):
+        st = self._practice()
+        return {"길마다 [해냄, 해 봄]": {self._WAY_KO.get(k, k): v for k, v in st["ways"].items()},
+                "늘 하던 길": self._WAY_KO.get(self._habit()) if self._habit() else None,
+                "다른 길로 해 봄 [해냄, 해 봄]": st["varied"], "늘 하던 대로 [해냄, 해 봄]": st["usual"],
+                "막혀서 다른 길로 바꿈 [해냄, 해 봄]": st.get("switched", [0, 0]),
+                "최근 다른 길": list(st["log"][-6:])}
 
     # ───────────── 사람과 함께 배우기 ─────────────
     SOCIAL_WINDOW = 10       # 사람이 말하거나 컴퓨터를 만진 뒤 이만큼은 '사람과 함께'
@@ -3045,11 +3132,14 @@ class Baby:
             if computer and not (getattr(self, "current_goal", None) or {}).get("word"):
                 action, planned_steps, plan_origin = self._imitate(w, action, planned_steps, plan_origin)
             sg = getattr(self, "current_goal", None) or {}
+            avoid_ = self._vary_way(sg) if computer else ()     # 스스로 정한 일: 가끔 늘 하던 길 말고
             why_next = getattr(self, "_why_next", None)
             rt = getattr(self, "_retest", None)
             stp = getattr(self, "_step", None)
+            stepping = False
             if (computer and stp and stp.get("did") is None and sg.get("word")
                     and sg.get("from") in self.PERSON_SOURCES):
+                stepping = True                          # 사람이 도와준 말대로 하는 중(막힌 길이라도 일단 해 봄)
                 # 사람이 하던 일을 도와주는 말을 했다: 그 말에 나온 것에 배운 행동을 해 본다
                 w.focus = self._referent(w, stp["word"], stp.get("heard"))
                 stp["did"], stp["did_tick"] = stp["action"], self.lived
@@ -3076,7 +3166,7 @@ class Baby:
                     [a for a in ACTIONS if a not in ("ask", "wait")])
                 planned_steps, plan_origin = [], "unplanned"
             elif computer and sg.get("word"):
-                goal_steps = self._goal_plan()
+                goal_steps = self._goal_plan(avoid_)
                 if goal_steps:
                     action, planned_steps, plan_origin = goal_steps[0]["action"], goal_steps, "formed"
                 elif self._sees_what_it_seeks(w) and random.random() < REACH_PROB:
@@ -3086,6 +3176,10 @@ class Baby:
                     new = self._try_new_method(action)
                     if new != action:
                         action, planned_steps, plan_origin = new, [], "unplanned"
+            if avoid_ and action in avoid_ and not stepping:
+                # 이번에는 늘 하던 길을 안 쓰기로 했다: 다른 걸 해 본다(헤매고 넘어지며 다른 길을 익힘)
+                action = random.choice([a for a in ACTIONS if a not in avoid_ and a != "wait"])
+                planned_steps, plan_origin = [], "unplanned"
             forecast = self.experience_forecasts()[action]
         finally:
             self._frozen_choice = None
@@ -5192,7 +5286,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
