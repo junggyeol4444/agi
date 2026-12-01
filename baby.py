@@ -693,6 +693,7 @@ class Baby:
         self.step_state={}        # 하던 일을 돕는 말(귀띔)마다 어떤 행동이 맞았나(겪은 것)
         self.social_state={}      # 사람이 곁에 있던 때, 사람이 말하거나 누른 것(같이 보기)
         self.practice_state={}    # 스스로 정한 일을 어떤 길로 해냈나, 늘 하던 길 말고 해 본 것(여러 길 연습)
+        self.map_state={}         # 머릿속 지도: 어느 화면에서 무엇을 봤고, 무엇을 누르면 어디로 갔나(겪은 것)
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
@@ -2384,6 +2385,7 @@ class Baby:
             f.update(pend["frame"], pend["option"], False, tick)
             self._clog(f"⌛ '{pend['text']}' — 반응 없음 ({self._OPT_KO[pend['option']]})")
             self.pending_utterance = {}
+        self._map_note(env, action)
         self._work_on_puzzles(tick)
         self._practice_recall(tick)
         self._surprise_retest(env, action)
@@ -2594,6 +2596,7 @@ class Baby:
                 "도움말로 배운 것": self._step_view(),
                 "사람과 함께 배운 것": self._social_view(),
                 "여러 길 연습": self._practice_view(),
+                "머릿속 지도": self._map_view(),
                 "잠": {"잔 횟수": (getattr(self, "sleep_state", None) or {}).get("count", 0),
                        "최근 잠": list((getattr(self, "sleep_state", None) or {}).get("log", [])[-5:])},
                 "최근 한 일": list(self.computer_log[-15:]),
@@ -2774,6 +2777,119 @@ class Baby:
                 "다른 길로 해 봄 [해냄, 해 봄]": st["varied"], "늘 하던 대로 [해냄, 해 봄]": st["usual"],
                 "막혀서 다른 길로 바꿈 [해냄, 해 봄]": st.get("switched", [0, 0]),
                 "최근 다른 길": list(st["log"][-6:])}
+
+    # ───────────── 머릿속 지도(어디서 무엇을 봤나) ─────────────
+    MAP_KINDS = ("home", "folder", "page", "file", "results", "output")
+    MAP_MAX_NODES = 400
+
+    def _maps(self):
+        st = getattr(self, "map_state", None)
+        if not isinstance(st, dict) or "seen" not in st:
+            st = self.map_state = {"seen": {}, "edges": {}, "visits": {}, "visit_id": 0, "routes": 0, "log": []}
+        return st
+
+    @staticmethod
+    def _node_of(screen):
+        """화면 하나(머릿속 지도의 한 곳): 종류와 제목."""
+        return f"{getattr(screen, 'kind', '?')}:{getattr(screen, 'title', None) or ''}"
+
+    def _map_note(self, env, action):
+        """한 걸음마다 지도에 적는다: 이 화면에서 본 이름들(몇 번 와서 몇 번 봤나), 누르면 어디로 갔나."""
+        scr = env.screen
+        if scr.kind not in self.MAP_KINDS:
+            return
+        mp = self._maps()
+        node = self._node_of(scr)
+        vis = getattr(self, "_map_visit", None)
+        if env.last_effect == "new" or not vis or vis[0] != node:
+            mp["visit_id"] = mp.get("visit_id", 0) + 1
+            mp["visits"][node] = mp["visits"].get(node, 0) + 1
+            self._map_visit = vis = (node, mp["visit_id"])
+            before = getattr(self, "_node_before", None)
+            if action == "follow" and before and before != node:
+                title = scr.title or ""
+                label = next((n for n in (getattr(self, "_names_before", None) or [])
+                              if n == title or n.split(".")[0] == title), None)
+                if label:
+                    mp["edges"].setdefault(before, {})[label] = node     # 거기서 이걸 누르면 여기로 온다
+        row = mp["seen"].setdefault(node, {})
+        for t in scr.visible():
+            n = scr.resolve(t)
+            if n:
+                r = row.setdefault(n, [0, -1])
+                if r[1] != vis[1]:                  # 한 번 와서 본 것은 한 번으로 센다
+                    r[0] += 1
+                    r[1] = vis[1]
+        if len(mp["visits"]) > self.MAP_MAX_NODES:
+            for k, _v in sorted(mp["visits"].items(), key=lambda kv: kv[1])[:len(mp["visits"]) - self.MAP_MAX_NODES]:
+                mp["visits"].pop(k, None)
+                mp["seen"].pop(k, None)
+                mp["edges"].pop(k, None)
+
+    def _map_route(self, env, target):
+        """그걸 본 적 있는 곳까지 머릿속 지도에서 가장 쉬운 길을 찾아 첫걸음을 고른다
+        (매번 거기 있던 것일수록 믿음). 처음 화면은 언제든 갈 수 있다. 모르면 None."""
+        import heapq
+        mp = self._maps()
+        here = self._node_of(env.screen)
+        is_target = lambda n: n == target or n.split(".")[0] == target
+
+        def chance(node, name):
+            v = max(1, mp["visits"].get(node, 1))
+            r = mp["seen"].get(node, {}).get(name)
+            return min(1.0, r[0] / v) if r else 0.0
+
+        # 지금 화면: 끝까지 다 봤으면 이번에 본 것만 있다(아래에 더 있을 수도 없다)
+        at_end = env.screen.cursor + len(env.screen.visible()) >= len(env.screen.words)
+        visit = (getattr(self, "_map_visit", None) or (None, None))
+        def here_now(name):
+            r = mp["seen"].get(here, {}).get(name)
+            return not at_end or bool(r and visit[0] == here and r[1] == visit[1])
+
+        dist, first, heap, best = {here: 0.0}, {here: None}, [(0.0, here)], None
+        while heap:
+            d, node = heapq.heappop(heap)
+            if d > dist.get(node, 1e9) or (best and d >= best[0]):
+                continue
+            for name in mp["seen"].get(node, {}):
+                if node == here and (env.screen.title in (target, name) or not here_now(name)):
+                    continue
+                if is_target(name):
+                    total = d + 1.0 / max(chance(node, name), 0.05)
+                    if best is None or total < best[0]:
+                        best = (total, node, name)
+            for name, nxt in mp["edges"].get(node, {}).items():
+                p = chance(node, name)
+                if p <= 0 or (node == here and not here_now(name)):
+                    continue
+                nd = d + 1.0 / max(p, 0.05)
+                if nd < dist.get(nxt, 1e9):
+                    dist[nxt], first[nxt] = nd, first[node] or ("follow", name)
+                    heapq.heappush(heap, (nd, nxt))
+            if node != "home:" and d + 1.0 < dist.get("home:", 1e9):
+                dist["home:"], first["home:"] = d + 1.0, first[node] or ("home", None)
+                heapq.heappush(heap, (d + 1.0, "home:"))
+        if best is None:
+            return None
+        step = first[best[1]] or ("follow", best[2])
+        if step[0] == "home":
+            act = "home"
+        else:
+            names = [env.screen.resolve(t) for t in env.screen.visible()]
+            if step[1] in names:
+                env.focus, act = step[1], "follow"
+            elif not at_end:
+                act = "read"                       # 이 화면 아래쪽에 있었다: 더 내려 본다
+            else:
+                return None
+        mp["routes"] = mp.get("routes", 0) + 1
+        mp["log"] = (mp["log"] + [{"tick": self.lived, "찾는 것": target, "본 곳": best[1], "첫걸음": act}])[-30:]
+        return act
+
+    def _map_view(self):
+        mp = self._maps()
+        return {"기억하는 곳": len(mp["visits"]), "아는 길(누르면 가는 곳)": sum(len(v) for v in mp["edges"].values()),
+                "지도로 길 찾은 횟수": mp.get("routes", 0), "최근": list(mp["log"][-6:])}
 
     # ───────────── 사람과 함께 배우기 ─────────────
     SOCIAL_WINDOW = 10       # 사람이 말하거나 컴퓨터를 만진 뒤 이만큼은 '사람과 함께'
@@ -3172,6 +3288,9 @@ class Baby:
                 elif self._sees_what_it_seeks(w) and random.random() < REACH_PROB:
                     # 찾던 게 눈앞에 보이면 손을 뻗는다 — 타고난 끌림. 누를지 두 번 누를지(열기·실행)는 겪은 대로.
                     action, planned_steps, plan_origin = self._reach_action(w), [], "unplanned"
+                elif (nav := self._map_route(w, sg["word"])):
+                    # 가는 길(계획)이 안 떠오르고 눈앞에도 없다: 그걸 어디서 봤는지 떠올려 그쪽으로 간다(머릿속 지도)
+                    action, planned_steps, plan_origin = nav, [], "unplanned"
                 else:
                     new = self._try_new_method(action)
                     if new != action:
@@ -3190,6 +3309,8 @@ class Baby:
         effect_prediction = self.action_effect_prediction(action, world_before)
         if computer:
             self._where_before = (getattr(w.screen, "title", None), w.focus)
+            self._node_before = self._node_of(w.screen)
+            self._names_before = [n for n in (w.screen.resolve(t) for t in w.screen.visible()) if n]
         if computer and action == "ask":
             # 묻기는 말로 한다: 배운 질문 틀로 묻는 말을 만든다(모르면 단어만)
             why = getattr(self, "_why_asking", None)
@@ -5286,7 +5407,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):

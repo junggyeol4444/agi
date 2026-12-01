@@ -7,7 +7,7 @@
   1. 해낸 길 알아보기: 찾기를 썼으면 '찾기', 처음 화면을 썼으면 '처음 화면', 아니면 '이어진 글 누르기'.
   2. 늘 하던 길: 두 번 넘게 해낸 길 중 가장 많이 해낸 것(그 전엔 없음).
   3. 스스로 정한 일은 가끔 늘 하던 길을 안 쓰고 해 봄. 사람이 부탁한 일은 늘 하던 대로.
-  4. 계획을 세울 때도 안 쓰기로 한 행동은 빼고 세움.
+  4. 계획을 세울 때도 안 쓰기로 한 행동은 빼고 세움(첫걸음이든 중간이든).
   5. 엔진: 다른 길로 해 보는 동안 그 행동(찾기)을 한 번도 안 씀. 끝나면 '다른 길로 해 봄'에 적힘.
   6. 저장 후에도 그대로, 성장 보기에 '여러 길 연습'.
 """
@@ -55,12 +55,26 @@ def main():
                              and any("늘 하던 길(찾기) 말고" in line for line in bb.computer_log[-3:])))
 
         bb.current_goal = dict(mine)
-        free = [[st.get("action") for st in p] for p in (bb._goal_plan(()) for _ in range(20)) if p]
-        plans = [[st.get("action") for st in p] for p in (bb._goal_plan(("search",)) for _ in range(20)) if p]
-        # (150걸음 산 아기는 '찾기 → 누르기' 길만 안다: 그 길을 빼면 세울 계획이 없어 헤매며 찾는다)
-        results.append(check("계획을 세울 때도 안 쓰기로 한 행동은 뺌(늘 하던 계획엔 찾기가 있음)",
-                             free and all("search" in acts for acts in free)
-                             and all("search" not in acts for acts in plans)))
+
+        def fake_paths(depth=2, width=8, first_action=None):      # 상상한 길(배운 전이 대신 정해 둔 것)
+            done_ = ["scr:page", "match:yes"]
+            if first_action == "search":
+                return [{"weight": 1.0, "steps": [{"action": "search", "after": ["scr:results"]},
+                                                  {"action": "follow", "after": done_}]}]
+            if first_action == "home":
+                return [{"weight": 0.5, "steps": [{"action": "home", "after": ["scr:home"]},
+                                                  {"action": "follow", "after": done_}]},
+                        {"weight": 0.5, "steps": [{"action": "home", "after": ["scr:home"]},
+                                                  {"action": "search", "after": done_}]}]
+            return []
+        bb.imagine_action_sequences = fake_paths
+        bb.plan_reliability = lambda steps: 1.0
+        free = [[st.get("action") for st in p] for p in (bb._goal_plan(()) for _ in range(30)) if p]
+        plans = [[st.get("action") for st in p] for p in (bb._goal_plan(("search",)) for _ in range(30)) if p]
+        del bb.imagine_action_sequences, bb.plan_reliability
+        results.append(check("계획을 세울 때도 안 쓰기로 한 행동은 뺌(찾기가 든 길은 첫걸음이든 둘째 걸음이든 빼고)",
+                             any("search" in acts for acts in free)
+                             and plans and all(acts == ["home", "follow"] for acts in plans)))
 
         # 엔진: 스스로 정한 일을 다른 길로
         word = sorted(env.source.titles())[0]
