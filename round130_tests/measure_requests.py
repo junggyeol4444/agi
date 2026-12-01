@@ -63,6 +63,8 @@ items = b._recall().items.values()
 print(json.dumps({"seed": seed, "got": got, "done": done, "run_how": how, "question_how": qhow,
                   "read_pages": len(b.read_pages), "goals": goals,
                   "recall_ok_fail": [sum(i["ok"] for i in items), sum(i["fail"] for i in items)],
+                  "stage": baby.stage_for_learning(b),
+                  "milestones": dict((getattr(b, "milestone_state", None) or {}).get("reached", {})),
                   "hints": {"앞 절반": _part(hl[:half]), "뒤 절반": _part(hl[half:]),
                             "도울 마음": dict(getattr(person, "help", None) or {})}}, ensure_ascii=False))
 '''

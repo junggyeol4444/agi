@@ -85,9 +85,25 @@ STAGES = [
     {"id":5,"from":8.0,"name":"두 단어를 이어 짧은 문장 (어순)","built":True},
 ]
 
+# 컴퓨터 세상의 단계: 사람 아기처럼 '할 수 있게 된 것'으로, 앞 단계를 건너뛰지 않고 오른다.
+# (이정표 이름, 그 이정표를 넘으면 되는 단계 이름, 재는 것, 기준) — 처음 넘은 걸음을 이정표로 적는다.
+GROWTH_STAGES = [
+    ("말소리에 반응", "말소리에 반응하기", "react", 1),          # 사람 말에 맞게 반응해 좋아함을 처음 들음
+    ("말 알아듣기", "말 알아듣기", "frames", 3),                 # 여러 말투를 알아들음(겪어서)
+    ("낱말 50개", "낱말이 늘어남", "words", 50),                  # 아기도 50낱말쯤부터 빨리 는다
+    ("묻는 말에 답하기", "묻고 답하기", "answers", 3),            # 물으면 맞게 대답
+    ("혼자 해내기", "도움 없이 해내기", "alone", 5),              # 귀띔 없이 부탁을 해냄
+    ("스스로 찾아 배우기", "궁금해서 스스로 찾기", "self", 3),     # 스스로 정한 걸 찾아냄
+    ("묶어 생각하고 확인하기", "묶어 생각하고 확인하기", "think", 1),  # 무리를 짓고 가설이 맞는 걸 확인
+]
+GROWTH_START = "보고 듣기"
+
+
 def stage_for_learning(baby):
     """단계를 '나이'가 아니라 '학습한 내용'으로 정한다.
        살수록 자동으로 오르는 게 아니라, 진짜 배워야 다음 단계로."""
+    if SETTINGS.get("world") == "computer" and hasattr(baby, "_growth_stage"):
+        return baby._growth_stage()
     words = len(getattr(baby, "word_link", {}))
     grammar = sum(getattr(baby, "syntax3", {}).get("ko", {}).values()) if hasattr(baby, "syntax3") else 0
     rels = len(getattr(baby, "relations", {}))
@@ -694,6 +710,7 @@ class Baby:
         self.social_state={}      # 사람이 곁에 있던 때, 사람이 말하거나 누른 것(같이 보기)
         self.practice_state={}    # 스스로 정한 일을 어떤 길로 해냈나, 늘 하던 길 말고 해 본 것(여러 길 연습)
         self.map_state={}         # 머릿속 지도: 어느 화면에서 무엇을 봤고, 무엇을 누르면 어디로 갔나(겪은 것)
+        self.milestone_state={}   # 자라는 단계: 처음 해낸 때(이정표)와 그걸 재는 셈
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
@@ -1765,6 +1782,14 @@ class Baby:
         if g.get("from") in self.PERSON_SOURCES:
             st = self._steps()
             st["tasks"] = (st["tasks"] + [[self.lived, g.get("helped", 0), bool(found)]])[-400:]
+        if found:
+            c = self._growth()["counts"]
+            if g.get("from") in self.PERSON_SOURCES:
+                c["person_found"] = c.get("person_found", 0) + 1
+                if not g.get("helped"):
+                    c["alone_found"] = c.get("alone_found", 0) + 1
+            elif g.get("from") in ("self", "hypothesis"):
+                c["self_found"] = c.get("self_found", 0) + 1
         self._note_way(g, found)
         self._step = None
         self._clog(("✅ 찾음: " if found else "⏹ 포기: ") + f"'{g['word']}' ({self.lived - (g.get('since') or self.lived)}걸음, {how})")
@@ -2386,6 +2411,8 @@ class Baby:
             self._clog(f"⌛ '{pend['text']}' — 반응 없음 ({self._OPT_KO[pend['option']]})")
             self.pending_utterance = {}
         self._map_note(env, action)
+        if tick % 20 == 0:
+            self._growth_stage()
         self._work_on_puzzles(tick)
         self._practice_recall(tick)
         self._surprise_retest(env, action)
@@ -2597,6 +2624,7 @@ class Baby:
                 "사람과 함께 배운 것": self._social_view(),
                 "여러 길 연습": self._practice_view(),
                 "머릿속 지도": self._map_view(),
+                "자라는 단계": self._growth_view(),
                 "잠": {"잔 횟수": (getattr(self, "sleep_state", None) or {}).get("count", 0),
                        "최근 잠": list((getattr(self, "sleep_state", None) or {}).get("log", [])[-5:])},
                 "최근 한 일": list(self.computer_log[-15:]),
@@ -2777,6 +2805,86 @@ class Baby:
                 "다른 길로 해 봄 [해냄, 해 봄]": st["varied"], "늘 하던 대로 [해냄, 해 봄]": st["usual"],
                 "막혀서 다른 길로 바꿈 [해냄, 해 봄]": st.get("switched", [0, 0]),
                 "최근 다른 길": list(st["log"][-6:])}
+
+    # ───────────── 자라는 단계(할 수 있게 된 것으로) ─────────────
+    def _growth(self):
+        st = getattr(self, "milestone_state", None)
+        if not isinstance(st, dict) or "reached" not in st:
+            st = self.milestone_state = {"reached": {}, "counts": {}, "log": []}
+            c = st["counts"]           # 전에 살던 기록이 있으면 셈을 이어받는다
+            for g in getattr(self, "goal_history", None) or []:
+                if g.get("found") and g.get("from") in self.PERSON_SOURCES:
+                    c["person_found"] = c.get("person_found", 0) + 1
+                elif g.get("found") and g.get("from") in ("self", "hypothesis"):
+                    c["self_found"] = c.get("self_found", 0) + 1
+        return st
+
+    def _known_word_count(self):
+        """아는 낱말: 직접 읽은 것 + 사람에게 뜻을 들은 것('몰라' 빼고)."""
+        known = set(getattr(self, "read_pages", {}) or {})
+        for w, v in (getattr(self, "heard_answers", {}) or {}).items():
+            if any(a.get("text") not in (None, "몰라", "응?") for a in v):
+                known.add(w)
+        return len(known)
+
+    def _understood_frames(self):
+        """알아듣는 말투: 찾아 주기·대답하기 중 하나를 세 번 넘게 해서 대부분 좋아한 말투(겪은 것만)."""
+        try:
+            f = self._language()[1]
+        except Exception:
+            return 0
+        n = 0
+        for frame, v in list(f.values.items()):
+            if not isinstance(frame, str) or "_" not in frame.split():
+                continue
+            for o in ("find", "answer"):
+                good, bad = v[o][0] - 1.0, v[o][1] - 1.0
+                if good >= 3 and good >= 0.6 * (good + bad):
+                    n += 1
+                    break
+        return n
+
+    def _growth_measures(self):
+        c = self._growth()["counts"]
+        think = 0
+        try:
+            if self._concepts().groups:
+                think = sum(1 for h in self._hypotheses().items.values()
+                            if h.get("status") in ("맞았음", "맞는 것 같음", "모두는 아님(대부분 그럼)"))
+        except Exception:
+            think = 0
+        return {"react": c.get("person_found", 0) + c.get("answer_right", 0), "frames": self._understood_frames(),
+                "words": self._known_word_count(), "answers": c.get("answer_right", 0),
+                "alone": c.get("alone_found", 0), "self": c.get("self_found", 0), "think": think}
+
+    def _growth_stage(self):
+        """지금 단계: 이정표를 앞에서부터 차례로 넘은 만큼(건너뛰지 않음). 처음 넘은 이정표는 걸음과 함께 적는다."""
+        st = self._growth()
+        m = self._growth_measures()
+        for name, _stage, key, need in GROWTH_STAGES:
+            if name not in st["reached"] and m[key] >= need:
+                st["reached"][name] = self.lived
+                st["log"] = (st["log"] + [{"tick": self.lived, "이정표": name}])[-50:]
+                self._clog(f"🌱 이정표: {name} ({self.lived}걸음)")
+        k = 0
+        for name, _stage, _key, _need in GROWTH_STAGES:
+            if name not in st["reached"]:
+                break
+            k += 1
+        name = GROWTH_STAGES[k - 1][1] if k else GROWTH_START
+        out = {"id": k, "name": name, "built": True}
+        if k < len(GROWTH_STAGES):
+            nxt, _s, key, need = GROWTH_STAGES[k]
+            out["next"] = f"{nxt} {min(m[key], need)}/{need}"
+        if st.get("stage") != k:
+            st["stage"] = k
+        return out
+
+    def _growth_view(self):
+        st = self._growth()
+        now = self._growth_stage()
+        return {"단계": f"{now['id']}. {now['name']}", "다음 이정표": now.get("next"),
+                "이정표(처음 해낸 걸음)": dict(st["reached"])}
 
     # ───────────── 머릿속 지도(어디서 무엇을 봤나) ─────────────
     MAP_KINDS = ("home", "folder", "page", "file", "results", "output")
@@ -3182,6 +3290,9 @@ class Baby:
                 f.learn_not_target(pend["frame"], env.screen.kind)   # 이 화면을 보여 줬는데 아니라고 했다
             self._clog(("😊 " if good else "😕 ") + f"'{text}' — '{pend['text']}'에 {self._OPT_KO[pend['option']]} 한 게 "
                        + ("맞았다" if good else "아니었다"))
+            if good and pend["option"] == "answer":
+                c = self._growth()["counts"]
+                c["answer_right"] = c.get("answer_right", 0) + 1
             g = self.current_goal or {}
             if pend["option"] == "find" and g.get("frame") == pend["frame"] and g.get("word") == pend["word"]:
                 self._finish_goal(good, "사람 반응")
@@ -5392,7 +5503,7 @@ class Baby:
             "skill_lifetime":round(avg_reward,1) if avg_reward is not None else None,
             "skill_recent":round(recent,1) if recent is not None else None,
             "situations_learned":len(self.q),
-            "words_known":self.words_known,
+            "words_known":(self._known_word_count() if SETTINGS.get("world") == "computer" else self.words_known),
             "sentences_heard":self.sentences_heard,
             "syntax_pairs":sum(len(words) for lang in self.syntax.values() for words in [lang] for t in words),
             "growth_curve":self.growth_curve[-120:],
@@ -5407,7 +5518,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "milestone_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
