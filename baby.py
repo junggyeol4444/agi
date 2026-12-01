@@ -712,6 +712,7 @@ class Baby:
         self.map_state={}         # 머릿속 지도: 어느 화면에서 무엇을 봤고, 무엇을 누르면 어디로 갔나(겪은 것)
         self.milestone_state={}   # 자라는 단계: 처음 해낸 때(이정표)와 그걸 재는 셈
         self.plan_state={}        # 생각 그릇: 몇 걸음 앞까지 내다보나, 그 깊이의 계획이 잘 맞았나(겪은 것)
+        self.chunk_state={}       # 몸에 밴 동작: 여러 번 해낸 행동 순서가 한 덩어리로(겪은 것)
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
@@ -1792,6 +1793,7 @@ class Baby:
                     c["alone_found"] = c.get("alone_found", 0) + 1
             elif g.get("from") in ("self", "hypothesis"):
                 c["self_found"] = c.get("self_found", 0) + 1
+        self._chunk_end(g, found)
         self._note_way(g, found)
         self._step = None
         self._clog(("✅ 찾음: " if found else "⏹ 포기: ") + f"'{g['word']}' ({self.lived - (g.get('since') or self.lived)}걸음, {how})")
@@ -2414,6 +2416,9 @@ class Baby:
             self.pending_utterance = {}
         self._map_note(env, action)
         self._plan_check(action)
+        run = getattr(self, "_chunk_run", None)
+        if run and (env.last_event or {}).get("type") == "utter":
+            self._chunk_finish(False, "사람이 말을 걸어 멈춤", count=False)
         if tick % 20 == 0:
             self._growth_stage()
         self._work_on_puzzles(tick)
@@ -2427,6 +2432,10 @@ class Baby:
             g = self.current_goal or {}
             m = g.setdefault("methods", {})
             m[action] = m.get(action, 0) + 1            # 이 목표에 어떤 방법을 써 봤나
+            acts = g.setdefault("acts", [])
+            kb = (getattr(self, "_node_before", None) or "?:").split(":", 1)[0]
+            acts.append([action, kb, env.screen.kind, env.last_effect == "new"])   # 무엇을, 어느 화면에서, 어디로 갔나
+            del acts[:-12]
             if action in self.WAY_KEYS and env.screen.kind == "error":
                 # 넘어졌다(그 길이 막힘): 자꾸 막히면 이번 일은 다른 길로 간다
                 fails = g.setdefault("way_fails", {})
@@ -2629,6 +2638,7 @@ class Baby:
                 "머릿속 지도": self._map_view(),
                 "자라는 단계": self._growth_view(),
                 "생각 그릇": self._plan_view(),
+                "몸에 밴 동작": self._chunk_view(),
                 "잠": {"잔 횟수": (getattr(self, "sleep_state", None) or {}).get("count", 0),
                        "최근 잠": list((getattr(self, "sleep_state", None) or {}).get("log", [])[-5:])},
                 "최근 한 일": list(self.computer_log[-15:]),
@@ -2889,6 +2899,135 @@ class Baby:
         now = self._growth_stage()
         return {"단계": f"{now['id']}. {now['name']}", "다음 이정표": now.get("next"),
                 "이정표(처음 해낸 걸음)": dict(st["reached"])}
+
+    # ───────────── 몸에 밴 동작(덩어리) ─────────────
+    CHUNK_AFTER = 5          # 같은 행동 순서로 이만큼 해내면 몸에 배어 한 덩어리가 된다
+    CHUNK_LENS = (2, 3)      # 덩어리 길이(목표를 해내기 바로 전 몇 동작)
+
+    def _chunks(self):
+        st = getattr(self, "chunk_state", None)
+        if not isinstance(st, dict) or "seqs" not in st:
+            st = self.chunk_state = {"seqs": {}, "chunks": {}, "log": [], "runs": 0}
+        return st
+
+    def _kinds_for(self, g):
+        """그 목표를 이룬 것으로 칠 화면 종류(그 말투로 좋아했던 화면, 모르면 내용이 보이는 화면)."""
+        if g.get("frame"):
+            kind = self._language()[1].target_kind(g["frame"])
+            if kind:
+                return kind
+        return "page,file,output"
+
+    def _chunk_start(self, g, action, avoid=()):
+        """목표를 하다가, 몸에 밴 덩어리가 시작되던 바로 그 상황(같은 화면·같은 목표 종류)에서 그 첫 동작을 하면
+        그 덩어리를 이어서 한다(생각 없이)."""
+        if getattr(self, "_chunk_run", None):
+            return
+        st = self._chunks()
+        env = getattr(self, "_env", None)
+        here = getattr(getattr(env, "screen", None), "kind", None)
+        gk = self._kinds_for(g)
+        best = None
+        for key, ch in st["chunks"].items():
+            acts = ch["acts"]
+            if acts[0] != action or ch["start"] != here or ch["goal"] != gk or any(a in avoid for a in acts):
+                continue
+            ok, n = ch["runs"]
+            if n >= 4 and ok < 0.5 * n:
+                continue                                  # 덩어리로 해서 자꾸 안 됐다: 지금은 안 씀
+            score = (ok + 1) / (n + 2) + 0.01 * len(acts)
+            if best is None or score > best[0]:
+                best = (score, key)
+        if best:
+            ch = st["chunks"][best[1]]
+            self._chunk_run = {"key": best[1], "acts": ch["acts"], "after": ch["after"], "i": 1,
+                               "goal": g.get("word"), "tick": self.lived}
+
+    def _chunk_next(self, env, g):
+        """덩어리를 하는 중이면 다음 동작. 앞 동작 뒤에 늘 되던 화면이 아니거나, 누를 차례인데 찾는 게 안 보이면 멈춘다."""
+        run = getattr(self, "_chunk_run", None)
+        if not run:
+            return None
+        if run["goal"] != g.get("word"):
+            self._chunk_run = None
+            return None
+        i = run["i"]
+        if i >= len(run["acts"]):
+            self._chunk_finish(False, "덩어리를 다 했는데 아직 못 이룸")   # 이 상황엔 안 맞았다
+            return None
+        if env.screen.kind != run["after"][i - 1]:
+            self._chunk_finish(False, "늘 되던 화면이 아니라 멈춤")
+            return None
+        act = run["acts"][i]
+        if act == "follow" and not self._sees_what_it_seeks(env):
+            self._chunk_finish(False, "누를 것이 안 보여 멈춤")
+            return None
+        if act == "run" and not self._at_target_file(env):
+            self._chunk_finish(False, "실행할 것이 안 열려 멈춤")
+            return None
+        if act == "search":
+            env.focus = g["word"]
+        run["i"] = i + 1
+        return act
+
+    def _chunk_finish(self, ok, why, count=True):
+        run = getattr(self, "_chunk_run", None)
+        self._chunk_run = None
+        if not run:
+            return
+        st = self._chunks()
+        ch = st["chunks"].get(run["key"])
+        if ch is None:
+            return
+        if count:
+            ch["runs"][0] += bool(ok)
+            ch["runs"][1] += 1
+            st["runs"] = st.get("runs", 0) + 1
+        if not ok:
+            self._clog(f"🧩 몸에 밴 '{self._chunk_ko(ch['acts'])}' — {why}")
+
+    def _chunk_end(self, g, found):
+        """목표가 끝났다: 하던 덩어리가 이 목표로 끝났는지 적고, 해냈으면 바로 전 동작 순서(화면이 바뀐 것만)를
+        같은 상황끼리 셈해서 여러 번 해낸 순서는 몸에 밴 덩어리로 만든다."""
+        run = getattr(self, "_chunk_run", None)
+        if run and run.get("goal") == g.get("word"):
+            if found:
+                self._chunk_finish(run["i"] >= len(run["acts"]), "다 하기 전에 이룸")
+            else:
+                self._chunk_finish(False, "하던 일이 끝남(새 말 등)", count=False)   # 덩어리 탓인지 몰라서 안 셈
+        if not found:
+            return
+        st = self._chunks()
+        acts = [a for a in (g.get("acts") or []) if isinstance(a, list) and len(a) == 4]
+        gk = self._kinds_for(g)
+        for k in self.CHUNK_LENS:
+            if len(acts) < k:
+                continue
+            tail = acts[-k:]
+            names = [a[0] for a in tail]
+            if "wait" in names or len(set(names)) == 1 or not all(a[3] for a in tail):
+                continue                                  # 기다리기·같은 동작만·화면이 안 바뀐 동작이 끼면 안 셈
+            key = f"{tail[0][1]}|{gk}|" + ">".join(names)
+            st["seqs"][key] = st["seqs"].get(key, 0) + 1
+            if st["seqs"][key] >= self.CHUNK_AFTER and key not in st["chunks"]:
+                st["chunks"][key] = {"acts": names, "after": [a[2] for a in tail], "start": tail[0][1], "goal": gk,
+                                     "made": self.lived, "runs": [0, 0]}
+                st["log"] = (st["log"] + [{"tick": self.lived, "덩어리": self._chunk_ko(names), "시작 화면": tail[0][1]}])[-20:]
+                self._clog(f"🧩 몸에 뱀: '{self._chunk_ko(names)}' ({tail[0][1]} 화면에서, {st['seqs'][key]}번 해냄)")
+
+    _ACT_KO = {"search": "찾기", "follow": "누르기", "back": "뒤로", "home": "처음 화면", "read": "읽기",
+               "run": "실행", "ask": "묻기", "wait": "기다리기"}
+
+    def _chunk_ko(self, acts):
+        return " → ".join(self._ACT_KO.get(a, a) for a in acts)
+
+    def _chunk_view(self):
+        st = self._chunks()
+        return {"덩어리": {f"{v['start']} 화면에서 {self._chunk_ko(v['acts'])}": {"만든 걸음": v["made"], "써서 [해냄, 씀]": v["runs"]}
+                         for v in st["chunks"].values()},
+                "덩어리로 한 횟수": st.get("runs", 0),
+                "자주 해낸 순서": dict(sorted(((f"{k.split('|')[0]} 화면에서 {self._chunk_ko(k.split('|')[-1].split('>'))}", n)
+                                          for k, n in st["seqs"].items()), key=lambda kv: -kv[1])[:6])}
 
     # ───────────── 생각 그릇(몇 걸음 앞까지 내다보나) ─────────────
     PLAN_START_DEPTH = 2     # 처음엔 두 걸음 앞까지
@@ -3441,6 +3580,9 @@ class Baby:
                 w.focus = self._referent(w, stp["word"], stp.get("heard"))
                 stp["did"], stp["did_tick"] = stp["action"], self.lived
                 action, planned_steps, plan_origin = stp["action"], [], "unplanned"
+            elif computer and sg.get("word") and (run_ := self._chunk_next(w, sg)):
+                # 몸에 밴 동작이 이어지는 중: 다음 동작이 생각 없이 나온다
+                action, planned_steps, plan_origin = run_, [], "unplanned"
             elif computer and why_next and sg.get("from") not in self.PERSON_SOURCES:
                 # 놀란 것: 사람에게 까닭을 묻는다(까닭을 묻는 말투를 배웠을 때)
                 w.focus = why_next["word"]
@@ -3483,6 +3625,8 @@ class Baby:
                 # 이번에는 늘 하던 길을 안 쓰기로 했다: 다른 걸 해 본다(헤매고 넘어지며 다른 길을 익힘)
                 action = random.choice([a for a in ACTIONS if a not in avoid_ and a != "wait"])
                 planned_steps, plan_origin = [], "unplanned"
+            if computer and sg.get("word") and not stepping:
+                self._chunk_start(sg, action, avoid_)
             forecast = self.experience_forecasts()[action]
         finally:
             self._frozen_choice = None
@@ -5591,7 +5735,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "milestone_state", "plan_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "milestone_state", "plan_state", "chunk_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):

@@ -51,8 +51,11 @@ def maybe_talk(self, screen):
                   ("틀리게 대답" if before["age"] < self.QUESTION_PATIENCE - 1 and kind == "tone" else "대답 안 함"))] += 1
     return r
 cw.SimPerson.maybe_talk = maybe_talk
+import time as _time
 b = baby.Baby()
+_t0 = _time.time()
 b.live(steps)
+_secs = round(_time.time() - _t0)
 person = b._active_world().person
 hl = list(getattr(person, "hint_log", None) or [])       # [부탁 종류, 귀띔 수, 해냄] (시뮬 사람이 도와준 것)
 half = len(hl) // 2
@@ -70,6 +73,8 @@ print(json.dumps({"seed": seed, "got": got, "done": done, "run_how": how, "quest
                   "recall_ok_fail": [sum(i["ok"] for i in items), sum(i["fail"] for i in items)],
                   "stage": baby.stage_for_learning(b),
                   "plan": (b._plan_view() if hasattr(b, "_plan_view") else None),
+                  "chunks": (b._chunk_view() if hasattr(b, "_chunk_view") else None),
+                  "seconds": _secs,
                   "milestones": dict((getattr(b, "milestone_state", None) or {}).get("reached", {})),
                   "hints": {"앞 절반": _part(hl[:half]), "뒤 절반": _part(hl[half:]),
                             "도울 마음": dict(getattr(person, "help", None) or {})}}, ensure_ascii=False))
