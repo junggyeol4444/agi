@@ -713,6 +713,7 @@ class Baby:
         self.milestone_state={}   # 자라는 단계: 처음 해낸 때(이정표)와 그걸 재는 셈
         self.plan_state={}        # 생각 그릇: 몇 걸음 앞까지 내다보나, 그 깊이의 계획이 잘 맞았나(겪은 것)
         self.chunk_state={}       # 몸에 밴 동작: 여러 번 해낸 행동 순서가 한 덩어리로(겪은 것)
+        self.help_state={}        # 먼저 돕기: 사람이 헤매는 걸 보고 알려 준 일, 그때 좋아했나(겪은 것)
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
@@ -2407,6 +2408,8 @@ class Baby:
                 self._hear_tone(ev.get("text", ""), bool(ev.get("good")))
             elif kind == "teach":
                 self._hear_teaching(ev, getattr(env.person, "kind", None))
+            elif kind == "thanks":
+                self._thanked(ev.get("text", ""))
         pend = getattr(self, "pending_utterance", None) or {}
         if pend and tick - pend.get("tick", tick) >= self.UTTERANCE_PATIENCE:
             # 반응이 끝내 없었다: 해 본 것이 맞았는지 모른 채 끝 → 맞지 않았던 것으로 배운다
@@ -2415,6 +2418,7 @@ class Baby:
             self._clog(f"⌛ '{pend['text']}' — 반응 없음 ({self._OPT_KO[pend['option']]})")
             self.pending_utterance = {}
         self._map_note(env, action)
+        self._watch_seeking(env, tick)
         self._plan_check(action)
         run = getattr(self, "_chunk_run", None)
         if run and (env.last_event or {}).get("type") == "utter":
@@ -2639,6 +2643,7 @@ class Baby:
                 "자라는 단계": self._growth_view(),
                 "생각 그릇": self._plan_view(),
                 "몸에 밴 동작": self._chunk_view(),
+                "먼저 돕기": self._help_view(),
                 "잠": {"잔 횟수": (getattr(self, "sleep_state", None) or {}).get("count", 0),
                        "최근 잠": list((getattr(self, "sleep_state", None) or {}).get("log", [])[-5:])},
                 "최근 한 일": list(self.computer_log[-15:]),
@@ -2717,7 +2722,9 @@ class Baby:
         self._person_here(self.lived, [word])
         g = self.current_goal or {}
         pend_ = getattr(self, "pending_utterance", None) or {}
+        # 하던 일을 시킨 그 사람이 한 말일 때만 그 일을 돕는 말로 듣는다(다른 사람의 말은 그 사람의 새 말)
         on_task = (g.get("from") in self.PERSON_SOURCES and g.get("word") and g.get("frame")
+                   and g.get("from") == source
                    and pend_.get("frame") == g.get("frame") and pend_.get("word") == g.get("word"))
         if on_task and (word, frame) != (g["word"], g["frame"]):
             good, bad = f.evidence(frame, "find")
@@ -2745,7 +2752,7 @@ class Baby:
         elif option == "answer":
             reply, where = self._answer_text(word)
             if env is not None:
-                env.agent_say(reply)
+                self._say(env, reply)
         self._clog(f"🗣 '{text}' → {self._OPT_KO[option]}" + (f": {str(reply)[:30]}" if option == "answer" else ""))
         return {"say": reply, "source": where, "mind": mind}
 
@@ -2899,6 +2906,116 @@ class Baby:
         now = self._growth_stage()
         return {"단계": f"{now['id']}. {now['name']}", "다음 이정표": now.get("next"),
                 "이정표(처음 해낸 걸음)": dict(st["reached"])}
+
+    # ───────────── 먼저 돕기 ─────────────
+    HELP_WAIT_START = 2      # 사람이 같은 걸 이만큼 넘게 못 찾으면 알려 줌(처음 값 — 겪으며 바뀜)
+
+    def _helps(self):
+        st = getattr(self, "help_state", None)
+        if not isinstance(st, dict) or "wait" not in st:
+            st = self.help_state = {"wait": self.HELP_WAIT_START, "watch": None, "told": 0, "thanked": 0,
+                                    "ignored": 0, "log": []}
+        return st
+
+    def _say(self, env, text):
+        """사람에게 말한다(한 걸음에 한 마디 — 같은 걸음에 또 말하면 앞의 말은 사람이 못 듣는다)."""
+        if hasattr(env, "agent_say"):
+            env.agent_say(text)
+        self._spoke_tick = self.lived
+
+    @staticmethod
+    def _one_off(a, b):
+        """글자 수가 같고 한 글자만 다른가(잘못 친 말)."""
+        return len(a) == len(b) >= 2 and sum(x != y for x, y in zip(a, b)) == 1
+
+    def _similar_known(self, typed):
+        """사람이 친 말과 같거나 한 글자만 다른, 내가 아는 이름(읽은 것, 머릿속 지도에서 본 것). 가장 익숙한 것."""
+        typed = (typed or "").strip()
+        if not typed:
+            return None
+        known = {}
+        for t, rec in (getattr(self, "read_pages", {}) or {}).items():
+            known[t] = known.get(t, 0) + int((rec or {}).get("times", 1) or 1)
+        for node, names in self._maps()["seen"].items():
+            for n, r in names.items():
+                stem = n.rsplit(".", 1)[0] if "." in n else n
+                known[stem] = known.get(stem, 0) + r[0]
+        cands = [k for k in known if k == typed] or [k for k in known if self._one_off(k, typed)]
+        return max(cands, key=lambda k: known[k]) if cands else None
+
+    def _where_seen(self, word):
+        """그걸 어디서 봤나(머릿속 지도): 가장 자주 본 폴더나 글의 이름. 처음 화면·찾기 결과는 빼고."""
+        best = None
+        for node, names in self._maps()["seen"].items():
+            kind, _, title = node.partition(":")
+            if kind not in ("folder", "page") or not title:
+                continue
+            for n, r in names.items():
+                if n == word or n.rsplit(".", 1)[0] == word:
+                    if best is None or r[0] > best[0]:
+                        best = (r[0], title)
+        return best[1] if best else None
+
+    def _watch_seeking(self, env, tick):
+        """사람이 무언가를 치거나 누르는 걸 본다. 같은 걸(잘못 친 것 포함) 여러 번 못 찾으면, 내가 아는 거면
+        시키지 않아도 먼저 알려 준다(18개월 아이도 남이 헤매면 돕는다 — Warneken & Tomasello 2006).
+        알려 줬는데 반응이 없으면 다음엔 좀 더 기다렸다 돕는다."""
+        hs = self._helps()
+        steps = getattr(env, "person_steps", None) or getattr(env, "person_seen", None) or []
+        w = hs.get("watch")
+        for st in steps:
+            if not isinstance(st, dict) or st.get("as") != "search":
+                continue                                  # 찾으려고 친 말만 본다(진짜 PC: 엔터 친 글)
+            typed = (st.get("word") or st.get("text") or "").strip()
+            if not typed:
+                continue
+            known = self._similar_known(typed)
+            if w and not w.get("told") and (typed == w["typed"] or (known and known == w.get("target"))):
+                w["tries"] += 1
+                w["last"] = tick
+                w["target"] = w.get("target") or known
+            elif not w or w.get("judged") or tick - w.get("last", tick) > 6:
+                w = hs["watch"] = {"typed": typed, "target": known, "tries": 1, "first": tick, "last": tick}
+        if not w:
+            return
+        if w.get("told") and not w.get("judged") and tick - w["told"] > 3:
+            w["judged"] = True
+            hs["ignored"] += 1
+            hs["wait"] += 1
+            self._clog(f"🤲 알려 줬는데 반응이 없었음 → 다음엔 좀 더 기다렸다 도움({hs['wait']}번 넘게 헤매면)")
+            return
+        g = getattr(self, "current_goal", None) or {}
+        busy = g.get("from") in self.PERSON_SOURCES and g.get("frame")
+        # 사람이 지금도 헤매고 있을 때만(이번 걸음에 또 쳤을 때) — 그만둔 뒤에 말하면 다른 일(물음 등)에 끼어든다
+        if (w.get("target") and not w.get("told") and w["tries"] > hs["wait"] and not busy
+                and w.get("last") == tick and getattr(self, "_spoke_tick", None) != self.lived):
+            place = self._where_seen(w["target"])
+            text = w["target"] + (f" {place}" if place and place != w["target"] else "")
+            self._say(env, text)
+            w["told"] = tick
+            hs["told"] += 1
+            rec = {"tick": tick, "사람이 친 것": w["typed"], "헤맨 수": w["tries"], "알려 준 말": text}
+            hs["log"] = (hs["log"] + [rec])[-20:]
+            self._clog(f"🤲 사람이 '{w['typed']}'(으)로 {w['tries']}번 헤맴 → 먼저 알려 줌: '{text}'")
+
+    def _thanked(self, text="", felt=False):
+        """알려 준 걸 사람이 고마워했다: 좋았다(마음도 움직임), 다음엔 조금 더 일찍 도와 봄."""
+        hs = self._helps()
+        w = hs.get("watch") or {}
+        if not w.get("told") or w.get("judged"):
+            return
+        w["judged"] = True
+        hs["thanked"] += 1
+        hs["wait"] = max(1, hs["wait"] - 1)
+        if not felt:
+            self._feel(self.EMO_TONE, "고마워함")
+            self._person_here(self.lived, [w.get("target")])
+        self._clog(f"😊 '{text}' — 먼저 알려 준 게 도움이 됐다")
+
+    def _help_view(self):
+        hs = self._helps()
+        return {"먼저 알려 줌": hs["told"], "고마워함": hs["thanked"], "반응 없음": hs["ignored"],
+                "이만큼 넘게 헤매면 도움": hs["wait"], "최근": list(hs["log"][-6:])}
 
     # ───────────── 몸에 밴 동작(덩어리) ─────────────
     CHUNK_AFTER = 5          # 같은 행동 순서로 이만큼 해내면 몸에 배어 한 덩어리가 된다
@@ -3476,6 +3593,9 @@ class Baby:
         """사람 목소리의 좋음/아님(타고난 신호). 같이 들린 말도 배운다."""
         self._feel(self.EMO_TONE, "칭찬" if good else "아니라고 함")
         self._person_here(self.lived)
+        w_ = (getattr(self, "help_state", None) or {}).get("watch") or {}
+        if good and w_.get("told") and not w_.get("judged") and self.lived - w_["told"] <= 3:
+            self._thanked(text, felt=True)                 # (진짜 사람이 채팅으로 '고마워')
         stp = getattr(self, "_step", None)
         if good and stp and self.lived - stp.get("did_tick", -10) <= 1:
             self._step_judge(True, "좋아함")
@@ -5735,7 +5855,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "milestone_state", "plan_state", "chunk_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "milestone_state", "plan_state", "chunk_state", "help_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):

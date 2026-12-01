@@ -28,6 +28,15 @@ try:
 except ImportError:
     pass
 seed, steps = int(sys.argv[1]), int(sys.argv[2])
+import os as _os
+# 견주기용(같은 세상에서 한 가지만 끄거나 바꿔서 잴 때): MEASURE_OFF=아기의 일 이름(쉼표로) → 그 일은 안 함,
+# MEASURE_SET=클래스.값=숫자(;로) → 세상 값을 바꿈. 예) MEASURE_OFF=_watch_seeking  MEASURE_SET=SimPerson.SEEK_RATE=0
+for _name in filter(None, (_os.environ.get("MEASURE_OFF") or "").split(",")):
+    setattr(baby.Baby, _name.strip(), lambda self, *a, **k: None)
+for _kv in filter(None, (_os.environ.get("MEASURE_SET") or "").split(";")):
+    _k, _v = _kv.split("=", 1)
+    _cls, _attr = _k.strip().split(".")
+    setattr(getattr(cw, _cls), _attr, float(_v))
 baby.MEMORY_FILE = str(pathlib.Path("memory.json").resolve())
 baby.set_setting("world", "computer")
 random.seed(seed)
@@ -75,6 +84,10 @@ print(json.dumps({"seed": seed, "got": got, "done": done, "run_how": how, "quest
                   "plan": (b._plan_view() if hasattr(b, "_plan_view") else None),
                   "chunks": (b._chunk_view() if hasattr(b, "_chunk_view") else None),
                   "seconds": _secs,
+                  "seek": [r[2] for r in getattr(person, "seek_log", [])],
+                  "help": (b._help_view() if hasattr(b, "_help_view") else None),
+                  "mind": (b._mind_view() if hasattr(b, "_mind_view") else None),
+                  "off_set": [_os.environ.get("MEASURE_OFF"), _os.environ.get("MEASURE_SET")],
                   "milestones": dict((getattr(b, "milestone_state", None) or {}).get("reached", {})),
                   "hints": {"앞 절반": _part(hl[:half]), "뒤 절반": _part(hl[half:]),
                             "도울 마음": dict(getattr(person, "help", None) or {})}}, ensure_ascii=False))

@@ -386,6 +386,10 @@ class SimPerson:
     HELP_FADE = 0.6          # 귀띔 없이 해내면 다음엔 도울 마음을 이만큼으로
     HELP_FADE_HINTED = 0.9   # 귀띔 받고 해내면 조금만 줄임
     HELP_MORE = 0.3          # 못 해내면 이만큼 더 도움
+    # 사람이 스스로 무언가를 찾다가 헤매기(사람 쪽 사정 — 아기는 사람이 치고 누른 것만 본다)
+    SEEK_RATE = 0.03         # 부탁이 없을 때 걸음마다 이 확률로 무언가를 찾기 시작
+    SEEK_PATIENCE = 14       # 이만큼 못 찾으면 그만둠
+    SEEK_SELF_FIND = 0.08    # 여섯 번 넘게 해 본 뒤엔 걸음마다 이 확률로 스스로 찾아냄
 
     def __init__(self, source, rng, talk_rate=0.2, wrong_rate=0.1, unknown_rate=0.1):
         self.source, self.rng = source, rng
@@ -396,6 +400,9 @@ class SimPerson:
         self._heard = None
         self.help = {}                # 부탁 종류 -> 도울 마음(0~1, 처음엔 1)
         self.hint_log = []            # [부탁 종류, 귀띔 수, 해냄] — 재는 데만 씀(아기는 못 봄)
+        self.seeking = None           # 사람이 스스로 찾고 있는 것 {"word", "tries", "typos"}
+        self.seek_log = []            # [찾던 것, 해 본 수, 어떻게 끝났나] — 재는 데만 씀
+        self._seek_rng = random.Random(hash(rng.getstate()))   # 이 일만 쓰는 주사위(세상 주사위를 안 건드림)
 
     def answer(self, word):
         """'묻기'(ask) 행동에 대한 대답. 가끔 모름·틀림."""
@@ -453,6 +460,46 @@ class SimPerson:
                 if rest.startswith(wrong) and _josa(word, (with_b, without_b)) == word + right:
                     return word + right + rest[len(wrong):]
         return None
+
+    # ── 사람이 스스로 찾다가 헤매기 ──
+    def _typo(self, word):
+        """한 글자를 잘못 친 말(사람이 헤매는 까닭)."""
+        r = self._seek_rng
+        i = r.randrange(len(word))
+        ch = word[i]
+        for _ in range(10):
+            new = chr(0xAC00 + r.randrange(11172))
+            if new != ch:
+                return word[:i] + new + word[i + 1:]
+        return word
+
+    def act(self, screen):
+        """사람이 자기 일로 무언가를 찾는다(부탁이 없을 때, 사람이 곁에 있을 때만). 이번 걸음에 사람이 친 것·누른 것을 준다."""
+        if self.pending is not None or self.talk_rate <= 0:
+            return []
+        r = self._seek_rng
+        sk = self.seeking
+        if sk is None:
+            if r.random() >= self.SEEK_RATE:
+                return []
+            pool = [t for t in self.source.titles() if len(t) >= 2 and all("가" <= c <= "힣" for c in t)]
+            if self.files is not None:
+                pool += [p.split("/")[-1].rsplit(".", 1)[0] for p in sorted(getattr(self.files, "files", {}) or {})]
+            pool = [t for t in pool if len(t) >= 2 and all("가" <= c <= "힣" for c in t)]
+            if not pool:
+                return []
+            w = r.choice(sorted(set(pool)))
+            sk = self.seeking = {"word": w, "tries": 0, "typos": [self._typo(w) for _ in range(2)]}
+        sk["tries"] += 1
+        if sk["tries"] > 6 and r.random() < self.SEEK_SELF_FIND:
+            self.seek_log = (self.seek_log + [[sk["word"], sk["tries"], "스스로 찾음"]])[-500:]
+            self.seeking = None
+            return [{"do": "click", "as": "follow", "word": sk["word"]}]
+        if sk["tries"] > self.SEEK_PATIENCE:
+            self.seek_log = (self.seek_log + [[sk["word"], sk["tries"], "그만둠"]])[-500:]
+            self.seeking = None
+            return []
+        return [{"do": "type", "as": "search", "word": sk["typos"][(sk["tries"] - 1) % len(sk["typos"])]}]
 
     # ── 도와주기(귀띔) ──
     def _maybe_hint(self, screen, p):
@@ -560,6 +607,16 @@ class SimPerson:
 
     def maybe_talk(self, screen):
         said, self._heard = self._heard, None
+        sk = self.seeking
+        if sk is not None and self.pending is None:
+            w = sk["word"]
+            shown = screen.kind in ("page", "file") and screen.title == w
+            told = said is not None and w in said
+            if shown or told:                     # 아기가 보여 주거나 알려 줬다
+                self.seeking = None
+                self.seek_log = (self.seek_log + [[w, sk["tries"], "아기가 도움"]])[-500:]
+                return {"type": "thanks", "text": self._seek_rng.choice(["고마워! 그거 찾고 있었어", "오 그거야, 고마워"])}
+            return None                           # 찾느라 바빠서 말 안 함
         p = self.pending
         if p is not None:
             p["age"] += 1
@@ -837,6 +894,7 @@ class ComputerWorld:
                               "words": self.screen.visible(), "text": self.screen.text,
                               "source": self.screen.source,
                               "first_chunk": self.screen.cursor == 0}
+        self.person_seen = (self.person.act(self.screen) if hasattr(self.person, "act") else [])
         self.last_event = self.person.maybe_talk(self.screen)
         heard = self.last_event.get("word") if self.last_event else None
         return self.observation(), 0.0, heard, ("ko" if heard else None)

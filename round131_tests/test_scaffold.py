@@ -10,6 +10,7 @@
   3. 귀띔 없이 해내면 다음엔 덜 돕고(도울 마음이 줄어 0이면 귀띔 안 함), 못 하면 더 돕는다. 저장해도 그대로.
   (아기 쪽)
   4. 부탁받은 일을 하는 중에 그 일이나 보고 있는 것에 대한 말은 돕는 말로 듣는다(하던 일·기다리던 반응은 그대로).
+     (일을 시킨 그 사람이 한 말일 때만 — 다른 사람의 말은 그 사람의 새 말)
      다음 걸음에 그 말에 나온 것에 행동을 해 본다.
   5. 같은 말을 또 들으면 방금 한 게 아니었다고 배우고 다른 걸 해 본다. 여러 번 겪으면 '눌러 봐'는 누르기,
      '찾아봐'는 찾기, '실행해 봐'는 실행으로 배운다. 처음 듣는 '눌러 볼래?'도 '눌러'가 같아서 누르기 쪽으로.
@@ -128,6 +129,12 @@ def main():
         r2 = bb._hear_utterance(f"{other} 뭐야?", "simulation", env)
         results.append(check("하던 일과 상관없고 안 보이는 것에 대한 말은 돕는 말로 듣지 않음",
                              r2.get("source") != "하던 일을 돕는 말로 들음"))
+        env.screen = env._home()
+        set_task(fword, f"{fword} 파일 열어줘")
+        r3 = bb._hear_utterance(f"{cw.FILES_LINK} 눌러 봐", "human", env)
+        results.append(check("다른 사람(일을 시키지 않은 사람)의 말은 보이는 것에 대한 말이어도 그 사람의 새 말로 들음",
+                             r3.get("source") != "하던 일을 돕는 말로 들음"
+                             and bb.pending_utterance.get("source") == "human"))
 
         # 5. 같은 말을 또 들으면 아니었다 → 여러 번 겪으면 말투마다 맞는 행동
         def drill(text, word, right, rounds=40):
