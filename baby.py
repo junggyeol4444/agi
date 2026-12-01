@@ -715,6 +715,7 @@ class Baby:
         self.chunk_state={}       # 몸에 밴 동작: 여러 번 해낸 행동 순서가 한 덩어리로(겪은 것)
         self.help_state={}        # 먼저 돕기: 사람이 헤매는 걸 보고 알려 준 일, 그때 좋아했나(겪은 것)
         self.mind_state={}        # 남의 마음: 사람이 무엇을 봤나(자리에 있었나), 옮겨진 걸 아는지, 말해 주면 쓸모 있었나
+        self.know_state={}        # 아는 느낌: 대답할 거리(어디서 알았나·또렷한가)마다 대답이 맞았던 비율(겪은 것)
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
@@ -2654,6 +2655,7 @@ class Baby:
                 "몸에 밴 동작": self._chunk_view(),
                 "먼저 돕기": self._help_view(),
                 "남의 마음": self._mind_view(),
+                "아는 느낌": self._know_view(),
                 "잠": {"잔 횟수": (getattr(self, "sleep_state", None) or {}).get("count", 0),
                        "최근 잠": list((getattr(self, "sleep_state", None) or {}).get("log", [])[-5:])},
                 "최근 한 일": list(self.computer_log[-15:]),
@@ -2761,6 +2763,9 @@ class Baby:
             reply, where = word, "찾아볼 것으로 받아들임"
         elif option == "answer":
             reply, where = self._answer_text(word)
+            reply, where, know = self._know_check(word, reply, where)
+            if know:
+                self.pending_utterance["know"] = know
             if env is not None:
                 self._say(env, reply)
         self._clog(f"🗣 '{text}' → {self._OPT_KO[option]}" + (f": {str(reply)[:30]}" if option == "answer" else ""))
@@ -3031,6 +3036,98 @@ class Baby:
                 "말 안 함(소용없을 것 같아서)": st["silent"],
                 "말해 주면 쓸모 있었나": {"사람이 같이 봤을 때": rate(st["stats"]["saw"]),
                                      "사람이 못 봤을 때": rate(st["stats"]["unseen"])},
+                "최근": list(st["log"][-6:])}
+
+    # ───────────── 아는 느낌(내가 아는지 모르는지 알기) ─────────────
+    KNOW_SURE = 0.6          # 아는 느낌이 이만큼 넘으면 그냥 대답
+    KNOW_DUNNO = 0.4         # 이만큼 안 되면 '몰라'(그 사이면 묻듯이 대답하고 다시 알아보러 감)
+    KNOW_BINS = ("읽음", "읽음·흐림", "들음", "지어냄", "되풀이")
+    KNOW_EMPTY = ("지어냄", "되풀이")   # 알맹이 없는 대답(아는 게 없어서 지어내거나 그 말을 되풀이)
+
+    def _knows(self):
+        st = getattr(self, "know_state", None)
+        if not isinstance(st, dict) or "bins" not in st:
+            # 처음엔 다 안다고 여김(어린아이는 자신만만하다) — 대답이 맞았나 틀렸나를 겪으며 가려진다
+            st = self.know_state = {"bins": {k: [3, 1] for k in self.KNOW_BINS}, "answered": 0, "unsure": 0,
+                                    "dunno": 0, "log": []}
+        return st
+
+    def _know_bin(self, word, where):
+        """대답할 거리가 어디서 왔고 얼마나 또렷한가(읽은 것은 기억이 흐려졌나까지)."""
+        where = str(where or "")
+        if where.startswith("📖"):
+            rp = self._recall()
+            r = rp.retention(word, self.lived) if word in rp.items else 1.0
+            return "읽음" if r >= 0.7 else "읽음·흐림"
+        if where.startswith("👂 들은"):
+            return "들음"
+        if where.startswith("🗣"):
+            return "지어냄"
+        if where == "되풀이":
+            return "되풀이"
+        return None                                       # 이미 '몰라'를 흉내 냄 등
+
+    def _know_check(self, word, reply, where):
+        """대답하기 전에 '내가 이걸 아나'를 느낀다: 그런 거리(어디서 왔나·또렷한가)로 한 대답이 맞았던 비율.
+        또렷하면 대답, 애매하면 묻듯이 대답하고 다시 알아보러 감, 약하면('몰라'라는 말을 알면) '몰라' —
+        모른다고 하면 사람이 알려 준다. 4~5살 아이는 덜 확실한 기억을 스스로 빼고 답한다(Hembacher & Ghetti 2014)."""
+        kbin = self._know_bin(word, where)
+        if kbin is None:
+            return reply, where, None
+        st = self._knows()
+        a, b = st["bins"][kbin]
+        p = a / (a + b)
+        info = {"bin": kbin, "cand": reply, "p": round(p, 2)}
+        knows_dunno = any(x.get("text") == "몰라" for v in self.heard_answers.values() for x in v)
+        if p < self.KNOW_DUNNO and knows_dunno:
+            st["dunno"] += 1
+            self._wonder(word)
+            info["said"] = "몰라"
+            self._know_log(word, kbin, p, "몰라")
+            return "몰라", f"🤔 아는 느낌이 약함({kbin} {p:.0%}) → 모른다고 함", info
+        if p < self.KNOW_SURE:
+            st["unsure"] += 1
+            self._wonder(word)
+            info["said"] = f"{reply}?"
+            self._know_log(word, kbin, p, "묻듯이")
+            return f"{reply}?", f"🤔 잘 모르겠음({kbin} {p:.0%}) → 묻듯이 대답, 다시 알아볼 것", info
+        st["answered"] += 1
+        info["said"] = reply
+        return reply, where, info
+
+    def _know_log(self, word, kbin, p, what):
+        st = self._knows()
+        st["log"] = (st["log"] + [{"tick": self.lived, "말": word, "거리": kbin, "아는 느낌": round(p, 2),
+                                    "한 것": what}])[-20:]
+        self._clog(f"🤔 '{word}' — 아는 느낌 {p:.0%}({kbin}) → {what}")
+
+    def _know_feedback(self, pend, good):
+        """대답한 게 맞았나(사람 반응) → 그런 거리로 한 대답을 얼마나 믿을지 다듬음. '몰라'라고 했으면 여기선 셈 안 함."""
+        info = pend.get("know")
+        if not info or info.get("said") == "몰라" or info.get("bin") not in self._knows()["bins"]:
+            return
+        self._knows()["bins"][info["bin"]][0 if good else 1] += 1
+
+    @staticmethod
+    def _words_of(text):
+        return set(re.findall(r"[^\s.,!?…·:;\"'()\[\]]+", text or ""))
+
+    def _know_taught(self, pend, text):
+        """'몰라' 했더니 사람이 알려 줌: 머릿속에 있던 대답과 맞춰 봄 — 거의 같았으면 알았는데 모른다고 한 것
+        (그런 거리는 믿어도 됐음), 달랐으면 모른다고 한 게 맞았음."""
+        info = pend.get("know")
+        if not info or info.get("said") != "몰라" or info.get("bin") not in self._knows()["bins"]:
+            return
+        want, got = self._words_of(text), self._words_of(info.get("cand"))
+        knew = bool(want) and len(want & got) >= max(2, len(want) // 3)
+        self._knows()["bins"][info["bin"]][0 if knew else 1] += 1
+        self._clog(f"📚 알려 준 걸 듣고 맞춰 봄 — " + ("알고 있었는데 모른다고 했다" if knew else "모른다고 한 게 맞았다"))
+
+    def _know_view(self):
+        st = self._knows()
+        return {"대답": st["answered"], "묻듯이 대답(잘 모름)": st["unsure"], "몰라(모른다고 함)": st["dunno"],
+                "거리마다 맞았던 비율": {k: {"비율": round(a / (a + b), 2), "겪은 수": a + b - 4}
+                                       for k, (a, b) in st["bins"].items()},
                 "최근": list(st["log"][-6:])}
 
     # ───────────── 먼저 돕기 ─────────────
@@ -3659,6 +3756,7 @@ class Baby:
         if pend and pend.get("word") == word:
             f.update(pend["frame"], pend["option"], pend["option"] == "answer", self.lived)
             self._note_answer_shape(pend["frame"], word, text)
+            self._know_taught(pend, text)
             self.pending_utterance = {}
         self._clog(f"📚 '{word}' — 사람이 알려 줌: {text[:40]}")
 
@@ -3732,7 +3830,15 @@ class Baby:
         f.learn_tone(segs, good)
         pend = getattr(self, "pending_utterance", None) or {}
         if pend:
-            f.update(pend["frame"], pend["option"], good, self.lived)
+            know = pend.get("know") or {}
+            if (not good and pend["option"] == "answer" and know.get("bin") in self.KNOW_EMPTY
+                    and know.get("said") != "몰라"):
+                # 알맹이 없이(그 말을 되풀이하거나 지어내서) 한 대답이 틀렸다: 몰라서 틀린 것이지 대답하기로 한 게
+                # 틀린 건 아님 — 이런 물음에 대답하는 게 맞는지는 배우지 않는다(아는 느낌에만 셈)
+                self._clog(f"🤔 '{pend.get('word')}' — 몰라서 틀림(대답하기로 한 게 틀린 건 아님)")
+            else:
+                f.update(pend["frame"], pend["option"], good, self.lived)
+            self._know_feedback(pend, good)
             env = getattr(self, "_env", None)
             if good and pend["option"] == "find" and env is not None:
                 f.learn_target(pend["frame"], env.screen.kind)   # 이 화면을 보여 주니 좋아했다
@@ -5982,7 +6088,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "milestone_state", "plan_state", "chunk_state", "help_state", "mind_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "milestone_state", "plan_state", "chunk_state", "help_state", "mind_state", "know_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
