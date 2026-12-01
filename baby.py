@@ -691,6 +691,7 @@ class Baby:
         self.frame_shapes={}      # 말투마다 '답이 설명의 얼마만큼이었나'(겪은 것) — 일부만 오면 까닭을 묻는 말투
         self.emotion_state={}     # 마음이 크게 움직인 일과 그때 더 세게 기억한 것
         self.step_state={}        # 하던 일을 돕는 말(귀띔)마다 어떤 행동이 맞았나(겪은 것)
+        self.social_state={}      # 사람이 곁에 있던 때, 사람이 말하거나 누른 것(같이 보기)
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
@@ -1985,6 +1986,7 @@ class Baby:
                 looked = [morph.split(x)[0] or x for x in re.split(r"\s+", st.get("text") or "") if x][:6]
             else:
                 looked = [st["word"]] if st.get("word") else []     # 누른 것은 그 이름 그대로
+            self._person_here(tick, looked)            # 사람이 컴퓨터를 만지고 있다(곁에 있음), 누른 것은 같이 보는 것
             for word in looked:
                 if word not in getattr(self, "read_pages", {}):
                     self._wonder(word)
@@ -2280,10 +2282,11 @@ class Baby:
                                                     "times": 0, "first_tick": tick})
             rp["times"] += 1
             rp["last_tick"] = tick
+            boost = self._social_boost(title, tick)     # 사람과 함께면 더 세게(사람이 말한 그것이면 더)
             if rp["times"] == 1:
-                self._recall().learned(title, tick)     # 처음 읽음: 기억 세기 시작
+                self._recall().learned(title, tick, boost)     # 처음 읽음: 기억 세기 시작
             else:
-                self._recall().reread(title, tick)      # 다시 읽음: 조금 세짐
+                self._recall().reread(title, tick, boost)      # 다시 읽음: 조금 세짐
             if rp["times"] == 1:
                 morph.observe(text)          # 읽은 글로 말 조각을 배운다
                 for sent in re.split(r"[.!?]\s*", text):
@@ -2322,6 +2325,7 @@ class Baby:
             # '뒤로'로 예전 대답 화면에 돌아간 건 새로 들은 게 아니다
             ans = env.last_answer
             word = ans.get("word") or read["title"]
+            self._person_here(tick, [word])                 # 물었더니 사람이 대답했다(사람이 곁에 있음)
             rec = {"text": ans.get("text"), "tick": tick, "from": getattr(env.person, "kind", None)}
             page = self.read_pages.get(word)
             if page and rec["text"] not in (None, "몰라"):
@@ -2573,6 +2577,7 @@ class Baby:
                 "배움이 느는 곳": self._lp().view(),
                 "마음이 움직인 일": list((getattr(self, "emotion_state", None) or {}).get("log", [])[-8:]),
                 "도움말로 배운 것": self._step_view(),
+                "사람과 함께 배운 것": self._social_view(),
                 "잠": {"잔 횟수": (getattr(self, "sleep_state", None) or {}).get("count", 0),
                        "최근 잠": list((getattr(self, "sleep_state", None) or {}).get("log", [])[-5:])},
                 "최근 한 일": list(self.computer_log[-15:]),
@@ -2648,6 +2653,7 @@ class Baby:
         if word is None:
             return {"say": "…", "source": "못 알아들음", "mind": "말 조각이 없음"}
         frame = f.frame_of(segs, word)
+        self._person_here(self.lived, [word])
         g = self.current_goal or {}
         pend_ = getattr(self, "pending_utterance", None) or {}
         on_task = (g.get("from") in self.PERSON_SOURCES and g.get("word") and g.get("frame")
@@ -2681,6 +2687,64 @@ class Baby:
                 env.agent_say(reply)
         self._clog(f"🗣 '{text}' → {self._OPT_KO[option]}" + (f": {str(reply)[:30]}" if option == "answer" else ""))
         return {"say": reply, "source": where, "mind": mind}
+
+    # ───────────── 사람과 함께 배우기 ─────────────
+    SOCIAL_WINDOW = 10       # 사람이 말하거나 컴퓨터를 만진 뒤 이만큼은 '사람과 함께'
+    JOINT_WINDOW = 40        # 사람이 말하거나 누른 것은 이만큼 안에 보면 '같이 본 것'
+    SOCIAL_GAIN = 0.2        # 사람과 함께일 때 익힌 것은 이만큼 더 세게
+    JOINT_GAIN = 0.3         # 사람이 말하거나 누른 바로 그것을 보면 이만큼 더(같이 보기)
+
+    def _social(self):
+        st = getattr(self, "social_state", None)
+        if not isinstance(st, dict) or "said" not in st:
+            st = self.social_state = {"last": None, "said": {}, "with": 0, "joint": 0, "alone": 0, "log": []}
+        return st
+
+    def _person_here(self, tick, words=()):
+        """사람이 곁에 있다: 말했거나(시뮬·채팅) 대답했거나 컴퓨터를 만졌다(진짜 PC).
+        사람이 말하거나 누른 것은 같이 보는 것으로 적어 둔다."""
+        st = self._social()
+        st["last"] = tick
+        said = st["said"]
+        for w in words or ():
+            if isinstance(w, str) and w:
+                said[w] = tick
+        if len(said) > 80:
+            for w, _t in sorted(said.items(), key=lambda kv: kv[1])[:len(said) - 80]:
+                said.pop(w, None)
+
+    def _with_person(self, tick):
+        """지금 사람과 함께인가: 방금 사람이 말했거나 만졌거나, 사람이 부탁한 걸 하며 반응을 기다리는 중(사람도 기다림)."""
+        st = self._social()
+        if st.get("last") is not None and tick - st["last"] <= self.SOCIAL_WINDOW:
+            return True
+        g = getattr(self, "current_goal", None) or {}
+        pend = getattr(self, "pending_utterance", None) or {}
+        return bool(g.get("from") in self.PERSON_SOURCES and g.get("frame") and pend.get("frame") == g.get("frame"))
+
+    def _social_boost(self, title, tick):
+        """사람과 함께 익히면 더 세게, 사람이 말하거나 누른 그것이면 더(Kuhl 2003: 사람과 함께일 때 배움 / 같이 보기).
+        혼자 읽을 때는 그대로(1)."""
+        st = self._social()
+        if not self._with_person(tick):
+            st["alone"] = st.get("alone", 0) + 1
+            return 1.0
+        boost, why = 1.0 + self.SOCIAL_GAIN, "사람과 함께"
+        t = st["said"].get(title)
+        if t is not None and tick - t <= self.JOINT_WINDOW:
+            boost += self.JOINT_GAIN
+            why = "사람이 말한 그것을 같이 봄"
+            st["joint"] = st.get("joint", 0) + 1
+        else:
+            st["with"] = st.get("with", 0) + 1
+        st["log"] = (st["log"] + [{"tick": tick, "익힌 것": title, "왜": why, "더 세게": round(boost, 2)}])[-30:]
+        self._clog(f"🤝 {why}: '{title}' 더 세게 기억(×{boost:.1f})")
+        return boost
+
+    def _social_view(self):
+        st = self._social()
+        return {"혼자 익힘": st.get("alone", 0), "사람과 함께 익힘": st.get("with", 0),
+                "사람이 말한 그것을 같이 보며 익힘": st.get("joint", 0), "최근": list(st["log"][-6:])}
 
     # ───────────── 도와주는 말(귀띔) ─────────────
     STEP_ACTIONS = ("follow", "search", "run", "ask")   # 말에 나온 것에 해 볼 수 있는 행동
@@ -2815,6 +2879,7 @@ class Baby:
         if not word:
             return
         self._feel(self.EMO_TEACH, "사람이 알려 줌")
+        self._person_here(self.lived, [word])
         m, f = self._language()
         m.observe(text)
         for sent in re.split(r"[.!?]\s*", text):
@@ -2890,6 +2955,7 @@ class Baby:
     def _hear_tone(self, text, good):
         """사람 목소리의 좋음/아님(타고난 신호). 같이 들린 말도 배운다."""
         self._feel(self.EMO_TONE, "칭찬" if good else "아니라고 함")
+        self._person_here(self.lived)
         stp = getattr(self, "_step", None)
         if good and stp and self.lived - stp.get("did_tick", -10) <= 1:
             self._step_judge(True, "좋아함")
@@ -5126,7 +5192,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):

@@ -115,6 +115,8 @@ def main():
         add("문어", "문어는 다리가 여덟 개인 연체동물이다. 먹물을 뿜는다.")
         add("해파리", "해파리는 몸이 말랑하고 촉수로 먹이를 잡는다.")
         rc = bb._recall()
+        bb.lived += 30                                 # 처음 몇 걸음 동안 사람이 한 말과 떨어뜨림(사람과 함께 배우기와 섞이지 않게)
+        bb.current_goal, bb.pending_utterance = {}, {}
         read("고래")                                   # 아무도 없을 때 혼자 읽음
         bb.lived += 30                                 # 한참 뒤
         env.person.pending = {"intent": "request", "word": "상어", "age": 0}
