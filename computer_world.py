@@ -366,6 +366,10 @@ WHY_SAYINGS = [lambda x: f"{_josa(x, ('은', '는'))} 왜 그래?", lambda x: f"
 REASON_MARKS = ("때문", "위해", "해서", "므로", "인해", "라서", "니까")
 # 부탁이 이뤄졌다고 사람이 느끼는 화면(세상 쪽 사정 — 아기는 겪어서 배운다)
 SATISFIED_BY = {"request": "page", "file_request": "file", "run_request": "output"}
+# 도와주는 말(귀띔): 아기가 부탁을 못 하고 헤매면 지금 화면에서 다음에 할 것 하나를 말해 준다
+HINT_SAYINGS = {"follow": [lambda x: f"{x} 눌러 봐", lambda x: f"{x} 눌러 볼래?"],
+                "search": [lambda x: f"{x} 찾아봐", lambda x: f"{x} 검색해 봐"],
+                "run": [lambda x: f"{x} 실행해 봐", lambda x: f"{x} 켜 봐"]}
 GOOD_SAYINGS = ["고마워", "맞아", "잘했어", "그래 그거야"]
 BAD_SAYINGS = ["아니야", "그거 말고", "됐어"]
 
@@ -376,6 +380,12 @@ class SimPerson:
     kind = "simulation"
     PATIENCE = 30            # 찾아 달라는 부탁: 찾는 데는 시간이 걸린다
     QUESTION_PATIENCE = 8    # 물어본 것: 대답은 바로 나와야 한다(오래 안 기다림)
+    # 도와주기(사람 쪽 사정 — Wood·Bruner·Ross 1976의 '못 하면 더 돕고, 해내면 덜 돕기'). 아기는 이 규칙을 모른다.
+    HINT_AFTER = 8           # 부탁하고 이만큼 지나도 못 하면 귀띔
+    HINT_GAP = 3             # 귀띔한 걸 했는데 아직이면 이만큼 뒤에 다음 귀띔
+    HELP_FADE = 0.6          # 귀띔 없이 해내면 다음엔 도울 마음을 이만큼으로
+    HELP_FADE_HINTED = 0.9   # 귀띔 받고 해내면 조금만 줄임
+    HELP_MORE = 0.3          # 못 해내면 이만큼 더 도움
 
     def __init__(self, source, rng, talk_rate=0.2, wrong_rate=0.1, unknown_rate=0.1):
         self.source, self.rng = source, rng
@@ -384,6 +394,8 @@ class SimPerson:
         self.files = None             # 세상에 파일이 있으면 파일·프로그램도 부탁한다
         self.waiting_for = None       # 채팅으로 진짜 사람이 부탁한 것(호환)
         self._heard = None
+        self.help = {}                # 부탁 종류 -> 도울 마음(0~1, 처음엔 1)
+        self.hint_log = []            # [부탁 종류, 귀띔 수, 해냄] — 재는 데만 씀(아기는 못 봄)
 
     def answer(self, word):
         """'묻기'(ask) 행동에 대한 대답. 가끔 모름·틀림."""
@@ -442,6 +454,98 @@ class SimPerson:
                     return word + right + rest[len(wrong):]
         return None
 
+    # ── 도와주기(귀띔) ──
+    def _maybe_hint(self, screen, p):
+        """헤매면 지금 화면에서 다음에 할 것 하나를 말해 준다. 말한 걸 안 했는데 아직 할 수 있으면 같은 말을 다시,
+        화면이 바뀌어 못 하게 됐으면 지금 화면에서 다시 귀띔한다. 잘하게 될수록 덜 돕는다(부탁 종류마다 도울 마음)."""
+        h = p.get("hint")
+        if h is not None and not h.get("checked"):
+            h["checked"] = True
+            if self._did(screen, h):
+                p["next_hint"] = p["age"] + self.HINT_GAP
+                return None
+            step = self._next_step(screen, p)
+            if step is not None and list(step[:2]) == [h["action"], h["name"]]:
+                h["times"] += 1
+                h["checked"] = False
+                p["hints"] = p.get("hints", 0) + 1
+                return {"type": "utter", "text": h["text"]}
+            return self._give_hint(p, step)
+        if p["age"] < max(self.HINT_AFTER, p.get("next_hint", 0)):
+            return None
+        if "helping" not in p:
+            p["helping"] = self.rng.random() < self.help.get(p["intent"], 1.0)
+        if not p["helping"]:
+            return None
+        return self._give_hint(p, self._next_step(screen, p))
+
+    def _give_hint(self, p, step):
+        if step is None:
+            return None
+        action, name, kind = step
+        text = self.rng.choice(HINT_SAYINGS[action])(name)
+        p["hint"] = {"action": action, "name": name, "kind": kind, "text": text, "times": 1, "checked": False}
+        p["hints"] = p.get("hints", 0) + 1
+        return {"type": "utter", "text": text}
+
+    def _did(self, screen, h):
+        """귀띔한 걸 했나(화면을 보고 안다)."""
+        name, act = h["name"], h["action"]
+        stem = name.rsplit(".", 1)[0]
+        if act == "search":
+            return screen.kind in ("results", "error") and screen.title == name
+        if act == "run":
+            return screen.kind == "output" and screen.title in (name, stem)
+        return screen.kind == h.get("kind", "page") and screen.title in (name, stem)     # 눌러서 그것을 열었다
+
+    def _path_of(self, word, intent):
+        if self.files is None:
+            return None
+        pool = (sorted(getattr(self.files, "programs", ()) or ()) if intent == "run_request"
+                else sorted(getattr(self.files, "files", {}) or {}))
+        for path in pool:
+            if path.split("/")[-1].rsplit(".", 1)[0] == word:
+                return path
+        return None
+
+    def _next_step(self, screen, p):
+        """사람이 아는 길: 지금 화면에서 부탁한 것 쪽으로 한 걸음(누르기·찾기·실행 중 하나)."""
+        word, intent = p["word"], p["intent"]
+        if intent == "run_request" and screen.kind == "file" and screen.title == word:
+            return ("run", word, "output")
+        names = [n for n in (screen.resolve(t) for t in screen.visible()) if n]
+        targets = getattr(screen, "targets", None) or {}
+        for n in names:
+            kind = (targets.get(n) or ("page",))[0]
+            if intent == "request" and n == word and kind == "page":
+                return ("follow", n, "page")
+            if intent != "request" and kind == "file" and n.rsplit(".", 1)[0] == word:
+                return ("follow", n, "file")
+        if intent != "request":
+            path = self._path_of(word, intent)
+            if path:
+                if screen.kind == "home" and FILES_LINK in names:
+                    return ("follow", FILES_LINK, "folder")
+                src = screen.source or ""
+                if screen.kind == "folder" and src.startswith("files:"):
+                    cur = src.split(":", 1)[1]
+                    want = path.split("/")[:-1]
+                    have = cur.split("/") if cur else []
+                    if want[:len(have)] == have and len(want) > len(have) and want[len(have)] in names:
+                        return ("follow", want[len(have)], "folder")
+        return ("search", word, "results")
+
+    def _end_help(self, p, ok):
+        """부탁이 끝났다: 귀띔 없이 해냈으면 다음엔 덜 돕고, 못 했으면 더 돕는다."""
+        it, n = p["intent"], p.get("hints", 0)
+        h = self.help.get(it, 1.0)
+        if ok:
+            h *= self.HELP_FADE if n == 0 else self.HELP_FADE_HINTED
+        else:
+            h = min(1.0, h + self.HELP_MORE)
+        self.help[it] = round(h, 3)
+        self.hint_log = (self.hint_log + [[it, n, bool(ok)]])[-1000:]
+
     def _tone(self, good):
         return {"type": "tone", "good": good,
                 "text": self.rng.choice(GOOD_SAYINGS if good else BAD_SAYINGS)}
@@ -462,10 +566,15 @@ class SimPerson:
             if p["intent"] in SATISFIED_BY:
                 if screen.kind == SATISFIED_BY[p["intent"]] and screen.title == p["word"]:
                     self.pending = None
+                    self._end_help(p, True)
                     return self._tone(True)
                 if said is not None:          # 찾아 달랬는데 말만 했다
                     self.pending = None
+                    self._end_help(p, False)
                     return self._tone(False)
+                hint = self._maybe_hint(screen, p)
+                if hint is not None:
+                    return hint
             elif p["intent"] == "question" and said is not None:
                 self.pending = None
                 page = self.source.page(p["word"])
@@ -483,6 +592,8 @@ class SimPerson:
             wait = {"mention": 12, "question": self.QUESTION_PATIENCE, "why": self.QUESTION_PATIENCE}.get(p["intent"], self.PATIENCE)
             if p["age"] >= wait:
                 self.pending = None
+                if p["intent"] in SATISFIED_BY:
+                    self._end_help(p, False)
                 return None if p["intent"] == "mention" else self._tone(False)
             return None
         if self.rng.random() >= self.talk_rate:
@@ -748,7 +859,8 @@ class ComputerWorld:
                 "history": [h.snapshot() for h in self.history[-20:]],
                 "focus": self.focus, "last_effect": self.last_effect,
                 "waiting_for": getattr(self.person, "waiting_for", None),
-                "person_pending": getattr(self.person, "pending", None)}
+                "person_pending": getattr(self.person, "pending", None),
+                "person_help": dict(getattr(self.person, "help", None) or {})}
 
     def restore(self, d):
         if not isinstance(d, dict):
@@ -762,6 +874,8 @@ class ComputerWorld:
                 self.person.waiting_for = d.get("waiting_for")
             if hasattr(self.person, "pending"):
                 self.person.pending = d.get("person_pending")
+            if hasattr(self.person, "help") and isinstance(d.get("person_help"), dict):
+                self.person.help = dict(d["person_help"])
         except Exception:
             self.screen = self._home()
             self.history = []

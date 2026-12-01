@@ -164,6 +164,11 @@ class FrameLearner:
         c = self._counts(frame)
         return {o: c[o][0] / (c[o][0] + c[o][1]) for o in OPTIONS}
 
+    def evidence(self, frame, option="find"):
+        """그 말투에 그 행동을 해 보고 좋았던/아니었던 수(비슷한 말투에서 빌려 온 것 포함)."""
+        c = self._counts(frame)[option]
+        return max(0.0, c[0] - 1.0), max(0.0, c[1] - 1.0)
+
     def update(self, frame, option, success, tick=None):
         if option == "ignore":
             # 그냥 둔 것은 결과를 모른다(아무 반응이 없어도 성공/실패를 알 수 없음).

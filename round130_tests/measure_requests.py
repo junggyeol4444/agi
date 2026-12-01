@@ -48,8 +48,23 @@ def maybe_talk(self, screen):
 cw.SimPerson.maybe_talk = maybe_talk
 b = baby.Baby()
 b.live(steps)
+person = b._active_world().person
+hl = list(getattr(person, "hint_log", None) or [])       # [부탁 종류, 귀띔 수, 해냄] (시뮬 사람이 도와준 것)
+half = len(hl) // 2
+def _part(rows):
+    return {"부탁": len(rows), "귀띔 평균": round(sum(r[1] for r in rows) / len(rows), 2) if rows else None,
+            "해냄": sum(1 for r in rows if r[2])}
+goals = {}
+for g in b.goal_history:                                  # 목표가 어디서 왔나(사람·스스로·떠올리기 등)마다 [찾음, 전체]
+    row = goals.setdefault(str(g.get("from")), [0, 0])
+    row[0] += bool(g.get("found"))
+    row[1] += 1
+items = b._recall().items.values()
 print(json.dumps({"seed": seed, "got": got, "done": done, "run_how": how, "question_how": qhow,
-                  "read_pages": len(b.read_pages)}, ensure_ascii=False))
+                  "read_pages": len(b.read_pages), "goals": goals,
+                  "recall_ok_fail": [sum(i["ok"] for i in items), sum(i["fail"] for i in items)],
+                  "hints": {"앞 절반": _part(hl[:half]), "뒤 절반": _part(hl[half:]),
+                            "도울 마음": dict(getattr(person, "help", None) or {})}}, ensure_ascii=False))
 '''
 
 

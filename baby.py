@@ -690,6 +690,7 @@ class Baby:
         self.lp_state={}          # 배움이 느는 곳: 곳마다 최근 예측이 틀린 정도(learning_progress.LearningProgress)
         self.frame_shapes={}      # 말투마다 '답이 설명의 얼마만큼이었나'(겪은 것) — 일부만 오면 까닭을 묻는 말투
         self.emotion_state={}     # 마음이 크게 움직인 일과 그때 더 세게 기억한 것
+        self.step_state={}        # 하던 일을 돕는 말(귀띔)마다 어떤 행동이 맞았나(겪은 것)
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
@@ -1753,6 +1754,10 @@ class Baby:
         self.goal_history.append({"word": g["word"], "since": g.get("since"), "done": self.lived,
                                   "steps": self.lived - (g.get("since") or self.lived),
                                   "found": found, "how": how, "from": g.get("from")})
+        if g.get("from") in self.PERSON_SOURCES:
+            st = self._steps()
+            st["tasks"] = (st["tasks"] + [[self.lived, g.get("helped", 0), bool(found)]])[-400:]
+        self._step = None
         self._clog(("✅ 찾음: " if found else "⏹ 포기: ") + f"'{g['word']}' ({self.lived - (g.get('since') or self.lived)}걸음, {how})")
         env = getattr(self, "_env", None)
         if env is not None and getattr(env.person, "waiting_for", None) == g["word"]:
@@ -2371,6 +2376,9 @@ class Baby:
         self._work_on_puzzles(tick)
         self._practice_recall(tick)
         self._surprise_retest(env, action)
+        stp = getattr(self, "_step", None)
+        if stp and stp.get("did") and not stp.get("judged") and tick - stp.get("did_tick", -10) <= 1 and not env.last_event:
+            self._step_judge(True, "다시 말하지 않음")      # 해 보자마자 사람이 고쳐 말하지 않았다
         goal = (self.current_goal or {}).get("word")
         if goal:
             g = self.current_goal or {}
@@ -2564,6 +2572,7 @@ class Baby:
                 "놀란 것": list((getattr(self, "surprise_state", None) or {}).get("log", [])[-8:]),
                 "배움이 느는 곳": self._lp().view(),
                 "마음이 움직인 일": list((getattr(self, "emotion_state", None) or {}).get("log", [])[-8:]),
+                "도움말로 배운 것": self._step_view(),
                 "잠": {"잔 횟수": (getattr(self, "sleep_state", None) or {}).get("count", 0),
                        "최근 잠": list((getattr(self, "sleep_state", None) or {}).get("log", [])[-5:])},
                 "최근 한 일": list(self.computer_log[-15:]),
@@ -2639,6 +2648,17 @@ class Baby:
         if word is None:
             return {"say": "…", "source": "못 알아들음", "mind": "말 조각이 없음"}
         frame = f.frame_of(segs, word)
+        g = self.current_goal or {}
+        pend_ = getattr(self, "pending_utterance", None) or {}
+        on_task = (g.get("from") in self.PERSON_SOURCES and g.get("word") and g.get("frame")
+                   and pend_.get("frame") == g.get("frame") and pend_.get("word") == g.get("word"))
+        if on_task and (word, frame) != (g["word"], g["frame"]):
+            good, bad = f.evidence(frame, "find")
+            asks_for = good >= 3 and good >= 0.6 * (good + bad)     # 이 말투는 '찾아 달라'는 말로 겪어 왔다
+            if word == g["word"] or (word in self._in_view(env_) and not asks_for):
+                # 사람이 부탁한 걸 하는 중에 그 사람이 그 일이나 같이 보고 있는 것을 말했다:
+                # 하던 일을 돕는 말로 듣는다(하던 일은 그대로 — 같이 하는 일 중의 말은 그 일에 대한 말)
+                return self._hear_step(text, word, frame)
         old = getattr(self, "pending_utterance", None) or {}
         if old:
             f.update(old["frame"], old["option"], False, self.lived)   # 새 말이 오면 앞의 건 끝
@@ -2661,6 +2681,119 @@ class Baby:
                 env.agent_say(reply)
         self._clog(f"🗣 '{text}' → {self._OPT_KO[option]}" + (f": {str(reply)[:30]}" if option == "answer" else ""))
         return {"say": reply, "source": where, "mind": mind}
+
+    # ───────────── 도와주는 말(귀띔) ─────────────
+    STEP_ACTIONS = ("follow", "search", "run", "ask")   # 말에 나온 것에 해 볼 수 있는 행동
+    _STEP_KO = {"follow": "누르기", "search": "찾기", "run": "실행", "ask": "묻기"}
+
+    @staticmethod
+    def _in_view(env):
+        """지금 화면에 보이는 이름들(제목 포함) — 사람과 같이 보고 있는 것."""
+        scr = getattr(env, "screen", None) if env is not None else None
+        if scr is None:
+            return set()
+        out = {scr.title} if scr.title else set()
+        for t in scr.visible():
+            out.add(scr.resolve(t) or t)
+        return out
+
+    def _referent(self, env, word, heard=None):
+        """말에 나온 것을 화면에서 찾는다: 들은 그대로의 이름('개.txt'), 같은 이름, 없으면 그 말로 시작하는
+        이름이 하나뿐이면 그것('개' → '개.txt')."""
+        view = self._in_view(env)
+        if heard and heard in view:
+            return heard
+        if word in view:
+            return word
+        cands = [n for n in view if isinstance(n, str) and n.startswith(word) and n.split(".")[0] == word]
+        return cands[0] if len(cands) == 1 else word
+
+    def _steps(self):
+        st = getattr(self, "step_state", None)
+        if not isinstance(st, dict) or "values" not in st:
+            st = self.step_state = {"values": {}, "log": [], "heard": 0, "tasks": []}
+        return st
+
+    @staticmethod
+    def _step_key(frame):
+        """빈자리 바로 뒤의 말(움직임을 말하는 조각): 같으면 처음 듣는 말투도 그 경험을 빌린다."""
+        parts = (frame or "").split()
+        if "_" not in parts:
+            return None
+        after = [p for p in parts[parts.index("_") + 1:] if not p.startswith("~")]
+        return ("뒤:" + after[0]) if after else None
+
+    def _step_counts(self, frame):
+        vals = self._steps()["values"]
+        own, key = vals.get(frame, {}), self._step_key(frame)
+        other = vals.get(key, {}) if key and key != frame else {}
+        out = {}
+        for a in self.STEP_ACTIONS:
+            o, b = own.get(a, [1.0, 1.0]), other.get(a, [1.0, 1.0])
+            out[a] = [o[0] + 0.5 * (b[0] - 1.0), o[1] + 0.5 * (b[1] - 1.0)]
+        return out
+
+    def _step_choose(self, frame, exclude=()):
+        c = self._step_counts(frame)
+        acts = [a for a in self.STEP_ACTIONS if a not in exclude] or list(self.STEP_ACTIONS)
+        samples = {a: random.betavariate(max(1e-3, c[a][0]), max(1e-3, c[a][1])) for a in acts}
+        return max(samples, key=samples.get)
+
+    def _step_judge(self, ok, why):
+        """도와준 말대로 해 본 게 맞았나: 해 보자마자 같은 말을 또 들으면 아니었고,
+        사람이 고쳐 말하지 않거나 좋아하면 맞았다."""
+        cur = getattr(self, "_step", None)
+        if not cur or not cur.get("did") or cur.get("judged"):
+            return
+        cur["judged"] = True
+        st = self._steps()
+        for k in (cur["frame"], self._step_key(cur["frame"])):
+            if k:
+                v = st["values"].setdefault(k, {}).setdefault(cur["did"], [1.0, 1.0])
+                v[0 if ok else 1] += 1.0
+        rec = {"tick": self.lived, "들은 말": cur["text"], "해 본 것": self._STEP_KO.get(cur["did"], cur["did"]),
+               "맞았나": bool(ok), "왜": why}
+        st["log"] = (st["log"] + [rec])[-40:]
+        self._clog(("👍 " if ok else "↩ ") + f"'{cur['text']}' — {rec['해 본 것']} 한 게 "
+                   + ("맞았나 봄" if ok else "아니었나 봄") + f"({why})")
+
+    def _hear_step(self, text, word, frame):
+        """사람이 부탁한 걸 하는 중에 또 말했다: 하던 일을 돕는 말로 듣고, 말에 나온 것에 해 볼 행동을 고른다
+        (배운 만큼). 같은 말을 바로 또 들으면 방금 한 게 아니었던 것(아이도 같은 말을 또 들으면 답을 바꾼다)."""
+        st = self._steps()
+        st["heard"] = st.get("heard", 0) + 1
+        g = self.current_goal
+        g["helped"] = g.get("helped", 0) + 1
+        cur = getattr(self, "_step", None)
+        exclude = ()
+        if cur and cur.get("frame") == frame and cur.get("word") == word and not cur.get("judged"):
+            if not cur.get("did"):
+                return {"say": "…", "source": "하던 일을 돕는 말로 들음", "mind": "아직 해 보는 중"}
+            self._step_judge(False, "같은 말을 또 들음")     # 해 보자마자 같은 말 → 방금 한 게 아니었다
+            exclude = (cur["did"],)
+        # (다른 말이 바로 오면: 내가 한 게 맞아서 다음으로 간 건지, 화면이 바뀌어 다시 알려 주는 건지 몰라서 안 배움)
+        action = self._step_choose(frame, exclude)
+        heard = next((t.strip("?!.,") for t in text.split() if t.startswith(word)), None)   # 들은 그대로의 말
+        self._step = {"word": word, "frame": frame, "action": action, "tick": self.lived, "did": None,
+                      "text": text, "goal": g.get("word"), "heard": heard}
+        self._clog(f"👉 '{text}' — 하던 일('{g.get('word')}')을 돕는 말로 들음 → '{word}' {self._STEP_KO[action]} 해 봄")
+        return {"say": "…", "source": "하던 일을 돕는 말로 들음",
+                "mind": f"틀 '{frame}' → '{word}' {self._STEP_KO[action]} 해 봄"}
+
+    def _step_view(self):
+        st = self._steps()
+        best = {}
+        for frame, vals in st["values"].items():
+            if frame.startswith("뒤:") or not vals:
+                continue
+            a, v = max(vals.items(), key=lambda kv: kv[1][0] / (kv[1][0] + kv[1][1]))
+            best[frame] = {"맞는 듯한 것": self._STEP_KO.get(a, a), "맞음/아님": [int(v[0] - 1), int(v[1] - 1)]}
+        tasks = st.get("tasks") or []
+        half = len(tasks) // 2
+        avg = lambda rows: round(sum(r[1] for r in rows) / len(rows), 2) if rows else None
+        return {"들은 도움말": st.get("heard", 0), "말투마다": best,
+                "부탁 하나에 들은 도움말(앞 절반 → 뒤 절반)": [avg(tasks[:half]), avg(tasks[half:])],
+                "최근": list(st["log"][-6:])}
 
     def _hear_recast(self, text, word):
         """내 말을 사람이 고쳐서 다시 말해 줬다: 그 말의 끝부분·소리와 말 틀을 배운다."""
@@ -2757,6 +2890,9 @@ class Baby:
     def _hear_tone(self, text, good):
         """사람 목소리의 좋음/아님(타고난 신호). 같이 들린 말도 배운다."""
         self._feel(self.EMO_TONE, "칭찬" if good else "아니라고 함")
+        stp = getattr(self, "_step", None)
+        if good and stp and self.lived - stp.get("did_tick", -10) <= 1:
+            self._step_judge(True, "좋아함")
         m, f = self._language()
         m.observe(text)
         segs = m.segments(text)
@@ -2845,7 +2981,14 @@ class Baby:
             sg = getattr(self, "current_goal", None) or {}
             why_next = getattr(self, "_why_next", None)
             rt = getattr(self, "_retest", None)
-            if computer and why_next and sg.get("from") not in self.PERSON_SOURCES:
+            stp = getattr(self, "_step", None)
+            if (computer and stp and stp.get("did") is None and sg.get("word")
+                    and sg.get("from") in self.PERSON_SOURCES):
+                # 사람이 하던 일을 도와주는 말을 했다: 그 말에 나온 것에 배운 행동을 해 본다
+                w.focus = self._referent(w, stp["word"], stp.get("heard"))
+                stp["did"], stp["did_tick"] = stp["action"], self.lived
+                action, planned_steps, plan_origin = stp["action"], [], "unplanned"
+            elif computer and why_next and sg.get("from") not in self.PERSON_SOURCES:
                 # 놀란 것: 사람에게 까닭을 묻는다(까닭을 묻는 말투를 배웠을 때)
                 w.focus = why_next["word"]
                 self._why_asking, self._why_next = why_next, None
@@ -4983,7 +5126,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
