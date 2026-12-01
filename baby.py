@@ -711,6 +711,7 @@ class Baby:
         self.practice_state={}    # 스스로 정한 일을 어떤 길로 해냈나, 늘 하던 길 말고 해 본 것(여러 길 연습)
         self.map_state={}         # 머릿속 지도: 어느 화면에서 무엇을 봤고, 무엇을 누르면 어디로 갔나(겪은 것)
         self.milestone_state={}   # 자라는 단계: 처음 해낸 때(이정표)와 그걸 재는 셈
+        self.plan_state={}        # 생각 그릇: 몇 걸음 앞까지 내다보나, 그 깊이의 계획이 잘 맞았나(겪은 것)
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
@@ -1144,8 +1145,8 @@ class Baby:
         Weights are conditional model weights, not verified future probabilities.
         Unknown branches terminate rather than inventing observations.
         """
-        if not 1 <= depth <= 3 or not 1 <= width <= 32:
-            raise ValueError("rollout bounds exceeded")
+        if depth < 1 or not 1 <= width <= 32 or depth * width > 1024:
+            raise ValueError("rollout bounds exceeded")      # 깊이는 자라며 늘 수 있다(한 번에 하는 일의 양만 막음)
         observed = self.last_signal if signal is None else signal
         if observed is None:
             return []
@@ -1696,10 +1697,11 @@ class Baby:
         avoid: 이번에는 쓰지 않을 행동(늘 하던 길 말고 해 볼 때)."""
         kinds = self._goal_kinds()
         found = []
+        depth, width = self._plan_reach()
         for a in ACTIONS:
             if a in avoid:
                 continue
-            for path in self.imagine_action_sequences(depth=2, width=8, first_action=a):
+            for path in self.imagine_action_sequences(depth=depth, width=width, first_action=a):
                 if any(st.get("action") in avoid for st in path["steps"]):
                     continue
                 for i, st in enumerate(path["steps"]):
@@ -2411,6 +2413,7 @@ class Baby:
             self._clog(f"⌛ '{pend['text']}' — 반응 없음 ({self._OPT_KO[pend['option']]})")
             self.pending_utterance = {}
         self._map_note(env, action)
+        self._plan_check(action)
         if tick % 20 == 0:
             self._growth_stage()
         self._work_on_puzzles(tick)
@@ -2625,6 +2628,7 @@ class Baby:
                 "여러 길 연습": self._practice_view(),
                 "머릿속 지도": self._map_view(),
                 "자라는 단계": self._growth_view(),
+                "생각 그릇": self._plan_view(),
                 "잠": {"잔 횟수": (getattr(self, "sleep_state", None) or {}).get("count", 0),
                        "최근 잠": list((getattr(self, "sleep_state", None) or {}).get("log", [])[-5:])},
                 "최근 한 일": list(self.computer_log[-15:]),
@@ -2885,6 +2889,72 @@ class Baby:
         now = self._growth_stage()
         return {"단계": f"{now['id']}. {now['name']}", "다음 이정표": now.get("next"),
                 "이정표(처음 해낸 걸음)": dict(st["reached"])}
+
+    # ───────────── 생각 그릇(몇 걸음 앞까지 내다보나) ─────────────
+    PLAN_START_DEPTH = 2     # 처음엔 두 걸음 앞까지
+    PLAN_GROW_AFTER = 10     # 지금 깊이 끝까지 내다본 계획을 이만큼 지켜보고
+    PLAN_GROW_OK = 0.6       # 이만큼 넘게 내다본 대로 되면 한 걸음 더 내다본다(끝없이 — 정해 둔 끝 없음)
+
+    def _plans(self):
+        st = getattr(self, "plan_state", None)
+        if not isinstance(st, dict) or "depth" not in st:
+            st = self.plan_state = {"depth": self.PLAN_START_DEPTH, "uses": {}, "log": []}
+        return st
+
+    def _plan_reach(self):
+        """지금 내다보는 깊이와 한꺼번에 마음에 두는 갈래 수(깊이와 함께 자람)."""
+        d = max(1, int(self._plans()["depth"]))
+        return d, min(32, 6 + d)
+
+    @staticmethod
+    def _plan_key(signal):
+        """계획이 맞았나 볼 때 보는 것: 어떤 화면이 됐나, 찾던 것이 맞나(사람 말소리 같은 건 내다볼 수 없으니 뺌)."""
+        return {t for t in (signal or ()) if isinstance(t, str) and t.startswith(("scr:", "match:"))}
+
+    def _plan_check(self, action):
+        """지켜보던 계획: 그 계획대로 했으면 내다본 화면이 됐나(떠올린 갈래 안에 있었나). 끝까지 맞으면 '내다본 대로',
+        어긋나면 '아님'.
+        계획과 다르게 움직였으면 셈하지 않는다. 지금 깊이 끝까지 내다본 계획이 대부분 맞으면 한 걸음 더 내다보게 자란다."""
+        watch = getattr(self, "_plan_watch", None)
+        if not watch:
+            return
+        steps, i = watch["steps"], watch["i"]
+        step = steps[i]
+        if action != step.get("action"):
+            self._plan_watch = None                       # 계획대로 안 했다(셈 안 함)
+            return
+        if not self._plan_key(self.last_signal) <= self._plan_key(step.get("after")):   # 떠올린 것 안에 있었나
+            self._plan_note(len(steps), False)
+            self._plan_watch = None
+            return
+        watch["i"] = i + 1
+        if watch["i"] >= len(steps):
+            self._plan_note(len(steps), True)
+            self._plan_watch = None
+
+    def _plan_note(self, length, ok):
+        st = self._plans()
+        row = st["uses"].setdefault(str(length), [0, 0])
+        row[0] += bool(ok)
+        row[1] += 1
+        d = int(st["depth"])
+        if length != d:
+            return
+        since = st.setdefault("since", {}).get(str(d), [0, 0])
+        n, good = row[1] - since[1], row[0] - since[0]
+        if n >= self.PLAN_GROW_AFTER and good >= self.PLAN_GROW_OK * n:
+            st["depth"] = d + 1
+            st["since"][str(d + 1)] = list(st["uses"].get(str(d + 1), [0, 0]))
+            rec = {"tick": self.lived, "깊이": d + 1, "까닭": f"{d}걸음 계획이 내다본 대로 {good}/{n}"}
+            st["log"] = (st["log"] + [rec])[-20:]
+            self._clog(f"🧠 생각 그릇이 자람: 이제 {d + 1}걸음 앞까지 내다봄({rec['까닭']})")
+
+    def _plan_view(self):
+        st = self._plans()
+        d, w = self._plan_reach()
+        return {"내다보는 걸음": d, "한꺼번에 두는 갈래": w,
+                "걸음 수마다 계획이 내다본 대로 됐나 [맞음, 지켜봄]": dict(sorted(st["uses"].items(), key=lambda kv: int(kv[0]))),
+                "자란 때": list(st["log"][-6:])}
 
     # ───────────── 머릿속 지도(어디서 무엇을 봤나) ─────────────
     MAP_KINDS = ("home", "folder", "page", "file", "results", "output")
@@ -3396,6 +3466,9 @@ class Baby:
                 goal_steps = self._goal_plan(avoid_)
                 if goal_steps:
                     action, planned_steps, plan_origin = goal_steps[0]["action"], goal_steps, "formed"
+                    if not getattr(self, "_plan_watch", None):
+                        # 이 계획이 내다본 대로 되는지 지켜본다(한 번에 하나)
+                        self._plan_watch = {"tick": self.lived, "steps": goal_steps, "i": 0}
                 elif self._sees_what_it_seeks(w) and random.random() < REACH_PROB:
                     # 찾던 게 눈앞에 보이면 손을 뻗는다 — 타고난 끌림. 누를지 두 번 누를지(열기·실행)는 겪은 대로.
                     action, planned_steps, plan_origin = self._reach_action(w), [], "unplanned"
@@ -5518,7 +5591,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "milestone_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "milestone_state", "plan_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):

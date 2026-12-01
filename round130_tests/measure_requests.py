@@ -4,7 +4,7 @@
   (저장소 폴더에서 직접 돌리지 말고, 아래처럼 임시 폴더에 복사해서 돌린다 — 기억 파일이 임시 폴더에 생김)
 결과: 말투(부탁 종류)마다 해냄/받음, 실행 부탁은 어떻게 끝났는지(대답하기로 끝 / 기다리다 끝 / 해냄).
 """
-import json
+import json, os
 import pathlib
 import random
 import shutil
@@ -22,6 +22,11 @@ INNER = r'''
 import json, random, sys, pathlib
 from collections import Counter
 import baby, computer_world as cw
+try:
+    import memory_vault                                   # 재는 동안 시계로 하는 기억 잠금은 끔(걸음마다 같게)
+    memory_vault.SEAL_INTERVAL = 10 ** 9
+except ImportError:
+    pass
 seed, steps = int(sys.argv[1]), int(sys.argv[2])
 baby.MEMORY_FILE = str(pathlib.Path("memory.json").resolve())
 baby.set_setting("world", "computer")
@@ -64,6 +69,7 @@ print(json.dumps({"seed": seed, "got": got, "done": done, "run_how": how, "quest
                   "read_pages": len(b.read_pages), "goals": goals,
                   "recall_ok_fail": [sum(i["ok"] for i in items), sum(i["fail"] for i in items)],
                   "stage": baby.stage_for_learning(b),
+                  "plan": (b._plan_view() if hasattr(b, "_plan_view") else None),
                   "milestones": dict((getattr(b, "milestone_state", None) or {}).get("reached", {})),
                   "hints": {"앞 절반": _part(hl[:half]), "뒤 절반": _part(hl[half:]),
                             "도울 마음": dict(getattr(person, "help", None) or {})}}, ensure_ascii=False))
@@ -78,9 +84,10 @@ def main():
         for name in FILES:
             shutil.copy(ROOT / name, d / name)
         (d / "inner.py").write_text(INNER, encoding="utf-8")
+        env = dict(os.environ, PYTHONHASHSEED="0")          # 글자 묶음 순서도 매번 같게(다시 재면 같은 값)
         r = subprocess.run([sys.executable, "-B", "inner.py", str(seed), str(steps)], cwd=d, text=True,
                            encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                           timeout=7200)
+                           timeout=7200, env=env)
         line = [l for l in r.stdout.splitlines() if l.startswith("{")]
         print(line[-1] if line else r.stdout[-2000:])
 
