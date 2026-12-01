@@ -243,6 +243,19 @@ class SimFiles:
     def is_program(self, path):
         return path in self.programs
 
+    def move(self, path, folder):
+        """파일 하나를 다른 폴더로 옮긴다(누군가 정리함). 새 경로, 못 옮기면 None."""
+        if path not in self.files or folder not in self.tree or folder in ("", "프로그램"):
+            return None
+        old, name = path.rsplit("/", 1)
+        if old == folder:
+            return None
+        self.tree[old].remove(name)
+        self.tree[folder].append(name)
+        new = folder + "/" + name
+        self.files[new] = self.files.pop(path)
+        return new
+
     def find(self, query, limit=3):
         """컴퓨터 검색처럼: 이름에 그 말이 든 파일·프로그램(경로)."""
         names = sorted(set(self.files) | self.programs)
@@ -390,6 +403,8 @@ class SimPerson:
     SEEK_RATE = 0.03         # 부탁이 없을 때 걸음마다 이 확률로 무언가를 찾기 시작
     SEEK_PATIENCE = 14       # 이만큼 못 찾으면 그만둠
     SEEK_SELF_FIND = 0.08    # 여섯 번 넘게 해 본 뒤엔 걸음마다 이 확률로 스스로 찾아냄
+    AWAY_RATE = 0.01         # 할 일이 없을 때 걸음마다 이 확률로 잠깐 자리를 비움
+    AWAY_STEPS = 12          # 이만큼 있다가 돌아옴
 
     def __init__(self, source, rng, talk_rate=0.2, wrong_rate=0.1, unknown_rate=0.1):
         self.source, self.rng = source, rng
@@ -403,6 +418,9 @@ class SimPerson:
         self.seeking = None           # 사람이 스스로 찾고 있는 것 {"word", "tries", "typos"}
         self.seek_log = []            # [찾던 것, 해 본 수, 어떻게 끝났나] — 재는 데만 씀
         self._seek_rng = random.Random(hash(rng.getstate()))   # 이 일만 쓰는 주사위(세상 주사위를 안 건드림)
+        self._away_rng = random.Random(hash(rng.getstate()) ^ 0x2F2F)   # 자리 비우기만 쓰는 주사위
+        self.away = 0                 # 자리를 비운 동안 남은 걸음
+        self.beliefs = None           # 사람이 아는 파일 자리 {이름(확장자 뺌): 폴더} — 사람이 본 대로(틀릴 수 있음)
 
     def answer(self, word):
         """'묻기'(ask) 행동에 대한 대답. 가끔 모름·틀림."""
@@ -461,6 +479,36 @@ class SimPerson:
                     return word + right + rest[len(wrong):]
         return None
 
+    def _come_back(self):
+        """돌아왔다: 자리를 비운 동안 옮겨진 것은 모른다 — 그중 하나가 필요해서 옛 자리에서 찾기 시작한다."""
+        b = self._believe_all()
+        wrong = [(stem, folder) for stem, folder in sorted(b.items())
+                 if self._actual_folder(stem) not in (None, folder)]
+        if wrong and self.seeking is None and self.pending is None:
+            stem, folder = self._away_rng.choice(wrong)
+            self.seeking = {"word": stem, "tries": 0, "typos": [], "moved": True,
+                            "believed": folder, "actual": self._actual_folder(stem)}
+
+    def saw_move(self, stem, to):
+        """보는 앞에서 옮겨졌다: 새 자리를 안다."""
+        self._believe_all()[stem] = to
+
+    def _told_place(self, said):
+        """아기가 '무엇 어디'를 말해 줬다: 내가 아는 자리와 같으면 '알아', 몰랐던 거면 고쳐 알고 고마워한다.
+        (사람 쪽 사정 — 아기는 이 규칙을 모르고, 사람의 대답으로 배운다)"""
+        b = self._believe_all()
+        for stem in sorted(b, key=lambda s: (-len(s), s)):
+            if stem not in said:
+                continue
+            actual = self._actual_folder(stem)
+            if not actual or actual not in said.replace(stem, " ", 1):
+                continue
+            if b[stem] == actual:
+                return {"type": "knew", "text": "응 알아"}
+            b[stem] = actual
+            return {"type": "thanks", "text": "아 그게 거기 있구나, 고마워"}
+        return None
+
     # ── 사람이 스스로 찾다가 헤매기 ──
     def _typo(self, word):
         """한 글자를 잘못 친 말(사람이 헤매는 까닭)."""
@@ -479,6 +527,15 @@ class SimPerson:
             return []
         r = self._seek_rng
         sk = self.seeking
+        if self.away > 0:
+            return []
+        if sk is not None and sk.get("moved"):
+            sk["tries"] += 1
+            if sk["tries"] > self.SEEK_PATIENCE:
+                self.seek_log = (self.seek_log + [[sk["word"], sk["tries"], "그만둠(옮겨진 것)"]])[-500:]
+                self.seeking = None
+                return []
+            return [{"do": "click", "as": "follow", "word": sk["believed"]}]   # 있던 자리를 연다(믿는 대로)
         if sk is None:
             if r.random() >= self.SEEK_RATE:
                 return []
@@ -605,18 +662,56 @@ class SimPerson:
         got = set(split_words(said))
         return said.strip() == page["text"].strip() or len(want & got) >= max(2, len(want) // 3)
 
+    def _actual_folder(self, stem):
+        for path in sorted(getattr(self.files, "files", {}) or {}):
+            folder, name = path.rsplit("/", 1)
+            if name.rsplit(".", 1)[0] == stem:
+                return folder
+        return None
+
+    def _believe_all(self):
+        if self.beliefs is None:
+            self.beliefs = {}
+            for path in sorted(getattr(self.files, "files", {}) or {}):
+                folder, name = path.rsplit("/", 1)
+                self.beliefs[name.rsplit(".", 1)[0]] = folder        # 처음엔 정리해 둔 대로 안다
+        return self.beliefs
+
     def maybe_talk(self, screen):
         said, self._heard = self._heard, None
+        if self.away > 0:                         # 자리에 없다: 듣지도 보지도 못함
+            self.away -= 1
+            if self.away == 0:
+                self._come_back()
+                return {"type": "back", "text": "나 왔어"}
+            return None
         sk = self.seeking
         if sk is not None and self.pending is None:
             w = sk["word"]
-            shown = screen.kind in ("page", "file") and screen.title == w
-            told = said is not None and w in said
-            if shown or told:                     # 아기가 보여 주거나 알려 줬다
-                self.seeking = None
-                self.seek_log = (self.seek_log + [[w, sk["tries"], "아기가 도움"]])[-500:]
-                return {"type": "thanks", "text": self._seek_rng.choice(["고마워! 그거 찾고 있었어", "오 그거야, 고마워"])}
+            if sk.get("moved"):                   # 옮겨진 줄 모르고 옛 자리에서 찾는 중: 새 자리를 알려 줘야 도움
+                if said is not None and w in said and sk["actual"] in said:
+                    self.seeking = None
+                    self.beliefs[w] = sk["actual"]
+                    self.seek_log = (self.seek_log + [[w, sk["tries"], "아기가 도움(옮겨진 자리)"]])[-500:]
+                    return {"type": "thanks", "text": "아 거기로 옮겨졌구나, 고마워"}
+            else:
+                shown = screen.kind in ("page", "file") and screen.title == w
+                told = said is not None and w in said
+                if shown or told:                 # 아기가 보여 주거나 알려 줬다
+                    self.seeking = None
+                    self.seek_log = (self.seek_log + [[w, sk["tries"], "아기가 도움"]])[-500:]
+                    return {"type": "thanks", "text": self._seek_rng.choice(["고마워! 그거 찾고 있었어", "오 그거야, 고마워"])}
+        if said is not None and self.pending is None and self.beliefs is not None:
+            told = self._told_place(said)         # 아기가 무엇이 어디 있는지 말해 줬다
+            if told is not None:
+                return told
+        if sk is not None and self.pending is None:
             return None                           # 찾느라 바빠서 말 안 함
+        if (self.pending is None and self.files is not None and self.talk_rate > 0 and self.AWAY_RATE > 0
+                and self._away_rng.random() < self.AWAY_RATE):
+            self._believe_all()
+            self.away = self.AWAY_STEPS
+            return {"type": "away", "text": "잠깐 나갔다 올게"}
         p = self.pending
         if p is not None:
             p["age"] += 1
@@ -727,6 +822,36 @@ class ComputerWorld:
         self.last_event = None        # 이번 걸음에 사람이 한 말
         self.last_read = None         # 이번 걸음에 읽은 부분 {"title","words","text","source"}
         self.last_effect = "new"
+
+    MOVE_AWAY = 0.15         # 사람이 자리를 비운 동안 걸음마다 이 확률로 누군가 파일 하나를 다른 폴더로 옮김
+    MOVE_PRESENT = 0.004     # 사람이 있을 때도 가끔(사람도 봄)
+
+    def _maybe_move(self):
+        """누군가 파일을 정리한다(아기는 옮긴 걸 본다). 사람이 자리에 없으면 사람은 모른다."""
+        p = self.person
+        if self.files is None or not hasattr(self.files, "move") or getattr(p, "talk_rate", 0) <= 0:
+            return []
+        rng = getattr(self, "_move_rng", None)
+        if rng is None:
+            rng = self._move_rng = random.Random(hash(self.rng.getstate()) + 1)
+        away = getattr(p, "away", 0) > 0
+        if rng.random() >= (self.MOVE_AWAY if away else self.MOVE_PRESENT):
+            return []
+        paths = [x for x in sorted(self.files.files) if "/" in x]
+        folders = [f for f in sorted(self.files.tree) if f not in ("", "프로그램")]
+        if not paths or len(folders) < 2:
+            return []
+        path = rng.choice(paths)
+        old, name = path.rsplit("/", 1)
+        to = rng.choice([f for f in folders if f != old])
+        if hasattr(p, "_believe_all"):
+            p._believe_all()
+        if self.files.move(path, to) is None:
+            return []
+        stem = name.rsplit(".", 1)[0]
+        if not away and hasattr(p, "saw_move"):
+            p.saw_move(stem, to)
+        return [{"moved": name, "from": old, "to": to}]
 
     # 화면 만들기
     def _home(self):
@@ -895,6 +1020,7 @@ class ComputerWorld:
                               "source": self.screen.source,
                               "first_chunk": self.screen.cursor == 0}
         self.person_seen = (self.person.act(self.screen) if hasattr(self.person, "act") else [])
+        self.world_seen = self._maybe_move()
         self.last_event = self.person.maybe_talk(self.screen)
         heard = self.last_event.get("word") if self.last_event else None
         return self.observation(), 0.0, heard, ("ko" if heard else None)
@@ -918,7 +1044,13 @@ class ComputerWorld:
                 "focus": self.focus, "last_effect": self.last_effect,
                 "waiting_for": getattr(self.person, "waiting_for", None),
                 "person_pending": getattr(self.person, "pending", None),
-                "person_help": dict(getattr(self.person, "help", None) or {})}
+                "person_help": dict(getattr(self.person, "help", None) or {}),
+                # 자리 비움·사람이 아는 파일 자리·옮겨진 파일(다시 켜도 그대로 — 틀린 믿음이 이어지게)
+                "person_away": int(getattr(self.person, "away", 0) or 0),
+                "person_beliefs": (dict(self.person.beliefs) if isinstance(getattr(self.person, "beliefs", None), dict)
+                                   else None),
+                "files_at": ({p.rsplit("/", 1)[1]: p.rsplit("/", 1)[0] for p in self.files.files if "/" in p}
+                             if self.files is not None and hasattr(self.files, "move") else None)}
 
     def restore(self, d):
         if not isinstance(d, dict):
@@ -934,6 +1066,15 @@ class ComputerWorld:
                 self.person.pending = d.get("person_pending")
             if hasattr(self.person, "help") and isinstance(d.get("person_help"), dict):
                 self.person.help = dict(d["person_help"])
+            if hasattr(self.person, "away"):
+                self.person.away = int(d.get("person_away") or 0)
+            if hasattr(self.person, "beliefs") and isinstance(d.get("person_beliefs"), dict):
+                self.person.beliefs = dict(d["person_beliefs"])
+            if isinstance(d.get("files_at"), dict) and self.files is not None and hasattr(self.files, "move"):
+                now = {p.rsplit("/", 1)[1]: p for p in list(self.files.files) if "/" in p}
+                for name, folder in sorted(d["files_at"].items()):
+                    if name in now and now[name].rsplit("/", 1)[0] != folder:
+                        self.files.move(now[name], folder)
         except Exception:
             self.screen = self._home()
             self.history = []
