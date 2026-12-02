@@ -78,6 +78,8 @@ def main():
                              and person.beliefs[stem] == moved[0]["to"] and (knew or {}).get("type") == "knew"))
 
         # 3·4. 아기: 처음엔 같이 본 것도 말함 → '알아' → 다음엔 안 함 / 못 본 건 돌아오면 알려 줌 → 고마워함
+        # (여기선 '무엇 어디' 두 낱말로 말할 수 있을 때 — 한 낱말 때는 말하기 시험에서 따로 봄)
+        bb.SPEAK_GROWS = False
         said = []
         env.agent_say = lambda text: said.append(text)
         bb.mind_state = {}
@@ -148,7 +150,8 @@ def main():
         env.person_seen = []
         del env.agent_say
 
-        # 5. 엔진
+        # 5. 엔진(말하기는 자라는 그대로 — 한 낱말 때는 사람이 옛 자리를 여는 걸 보고 새 자리를 알려 줌)
+        bb.SPEAK_GROWS = True
         bb.mind_state = {}
         person.seeking = None
         person.seek_log = []

@@ -655,6 +655,18 @@ class SimPerson:
         return {"type": "tone", "good": good,
                 "text": self.rng.choice(GOOD_SAYINGS if good else BAD_SAYINGS)}
 
+    def _short_ok(self, word, said):
+        """낱말 몇 개(4개까지)로 한 짧은 대답: 물은 말 말고 그 뜻풀이에 든 말이 있고, 말한 것 대부분이 뜻풀이에
+        있으면 맞힌 걸로 친다(어린아이의 한두 낱말 대답을 어른이 알아듣듯이). 사람 쪽 사정 — 아기는 이 규칙을 모른다."""
+        page = self.source.page(word)
+        got = split_words(said)
+        if not page or not got or len(got) > 4:
+            return False
+        want = split_words(page["text"])
+        rest = [g for g in got if not g.startswith(word)]          # 물은 말(토씨 붙은 것 포함)은 빼고
+        hits = [g for g in rest if any(t.startswith(g) for t in want)]
+        return bool(hits) and len(hits) * 2 >= len(rest)
+
     def _answer_ok(self, word, said):
         page = self.source.page(word)
         if not page or not said:
@@ -690,7 +702,8 @@ class SimPerson:
         if sk is not None and self.pending is None:
             w = sk["word"]
             if sk.get("moved"):                   # 옮겨진 줄 모르고 옛 자리에서 찾는 중: 새 자리를 알려 줘야 도움
-                if said is not None and w in said and sk["actual"] in said:
+                # 새 자리를 말해 줌(무엇인지까지 말하거나, 한 낱말로 그 자리만 말해도 — 찾던 건 사람이 앎)
+                if said is not None and sk["actual"] in said and (w in said or said.strip(" ?") == sk["actual"]):
                     self.seeking = None
                     self.beliefs[w] = sk["actual"]
                     self.seek_log = (self.seek_log + [[w, sk["tries"], "아기가 도움(옮겨진 자리)"]])[-500:]
@@ -734,6 +747,9 @@ class SimPerson:
                 if said.strip() == "몰라" and page:
                     # 모른다고 하면 사람은 꾸짖지 않고 알려 준다(아기가 배우는 큰 길)
                     return {"type": "teach", "word": p["word"], "text": page["text"]}
+                if page and not self._answer_ok(p["word"], said) and self._short_ok(p["word"], said):
+                    # 한두 낱말로 맞힌 말: 맞다고 하고 길게 늘려 다시 말해 준다(어른이 아이 말을 늘려 주듯)
+                    return dict(self._tone(True), expand=page["text"], word=p["word"])
                 return self._tone(self._answer_ok(p["word"], said))
             elif p["intent"] == "why" and said is not None:
                 self.pending = None
