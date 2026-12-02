@@ -6,7 +6,8 @@
   1. 대답할 거리가 어디서 왔나·또렷한가: 방금 읽은 것 '읽음', 오래돼 흐려진 것 '읽음·흐림', 들은 것 '들음',
      지어낸 문장 '지어냄'.
   2. 처음엔 다 안다고 여김(자신만만) → 그냥 대답.
-  3. 그런 거리로 한 대답이 틀렸다는 반응을 겪을수록 아는 느낌이 줄어 → 묻듯이 대답(…?) → '몰라'라는 말을 알면 '몰라'.
+  3. 그런 거리로 한 대답이 틀렸다는 반응을 겪을수록 아는 느낌이 줄어 → 묻듯이 대답(…?) → '몰라'.
+     읽은 적도 들은 적도 없는 말은 처음부터 '몰라'(지어내거나 되풀이하지 않음 — 사용자가 정함).
      맞았다는 반응을 겪으면 다시 대답.
   4. '몰라' 했더니 사람이 알려 줌: 머릿속 대답과 거의 같았으면 알았던 것(그런 거리를 더 믿음), 달랐으면 몰랐던 게 맞음.
   5. 사람 반응(좋아함/아님)이 그 대답의 거리에 이어짐(엔진 연결). 알맹이 있는 대답이 틀렸을 때 이런 물음에 대답하는 게
@@ -68,6 +69,19 @@ def main():
         results.append(check(f"틀렸다는 반응을 겪을수록 묻듯이 → '몰라', 맞았다는 반응을 겪으면 다시 대답 {said} {row} → {back}",
                              said[0] == "지어낸 말" and "지어낸 말?" in said and said[-1] == "몰라"
                              and back == "지어낸 말"))
+
+        # 3-2. 읽은 적도 들은 적도 없는 말은 처음부터 '몰라'(그 말을 들어 본 적 없어도) — 지어내거나 되풀이하지 않음
+        fresh = next(t for t in reversed(words) if t not in bb.read_pages and t not in bb.heard_answers)
+        saved_heard = bb.heard_answers
+        bb.heard_answers = {k: [a for a in v if a.get("text") != "몰라"] for k, v in saved_heard.items()}
+        dunno_text, dunno_where = bb._answer_text(fresh)
+        bb.heard_answers = saved_heard
+        bb.read_pages[fresh] = {"text": f"{fresh}는 이런 것이다.", "times": 1}
+        knows_text = bb._answer_text(fresh)[0]
+        del bb.read_pages[fresh]
+        results.append(check(f"모르는 말은 '몰라'라는 말을 들어 본 적 없어도 '몰라'({dunno_where}), 읽고 나면 읽은 걸로 대답",
+                             dunno_text == "몰라" and bb._know_bin(fresh, dunno_where) is None
+                             and knows_text == f"{fresh}는 이런 것이다."))
 
         # 4. '몰라' 뒤에 사람이 알려 줌 → 머릿속 대답과 맞춰 봄
         st = bb._knows()

@@ -2548,20 +2548,15 @@ class Baby:
         return known
 
     def _answer_text(self, word):
-        """대답: 직접 읽은 것 → 들은 것 → 남이 모를 때 하던 말을 흉내 → 그 단어를 되풀이."""
+        """대답: 직접 읽은 것 → 들은 것 → 모르면 '몰라'. 읽은 적도 들은 적도 없으면 지어내거나 그 말을 되풀이하지 않고
+        모른다고 한다 — 모른다고 하면 사람이 알려 준다(사용자가 정함 2026-12-02: '몰라'는 처음부터 쓸 수 있음)."""
         page = self.read_pages.get(word)
         if page:
             return page.get("text"), "📖 직접 읽음"
         heard = [a for a in self.heard_answers.get(word, []) if a.get("text") not in (None, "몰라")]
         if heard:
             return heard[-1]["text"], "👂 들은 것(확인 안 됨)"
-        # 모르면 지어내기 전에, 남이 모를 때 하던 말부터(모른다고 하면 알려 준다)
-        if any(a.get("text") == "몰라" for v in self.heard_answers.values() for a in v):
-            return "몰라", "👂 남이 모를 때 하던 말을 흉내"
-        made = self.compose_sentence(word)
-        if made:
-            return made, "🗣 배운 말로 지어냄(확인 안 됨)"
-        return word, "되풀이"
+        return "몰라", "🤷 모름(읽은 적도 들은 적도 없음)"
 
     def compose_sentence(self, word, min_len=3):
         """들은 말·읽은 글에서 배운 순서로 word에 대한 문장을 지어낸다.
@@ -3237,7 +3232,8 @@ class Baby:
     KNOW_SURE = 0.6          # 아는 느낌이 이만큼 넘으면 그냥 대답
     KNOW_DUNNO = 0.4         # 이만큼 안 되면 '몰라'(그 사이면 묻듯이 대답하고 다시 알아보러 감)
     KNOW_BINS = ("읽음", "읽음·흐림", "들음", "지어냄", "되풀이")
-    KNOW_EMPTY = ("지어냄", "되풀이")   # 알맹이 없는 대답(아는 게 없어서 지어내거나 그 말을 되풀이)
+    KNOW_EMPTY = ("지어냄", "되풀이")   # 알맹이 없는 대답(아는 게 없어서 지어내거나 그 말을 되풀이) — 2026-12-02부터
+                                        # 모르면 처음부터 '몰라'라서 대답에선 안 생김. 옛 기억에 남은 셈 때문에 둠
 
     def _knows(self):
         st = getattr(self, "know_state", None)
@@ -3264,7 +3260,7 @@ class Baby:
 
     def _know_check(self, word, reply, where):
         """대답하기 전에 '내가 이걸 아나'를 느낀다: 그런 거리(어디서 왔나·또렷한가)로 한 대답이 맞았던 비율.
-        또렷하면 대답, 애매하면 묻듯이 대답하고 다시 알아보러 감, 약하면('몰라'라는 말을 알면) '몰라' —
+        또렷하면 대답, 애매하면 묻듯이 대답하고 다시 알아보러 감, 약하면 '몰라' —
         모른다고 하면 사람이 알려 준다. 4~5살 아이는 덜 확실한 기억을 스스로 빼고 답한다(Hembacher & Ghetti 2014)."""
         kbin = self._know_bin(word, where)
         if kbin is None:
@@ -3273,8 +3269,7 @@ class Baby:
         a, b = st["bins"][kbin]
         p = a / (a + b)
         info = {"bin": kbin, "cand": reply, "p": round(p, 2)}
-        knows_dunno = any(x.get("text") == "몰라" for v in self.heard_answers.values() for x in v)
-        if p < self.KNOW_DUNNO and knows_dunno:
+        if p < self.KNOW_DUNNO:
             st["dunno"] += 1
             self._wonder(word)
             info["said"] = "몰라"
