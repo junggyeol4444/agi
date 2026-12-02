@@ -246,14 +246,29 @@ class FrameLearner:
             out |= {k for k, n in bad.items() if n >= 2 and not good.get(k)}
         return out
 
+    def _blocked(self, frame, kind):
+        """이 말투에서 직접 겪어 보니 그 화면은 아니었다(두 번 넘게 '아니', 맞은 적은 없음)."""
+        bad, good = self.not_targets.get(frame) or {}, self.targets.get(frame) or {}
+        return bad.get(kind, 0) >= 2 and not good.get(kind)
+
+    def _borrowed_kind(self, frame):
+        """비슷한 말투(뒷말이 같은 것)에서 빌려 온 화면 종류 — 이 말투에서 직접 겪어 틀린 거면 빌리지 않음."""
+        b = self._backoff(frame)
+        if b is None or not self.targets.get(b):
+            return None, False
+        kind = self.targets[b].most_common(1)[0][0]
+        return kind, self._blocked(frame, kind)
+
     def target_kind(self, frame):
+        """이 말투의 부탁에 보여 줘야 할 화면 종류: 이 말투에서 맞았던 것, 없으면 비슷한 말투에서 빌려 옴. 빌려 온 게 이
+        말투에선 여러 번 틀렸으면 빌리지 않고 다시 알아본다 — 아이도 따로 익힌 말이 일반 규칙을 막는다(went가 goed를
+        막음 — Marcus 외 1992). 전에는 '_ 페이지 열어줘'가 '_ 파일 열어줘'의 '파일'을 빌려 와서, 파일이 아니라는 말을
+        일곱 번 들어도 계속 파일을 열었다."""
         own = self.targets.get(frame)
         if own:
             return own.most_common(1)[0][0]
-        b = self._backoff(frame)
-        if b is not None and self.targets.get(b):
-            return self.targets[b].most_common(1)[0][0]
-        return None
+        kind, blocked = self._borrowed_kind(frame)
+        return None if blocked else kind
 
     def learn_form(self, frame, tail):
         """이 틀의 부탁에는 이런 꼬리가 붙은 이름을 눌렀을 때 사람이 좋아했다(겪은 대로)."""
@@ -267,7 +282,9 @@ class FrameLearner:
         if own:
             return own
         b = self._backoff(frame)
-        return self.forms.get(b, Counter()) if b is not None else Counter()
+        if b is None or self._borrowed_kind(frame)[1]:
+            return Counter()                 # 빌려 온 화면이 이 말투에선 틀렸으니 이름 꼬리도 빌리지 않음
+        return self.forms.get(b, Counter())
 
     def learn_tone(self, segs, good):
         for s in set(segs):

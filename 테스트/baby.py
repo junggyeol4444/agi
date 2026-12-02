@@ -4139,13 +4139,19 @@ class Baby:
     def _find_unfinished(self, pend, good):
         """찾아 달라는 말에 찾으러 갔는데 오래 걸려 사람이 그만뒀다: 찾기를 고른 게 틀린 게 아니라 아직 못 끝낸 것.
         그 말투에 찾기가 맞다는 걸 이미 여러 번 겪었을 때만 이렇게 본다(아니면 정말 다른 걸 바랐을 수 있음) —
-        더 모르는 쪽(찾아가는 솜씨)을 탓한다. 그 사이 내가 말을 했으면 말한 게 탓일 수 있어 그대로 셈."""
+        더 모르는 쪽(찾아가는 솜씨)을 탓한다. 그 사이 내가 말을 했으면 말한 게 탓일 수 있어 그대로 셈. 그걸 열어
+        보여 주고 있던 중이면 못 끝낸 게 아니라 보여 준 게 아니었던 것(그 화면이 아니라는 것도 배움)."""
         if good or pend.get("option") != "find" or "tick" not in pend:
             return False
         if self.lived - pend["tick"] < self.FIND_SLOW:
             return False
         if (getattr(self, "_spoke_tick", None) or -1) >= pend["tick"]:
             return False
+        scr = getattr(getattr(self, "_env", None), "screen", None)
+        title = str(getattr(scr, "title", None) or "")
+        if (scr is not None and scr.kind in self.CONTENT_KINDS and pend.get("word")
+                and (title == pend["word"] or title.rsplit(".", 1)[0] == pend["word"])):
+            return False                 # 그걸 열어 보여 주고 있었는데 '아니' — 보여 준 게 아니었던 것
         g, b = self._language()[1].evidence(pend["frame"], "find")
         return g >= 3 and g >= 0.6 * (g + b)
 

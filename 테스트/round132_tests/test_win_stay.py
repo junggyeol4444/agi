@@ -88,7 +88,15 @@ def main():
         b3, a3, _ = try_once(20, spoke=True, counts=base)
         weak = {"find": [2.0, 2.0], "answer": [1.0, 1.0], "ignore": [1.0, 2.0]}
         b4, a4, _ = try_once(20, counts=weak)
+        scr = bb._env.screen                          # 그걸 열어 보여 주고 있던 중
+        keep = (scr.kind, scr.title, getattr(scr, "source", None))
+        scr.kind, scr.title, scr.source = "file", "동물.txt", "file:내파일/동물.txt"
+        b5, a5, _ = try_once(20, counts=base)
+        nt = dict(fl.not_targets.get(fr) or {})
+        scr.kind, scr.title, scr.source = keep
         view = bb._step_view()
+        results.append(check(f"엔진: 그걸 열어 보여 주던 중의 '아니'는 못 끝낸 게 아님 {b5}→{a5}, 그 화면이 아니라고 배움 {nt}",
+                             a5[1] == b5[1] + 1 and nt.get("file") == 1))
         results.append(check(f"엔진: 오래 찾다 '아니' → 셈 그대로 {b1}→{a1}·목표 끝남({not goal1}), "
                              f"금방 '아니' {b2}→{a2}, 말한 뒤 {b3}→{a3}, 찾기를 아직 모름 {b4}→{a4}, "
                              f"성장 보기 {view.get('찾다가 못 끝냄(찾기를 고른 건 맞음)')}",
