@@ -2540,6 +2540,18 @@ class Baby:
             self._lang = lang = (m, f)
         return lang
 
+    def _seen_names(self):
+        """겪어서 아는 이름: 읽은 글 제목과 머릿속 지도에 적힌, 화면에서 본 이름(파일은 꼬리 뗀 이름도)."""
+        names = set(getattr(self, "read_pages", {}) or {})
+        mp = getattr(self, "map_state", None) or {}
+        for row in (mp.get("seen") or {}).values():
+            for n in row:
+                if n:
+                    names.add(n)
+                    if "." in n:
+                        names.add(n.rsplit(".", 1)[0])
+        return names
+
     def _known_words(self):
         env = getattr(self, "_env", None)
         known = set(getattr(self, "read_pages", {})) | set(getattr(self, "curiosity", {}))
@@ -2751,6 +2763,7 @@ class Baby:
         """사람 말을 듣는다: 조각으로 나누고, 틀을 알아보고, 할 일을 고른다(배운 만큼)."""
         m, f = self._language()
         m.observe(text)
+        m.add_names(self._seen_names())             # 겪어서 아는 이름은 통째로 알아듣는다
         segs = m.segments(text)
         f.observe_utterance(segs)
         # 부탁·질문 말투는 말 틀로 배운다. 무엇을 설명하는 말(문장 짓기)은 읽은 글·들은 설명에서만.

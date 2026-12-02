@@ -27,12 +27,17 @@ def tokens_of(text):
 class Morphology:
     def __init__(self, prior_vocab=None):
         self.prior = set(prior_vocab or ())       # 사전 표제어(기본 지식)
+        self.names = set()                        # 겪어서 아는 이름(읽은 글 제목, 화면에서 본 파일 이름) — 저장 안 함(들을 때 채움)
         self.freq = Counter()                     # 글자 덩어리가 통째로 나온 횟수
         self.suffix_stems = defaultdict(Counter)  # 끝부분 -> 앞부분 -> 횟수
         self.stem_suffixes = defaultdict(set)     # 앞부분 -> 붙어 본 끝부분들
 
     def add_prior(self, words):
         self.prior.update(w for w in words if w)
+
+    def add_names(self, words):
+        """겪어서 아는 이름(읽은 글 제목·화면에서 본 파일 이름)을 더한다 — 들을 때 통째로 알아듣는다."""
+        self.names.update(w for w in words if w)
 
     def observe(self, text):
         for tok in tokens_of(text):
@@ -58,15 +63,15 @@ class Morphology:
         return sum(1 for st in stems if self._free(st))
 
     def split(self, tok):
-        """(앞부분, 끝부분). 근거가 없으면 통째로 (tok, '')."""
+        """(앞부분, 끝부분). 근거가 없으면 통째로 (tok, '').
+        이미 아는 낱말·이름(사전 표제어, 읽은 글 제목, 화면에서 본 파일 이름)은 통째로 둔다 — 아기는 아는 낱말을
+        덩어리로 알아듣고 그걸 발판 삼아 옆 말을 나눈다(Bortfeld 외 2005). 전에는 '시계'도 '시'(사전에 있음)+'계'(여러
+        말 뒤에 붙어 봄)로 떼어 내서, 사람이 '시계 켜 줘' 하면 없는 '시'를 찾았다."""
+        if tok in self.prior or tok in self.names:
+            return (tok, "")
         best, best_score = (tok, ""), 0.0
-        whole_known = tok in self.prior
-        if whole_known:
-            best_score = 1.0
         for i in range(1, min(MAX_SUFFIX, len(tok) - 1) + 1):
             stem, suf = tok[:-i], tok[-i:]
-            if whole_known and stem not in self.prior:
-                continue          # 사전에 있는 말은 사전에 있는 말로만 쪼갠다
             if not self._free(stem):
                 continue
             p = self.productivity(suf)
