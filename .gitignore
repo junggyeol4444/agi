@@ -26,4 +26,4 @@ Thumbs.db
 
 
 # Downloaded browser runtimes (contains files larger than GitHub's 100 MB limit)
-programs/browsers/
+**/programs/browsers/

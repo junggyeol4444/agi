@@ -4,17 +4,17 @@ on:
     branches:
       - baby-agi-round117-patch
     paths:
-      - 'round117_engine/**'
-      - 'round117_tests/**'
-      - 'round117_engine.diff'
+      - '테스트/round117_engine/**'
+      - '테스트/round117_tests/**'
+      - '테스트/round117_engine.diff'
       - '.github/workflows/round117-engine.yml'
   pull_request:
     branches:
       - main
     paths:
-      - 'round117_engine/**'
-      - 'round117_tests/**'
-      - 'round117_engine.diff'
+      - '테스트/round117_engine/**'
+      - '테스트/round117_tests/**'
+      - '테스트/round117_engine.diff'
       - '.github/workflows/round117-engine.yml'
   workflow_dispatch:
 permissions:
@@ -26,10 +26,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Run baseline and patched engine
+        working-directory: 테스트
         run: |
           set -o pipefail
           python3 -I round117_engine/run_integration.py | tee round117-integration.log
       - name: Package verified engine source and patch
+        working-directory: 테스트
         run: |
           python3 - <<'PY'
           import zipfile
@@ -56,12 +58,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: baby_agi_round117_engine_patch
-          path: baby_agi_round117_engine_patch.zip
+          path: 테스트/baby_agi_round117_engine_patch.zip
           if-no-files-found: error
       - name: Preserve integration output
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: round117-integration-log
-          path: round117-integration.log
+          path: 테스트/round117-integration.log
           if-no-files-found: warn

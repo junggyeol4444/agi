@@ -1,0 +1,1222 @@
+# -*- coding: utf-8 -*-
+"""computer_world.py — 몸 없는 컴퓨터가 사는 세상.
+
+아기는 몸이 없다. 화면을 보고, 읽고, 링크를 누르고, 검색하고, 사람에게 묻는다.
+행동과 관측의 형식은 하나이고, 그 뒤의 "세상"만 바꿔 끼운다.
+
+  SimSource   : 시뮬레이션. 사전 뜻풀이로 만든 페이지·링크·검색 (인터넷 안 씀)
+  RealSource  : 진짜 인터넷. 페이지를 가져오는 함수를 주입받는다
+                (기본은 crawler.py의 위키백과 통로 — 사용자 PC에서만 실제로 동작)
+  SimPerson   : 시뮬레이션 사람. 가끔 말을 걸고, 물으면 대답(가끔 모름·틀림),
+                가끔 부탁한다("X 찾아줘").
+  RealPerson  : 진짜 사람(화면 채팅). 시뮬처럼 스스로 말하지 않는다.
+
+한 걸음(= 아기의 하루)에 보는 것은 작게 유지한다(엔진 속도 때문).
+  scr:<화면 종류>   home / page / results / error / answer
+  chg:<변화>        new(새 화면) / more(다음 부분) / end(더 없음) / same(안 바뀜)
+  link:yes|no       지금 보이는 부분에 누를 수 있는 단어가 있나
+  who:spoke|quiet   사람이 이번에 말했나
+  match:yes|no      마음에 둔 단어가 지금 화면 제목과 같은가
+                    (단어 자체는 관측에 안 넣는다 — 내용 기억은 따로)
+정해진 보상은 없다. 사람이 "고마워"라고 하는 것도 그냥 보이는 관측이다.
+"""
+import random
+import re
+import zlib
+
+ACTIONS = ["read", "follow", "back", "search", "ask", "wait", "run", "home"]
+CHUNK = 4            # 한 번에 보이는 단어 수
+HOME_LINKS = 8       # 시작 화면에 보이는 링크 수
+MAX_RESULTS = 6
+
+_PUNCT = re.compile(r"[\s\.,!?\"'“”‘’()\[\]{}<>:;·…~\-–—/]+")
+# 붙어 있는 조사를 떼어 표제어와 맞춰 본다(긴 것부터).
+_JOSA = sorted(["은", "는", "이", "가", "을", "를", "의", "에", "에서", "에게", "께",
+                "로", "으로", "와", "과", "도", "만", "나", "이나", "이다", "다",
+                "하다", "하는", "한", "할", "해", "적", "적인", "들"], key=len, reverse=True)
+
+
+def split_words(text):
+    return [t for t in _PUNCT.split(text or "") if t]
+
+
+def strip_josa(token, vocab):
+    """표제어에 있으면 그대로, 아니면 조사 하나를 떼어 표제어와 맞춰 본다."""
+    if token in vocab:
+        return token
+    for j in _JOSA:
+        if token.endswith(j) and len(token) > len(j):
+            base = token[: -len(j)]
+            if base in vocab:
+                return base
+    return None
+
+
+class Screen:
+    def __init__(self, kind, title=None, words=None, links=None, source=None, text=None, targets=None):
+        self.kind = kind
+        self.targets = dict(targets or {})   # 링크 이름 -> ("folder"|"file", 경로) — 파일 화면용
+        self.title = title
+        self.words = list(words or [])
+        self.links = set(links or ())
+        self.source = source
+        self.text = text
+        self.cursor = 0
+
+    def visible(self):
+        return self.words[self.cursor:self.cursor + CHUNK]
+
+    def resolve(self, token):
+        """보이는 글자(조사 붙은 것 포함)가 누를 수 있는 링크면 그 링크 이름."""
+        if token in self.links:
+            return token
+        return strip_josa(token, self.links)
+
+    def snapshot(self):
+        return {"kind": self.kind, "title": self.title, "words": self.words,
+                "links": sorted(self.links), "source": self.source,
+                "text": self.text, "cursor": self.cursor,
+                "targets": {k: list(v) for k, v in self.targets.items()}}
+
+    @classmethod
+    def restore(cls, d):
+        s = cls(d.get("kind", "home"), d.get("title"), d.get("words"), d.get("links"),
+                d.get("source"), d.get("text"),
+                {k: tuple(v) for k, v in (d.get("targets") or {}).items()})
+        s.cursor = int(d.get("cursor", 0))
+        return s
+
+
+# ───────────────────────── 세상 내용(페이지) ─────────────────────────
+class SimSource:
+    """사전 항목으로 만든 작은 백과사전. 인터넷 안 씀."""
+    kind = "simulation"
+
+    def __init__(self, entries):
+        self.entries = {}
+        for e in entries:
+            w, d = e.get("word"), e.get("definition")
+            if w and d and w not in self.entries:
+                self.entries[w] = {"definition": d, "category": e.get("category")}
+        self.vocab = set(self.entries)
+        self._index = {}
+        self._pages = {}
+        for title, info in self.entries.items():
+            words = split_words(info["definition"])
+            links = set()
+            for t in words:
+                base = strip_josa(t, self.vocab)
+                if base and base != title:
+                    links.add(base)
+                    self._index.setdefault(base, set()).add(title)
+            self._index.setdefault(title, set()).add(title)
+            self._pages[title] = (words, links)
+
+    def titles(self):
+        return sorted(self.entries)
+
+    def page(self, title):
+        if title not in self._pages:
+            return None
+        words, links = self._pages[title]
+        return {"title": title, "words": [title] + words, "links": links,
+                "text": self.entries[title]["definition"],
+                "source": f"sim:{title}"}
+
+    def search(self, query):
+        hits = self._index.get(query, set())
+        ordered = ([query] if query in hits else []) + sorted(h for h in hits if h != query)
+        return ordered[:MAX_RESULTS]
+
+
+class RealSource:
+    """진짜 인터넷 통로. fetch(title) -> {"summary", "links"} 를 주입받는다.
+    기본 fetch는 crawler.crawl (위키백과, 정직한 User-Agent). 사용자 PC에서만 동작.
+    여기(개발 환경)에서는 가짜 fetch로만 시험한다."""
+    kind = "internet"
+
+    MIN_INTERVAL = 1.0   # 같은 곳에 너무 자주 요청하지 않는다(초)
+
+    def __init__(self, fetch=None, lang="ko", seed_titles=None, search=None):
+        if fetch is None:
+            import crawler
+
+            def fetch(title):
+                return crawler.crawl(title, lang)
+            if search is None:
+                def search(query):
+                    return crawler.search(query, lang, MAX_RESULTS)
+        self._search = search          # None이면 '그 이름의 페이지가 있나'로만 찾는다
+        self._fetch = fetch
+        self.lang = lang
+        self._cache = {}
+        self.vocab = set()
+        self.last_error = None
+        self.seed_titles = seed_titles      # 시작 화면에 보일 단어들(엔진이 준다)
+        self._last_request = 0.0
+
+    def _get(self, title):
+        if title in self._cache:
+            return self._cache[title]
+        import time
+        wait = self.MIN_INTERVAL - (time.time() - self._last_request)
+        if wait > 0:
+            time.sleep(wait)
+        self._last_request = time.time()
+        try:
+            got = self._fetch(title)
+            self.last_error = None
+        except Exception as e:          # 끊김·차단 등은 '에러 화면'으로 겪는다
+            got = None
+            self.last_error = f"{type(e).__name__}: {e}"
+        if got and got.get("summary"):
+            links = [l for l in (got.get("links") or []) if isinstance(l, str) and l and l != title]
+            words = split_words(got["summary"]) + links[:12]   # 맨 아래 '관련 링크'처럼 보인다
+            self.vocab.update(links)
+            self.vocab.add(title)
+            page = {"title": title, "words": [title] + words, "links": set(links),
+                    "text": got["summary"], "source": got.get("url") or f"web:{title}"}
+        else:
+            page = None
+        self._cache[title] = page
+        return page
+
+    def titles(self):
+        cached = [t for t, p in self._cache.items() if p]
+        seeds = list(self.seed_titles() if callable(self.seed_titles) else (self.seed_titles or []))
+        return sorted(set(cached) | set(seeds))
+
+    def page(self, title):
+        return self._get(title)
+
+    def search(self, query):
+        """검색 결과 제목 목록. 끊기면 에러 화면으로 겪는다."""
+        if self._search is None:
+            return [query] if self._get(query) else []
+        import time
+        wait = self.MIN_INTERVAL - (time.time() - self._last_request)
+        if wait > 0:
+            time.sleep(wait)
+        self._last_request = time.time()
+        try:
+            found = [t for t in (self._search(query) or []) if isinstance(t, str) and t][:MAX_RESULTS]
+            self.last_error = None
+        except Exception as e:
+            self.last_error = f"{type(e).__name__}: {e}"
+            return []
+        self.vocab.update(found)
+        return found
+
+
+# ───────────────────────── 파일·프로그램(자비스) ─────────────────────────
+FILES_LINK = "내파일"
+TEXT_EXT = (".txt", ".md", ".py", ".csv", ".json", ".log", ".ini", ".html")
+
+
+class SimFiles:
+    """시뮬레이션 파일: 사전 분류별 폴더, 단어별 파일(내용=뜻풀이), 프로그램 몇 개."""
+    kind = "simulation"
+
+    def __init__(self, entries):
+        self.tree = {"": []}
+        self.files = {}
+        for e in entries:
+            cat = (e.get("category") or "기타").split(">")[-1].strip() or "기타"
+            folder = cat
+            if folder not in self.tree:
+                self.tree[folder] = []
+                self.tree[""].append(folder)
+            name = e["word"] + ".txt"
+            self.tree[folder].append(name)
+            self.files[folder + "/" + name] = e.get("definition") or ""
+        self.tree["프로그램"] = ["시계.exe", "주사위.exe"]
+        self.tree[""].append("프로그램")
+        self.programs = {"프로그램/시계.exe", "프로그램/주사위.exe"}
+
+    def list(self, path):
+        return self.tree.get(path)
+
+    def read(self, path):
+        if path in self.programs:          # 진짜 파일처럼: 프로그램도 열 수는 있다(글은 아님)
+            return ""                       # 글이 아닌 파일: 읽을 내용 없음(안내 문구를 뜻으로 배우지 않게)
+        return self.files.get(path)
+
+    def is_program(self, path):
+        return path in self.programs
+
+    def move(self, path, folder):
+        """파일 하나를 다른 폴더로 옮긴다(누군가 정리함). 새 경로, 못 옮기면 None."""
+        if path not in self.files or folder not in self.tree or folder in ("", "프로그램"):
+            return None
+        old, name = path.rsplit("/", 1)
+        if old == folder:
+            return None
+        self.tree[old].remove(name)
+        self.tree[folder].append(name)
+        new = folder + "/" + name
+        self.files[new] = self.files.pop(path)
+        return new
+
+    def find(self, query, limit=3):
+        """컴퓨터 검색처럼: 이름에 그 말이 든 파일·프로그램(경로)."""
+        names = sorted(set(self.files) | self.programs)
+        exact = [p for p in names if p.split("/")[-1].rsplit(".", 1)[0] == query]
+        part = [p for p in names if p not in exact and query in p.split("/")[-1]]
+        return (exact + part)[:limit]
+
+    def run(self, path, tick, rng):
+        if path.endswith("시계.exe"):
+            return f"지금은 {tick}걸음째"
+        if path.endswith("주사위.exe"):
+            return f"주사위 {rng.randint(1, 6)}"
+        return None
+
+
+class RealFiles:
+    """진짜 파일: config.ALLOWED_FOLDERS 안만 본다(읽기만). 프로그램은 ALLOWED_PROGRAMS만."""
+    kind = "files"
+
+    def __init__(self, roots, programs=(), max_bytes=20000):
+        import os
+        self.os = os
+        # realpath: 바로가기(심볼릭 링크)를 따라간 진짜 위치로 비교한다(허락한 폴더 밖으로 못 나가게)
+        self.roots = {os.path.basename(os.path.normpath(r)) or r: os.path.realpath(r)
+                      for r in roots if os.path.isdir(r)}
+        self.programs = {os.path.realpath(p) for p in programs}
+        self.max_bytes = max_bytes
+
+    def _abs(self, path):
+        os = self.os
+        if not path:
+            return None
+        root, _, rest = path.partition("/")
+        base = self.roots.get(root)
+        if base is None:
+            return None
+        full = os.path.realpath(os.path.join(base, rest)) if rest else base
+        if os.path.commonpath([full, base]) != base:      # 허락한 폴더 밖은 못 본다
+            return None
+        return full
+
+    def list(self, path):
+        if path == "":
+            return sorted(self.roots)
+        full = self._abs(path)
+        if full is None or not self.os.path.isdir(full):
+            return None
+        try:
+            return sorted(self.os.listdir(full))[:200]
+        except OSError:
+            return None
+
+    def read(self, path):
+        full = self._abs(path)
+        if full is None or not self.os.path.isfile(full):
+            return None
+        if not full.lower().endswith(TEXT_EXT):
+            return ""                       # 글이 아닌 파일: 읽을 내용 없음(안내 문구를 뜻으로 배우지 않게)
+        try:
+            with open(full, "r", encoding="utf-8", errors="replace") as f:
+                return f.read(self.max_bytes)
+        except OSError as e:
+            return f"(못 엶: {type(e).__name__})"
+
+    def is_program(self, path):
+        full = self._abs(path)
+        return full is not None and full in self.programs
+
+    def find(self, query, limit=3, max_seen=3000):
+        """허락한 폴더 안에서만, 이름에 그 말이 든 파일(목록만 본다. 읽거나 바꾸지 않음)."""
+        os = self.os
+        exact, part, seen = [], [], 0
+        for root_name, base in sorted(self.roots.items()):
+            for dirpath, dirnames, filenames in os.walk(base):
+                dirnames.sort()
+                if dirpath[len(base):].count(os.sep) >= 4:
+                    dirnames[:] = []
+                for fn in sorted(filenames):
+                    seen += 1
+                    if seen > max_seen:
+                        return (exact + part)[:limit]
+                    if query in fn:
+                        rel = os.path.relpath(os.path.join(dirpath, fn), base).replace(os.sep, "/")
+                        path = f"{root_name}/{rel}"
+                        (exact if fn.rsplit(".", 1)[0] == query else part).append(path)
+        return (exact + part)[:limit]
+
+    def run(self, path, tick, rng):
+        import subprocess
+        full = self._abs(path)
+        if full is None or full not in self.programs:
+            return None
+        try:
+            r = subprocess.run([full], capture_output=True, text=True, timeout=10)
+            return (r.stdout or r.stderr or "(출력 없음)")[:2000]
+        except Exception as e:
+            return f"(실행 못 함: {type(e).__name__})"
+
+
+# ───────────────────────── 사람 ─────────────────────────
+def _batchim(word):
+    last = (word or " ")[-1]
+    return ("가" <= last <= "힣") and (ord(last) - 0xAC00) % 28 != 0
+
+
+def _josa(word, pair):
+    a, b = pair
+    return word + (a if _batchim(word) else b)
+
+
+# 사람이 쓰는 말투(세상 쪽). 아기는 이 목록을 모른다 — 들으면서 배운다.
+REQUEST_SAYINGS = [lambda x: f"{x} 찾아줘", lambda x: f"{x} 좀 보여줘",
+                   lambda x: f"{x} 어디 있어?", lambda x: f"{x} 페이지 열어줘"]
+QUESTION_SAYINGS = [lambda x: f"{_josa(x, ('이', '가'))} 뭐야?", lambda x: f"{_josa(x, ('은', '는'))} 뭐야?",
+                    lambda x: f"{x} 알아?", lambda x: f"{x}에 대해 말해줘"]
+MENTION_SAYINGS = [lambda x: f"{x} 봤어", lambda x: f"{x} 좋다", lambda x: f"{x} 얘기 들었어"]
+FILE_SAYINGS = [lambda x: f"{x} 파일 열어줘", lambda x: f"{x} 파일 좀 보여줘"]
+RUN_SAYINGS = [lambda x: f"{x} 실행해줘", lambda x: f"{x} 켜줘"]
+# 까닭을 묻는 말투(세상 쪽). 뜻풀이에 까닭이 들어 있는 말에 대해서만 묻는다.
+WHY_SAYINGS = [lambda x: f"{_josa(x, ('은', '는'))} 왜 그래?", lambda x: f"{x} 왜 그런 거야?", lambda x: f"왜 {x}야?"]
+REASON_MARKS = ("때문", "위해", "해서", "므로", "인해", "라서", "니까")
+# 부탁이 이뤄졌다고 사람이 느끼는 화면(세상 쪽 사정 — 아기는 겪어서 배운다)
+SATISFIED_BY = {"request": "page", "file_request": "file", "run_request": "output"}
+# 도와주는 말(귀띔): 아기가 부탁을 못 하고 헤매면 지금 화면에서 다음에 할 것 하나를 말해 준다
+HINT_SAYINGS = {"follow": [lambda x: f"{x} 눌러 봐", lambda x: f"{x} 눌러 볼래?"],
+                "search": [lambda x: f"{x} 찾아봐", lambda x: f"{x} 검색해 봐"],
+                "run": [lambda x: f"{x} 실행해 봐", lambda x: f"{x} 켜 봐"]}
+GOOD_SAYINGS = ["고마워", "맞아", "잘했어", "그래 그거야"]
+BAD_SAYINGS = ["아니야", "그거 말고", "됐어"]
+
+
+class SimPerson:
+    """여러 말투로 말한다. 속뜻(부탁/질문/그냥 말)은 아기에게 보이지 않는다.
+    아기가 한 것에 따라 목소리로 좋음/아님을 보인다(타고난 신호처럼)."""
+    kind = "simulation"
+    PATIENCE = 30            # 찾아 달라는 부탁: 찾는 데는 시간이 걸린다
+    QUESTION_PATIENCE = 8    # 물어본 것: 대답은 바로 나와야 한다(오래 안 기다림)
+    # 도와주기(사람 쪽 사정 — Wood·Bruner·Ross 1976의 '못 하면 더 돕고, 해내면 덜 돕기'). 아기는 이 규칙을 모른다.
+    HINT_AFTER = 8           # 부탁하고 이만큼 지나도 못 하면 귀띔
+    HINT_GAP = 3             # 귀띔한 걸 했는데 아직이면 이만큼 뒤에 다음 귀띔
+    HELP_FADE = 0.6          # 귀띔 없이 해내면 다음엔 도울 마음을 이만큼으로
+    HELP_FADE_HINTED = 0.9   # 귀띔 받고 해내면 조금만 줄임
+    HELP_MORE = 0.3          # 못 해내면 이만큼 더 도움
+    # 사람이 스스로 무언가를 찾다가 헤매기(사람 쪽 사정 — 아기는 사람이 치고 누른 것만 본다)
+    SEEK_RATE = 0.03         # 부탁이 없을 때 걸음마다 이 확률로 무언가를 찾기 시작
+    SEEK_PATIENCE = 14       # 이만큼 못 찾으면 그만둠
+    SEEK_SELF_FIND = 0.08    # 여섯 번 넘게 해 본 뒤엔 걸음마다 이 확률로 스스로 찾아냄
+    AWAY_RATE = 0.01         # 할 일이 없을 때 걸음마다 이 확률로 잠깐 자리를 비움
+    AWAY_STEPS = 12          # 이만큼 있다가 돌아옴
+
+    def __init__(self, source, rng, talk_rate=0.2, wrong_rate=0.1, unknown_rate=0.1):
+        self.source, self.rng = source, rng
+        self.talk_rate, self.wrong_rate, self.unknown_rate = talk_rate, wrong_rate, unknown_rate
+        self.pending = None           # {"intent", "word", "age"} — 아기는 못 본다
+        self.files = None             # 세상에 파일이 있으면 파일·프로그램도 부탁한다
+        self.waiting_for = None       # 채팅으로 진짜 사람이 부탁한 것(호환)
+        self._heard = None
+        self.help = {}                # 부탁 종류 -> 도울 마음(0~1, 처음엔 1)
+        self.hint_log = []            # [부탁 종류, 귀띔 수, 해냄] — 재는 데만 씀(아기는 못 봄)
+        self.seeking = None           # 사람이 스스로 찾고 있는 것 {"word", "tries", "typos"}
+        self.seek_log = []            # [찾던 것, 해 본 수, 어떻게 끝났나] — 재는 데만 씀
+        self._seek_rng = random.Random(hash(rng.getstate()))   # 이 일만 쓰는 주사위(세상 주사위를 안 건드림)
+        self._away_rng = random.Random(hash(rng.getstate()) ^ 0x2F2F)   # 자리 비우기만 쓰는 주사위
+        self.away = 0                 # 자리를 비운 동안 남은 걸음
+        self.beliefs = None           # 사람이 아는 파일 자리 {이름(확장자 뺌): 폴더} — 사람이 본 대로(틀릴 수 있음)
+
+    def answer(self, word):
+        """'묻기'(ask) 행동에 대한 대답. 가끔 모름·틀림."""
+        titles = self.source.titles()
+        r = self.rng.random()
+        if not word or word not in self.source.vocab or r < self.unknown_rate or not titles:
+            return {"type": "answer", "word": word, "text": "몰라", "truth": None}
+        if r < self.unknown_rate + self.wrong_rate:
+            other = self.rng.choice(titles)
+            page = self.source.page(other)
+            return {"type": "answer", "word": word, "text": page["text"], "truth": False}
+        page = self.source.page(word)
+        return {"type": "answer", "word": word, "text": page["text"] if page else "몰라",
+                "truth": True if page else None}
+
+    def hear(self, text):
+        """아기가 한 말을 듣는다(다음 걸음에 반응)."""
+        self._heard = text
+
+    def understands(self, text, word):
+        """아기의 질문을 알아듣나: 그 단어가 들어 있고, 사람이 쓰는 묻는 말투가 있으면.
+        (사람 쪽 사정. 아기는 이 규칙을 모르고, 대답이 오는지로 배운다)"""
+        if not word or word not in (text or ""):
+            return False
+        return any(q in text for q in ("뭐야", "뭐", "알아", "말해", "왜", "?"))
+
+    def reason_of(self, word):
+        """그 말의 뜻풀이 중 까닭이 든 문장(없으면 None)."""
+        page = self.source.page(word) if word else None
+        if not page:
+            return None
+        for sent in re.split(r"(?<=[.!?])\s+|\n", page["text"]):
+            if any(m in sent for m in REASON_MARKS):
+                return sent.strip()
+        return None
+
+    def answer_to(self, text, word):
+        """아기가 한 말 그대로에 대답: '왜'로 물으면 까닭만, 아니면 보통 대답."""
+        if "왜" in (text or ""):
+            reason = self.reason_of(word)
+            return {"type": "answer", "word": word, "text": reason or "몰라", "truth": True if reason else None,
+                    "why": True}
+        return self.answer(word)
+
+    JOSA_PAIRS = (("은", "는"), ("이", "가"), ("을", "를"), ("과", "와"))
+
+    def recast(self, said, word):
+        """아기가 단어 뒤 끝부분을 틀리게 말하면 맞게 고쳐 다시 말해 준다(어른이 아이 말을 고쳐 주듯).
+        (사람 쪽 사정. 아기는 이 규칙을 모르고, 고쳐 준 말을 들으며 배운다)"""
+        if not said or not word or not said.startswith(word):
+            return None
+        rest = said[len(word):]
+        for with_b, without_b in self.JOSA_PAIRS:
+            for wrong, right in ((with_b, without_b), (without_b, with_b)):
+                if rest.startswith(wrong) and _josa(word, (with_b, without_b)) == word + right:
+                    return word + right + rest[len(wrong):]
+        return None
+
+    def _come_back(self):
+        """돌아왔다: 자리를 비운 동안 옮겨진 것은 모른다 — 그중 하나가 필요해서 옛 자리에서 찾기 시작한다."""
+        b = self._believe_all()
+        wrong = [(stem, folder) for stem, folder in sorted(b.items())
+                 if self._actual_folder(stem) not in (None, folder)]
+        if wrong and self.seeking is None and self.pending is None:
+            stem, folder = self._away_rng.choice(wrong)
+            self.seeking = {"word": stem, "tries": 0, "typos": [], "moved": True,
+                            "believed": folder, "actual": self._actual_folder(stem)}
+
+    def saw_move(self, stem, to):
+        """보는 앞에서 옮겨졌다: 새 자리를 안다."""
+        self._believe_all()[stem] = to
+
+    def _told_place(self, said):
+        """아기가 '무엇 어디'를 말해 줬다: 내가 아는 자리와 같으면 '알아', 몰랐던 거면 고쳐 알고 고마워한다.
+        (사람 쪽 사정 — 아기는 이 규칙을 모르고, 사람의 대답으로 배운다)"""
+        b = self._believe_all()
+        for stem in sorted(b, key=lambda s: (-len(s), s)):
+            if stem not in said:
+                continue
+            actual = self._actual_folder(stem)
+            if not actual or actual not in said.replace(stem, " ", 1):
+                continue
+            if b[stem] == actual:
+                return {"type": "knew", "text": "응 알아"}
+            b[stem] = actual
+            return {"type": "thanks", "text": "아 그게 거기 있구나, 고마워"}
+        return None
+
+    # ── 사람이 스스로 찾다가 헤매기 ──
+    def _typo(self, word):
+        """한 글자를 잘못 친 말(사람이 헤매는 까닭)."""
+        r = self._seek_rng
+        i = r.randrange(len(word))
+        ch = word[i]
+        for _ in range(10):
+            new = chr(0xAC00 + r.randrange(11172))
+            if new != ch:
+                return word[:i] + new + word[i + 1:]
+        return word
+
+    def act(self, screen):
+        """사람이 자기 일로 무언가를 찾는다(부탁이 없을 때, 사람이 곁에 있을 때만). 이번 걸음에 사람이 친 것·누른 것을 준다."""
+        if self.pending is not None or self.talk_rate <= 0:
+            return []
+        r = self._seek_rng
+        sk = self.seeking
+        if self.away > 0:
+            return []
+        if sk is not None and sk.get("moved"):
+            sk["tries"] += 1
+            if sk["tries"] > self.SEEK_PATIENCE:
+                self.seek_log = (self.seek_log + [[sk["word"], sk["tries"], "그만둠(옮겨진 것)"]])[-500:]
+                self.seeking = None
+                return []
+            return [{"do": "click", "as": "follow", "word": sk["believed"]}]   # 있던 자리를 연다(믿는 대로)
+        if sk is None:
+            if r.random() >= self.SEEK_RATE:
+                return []
+            pool = [t for t in self.source.titles() if len(t) >= 2 and all("가" <= c <= "힣" for c in t)]
+            if self.files is not None:
+                pool += [p.split("/")[-1].rsplit(".", 1)[0] for p in sorted(getattr(self.files, "files", {}) or {})]
+            pool = [t for t in pool if len(t) >= 2 and all("가" <= c <= "힣" for c in t)]
+            if not pool:
+                return []
+            w = r.choice(sorted(set(pool)))
+            sk = self.seeking = {"word": w, "tries": 0, "typos": [self._typo(w) for _ in range(2)]}
+        sk["tries"] += 1
+        if sk["tries"] > 6 and r.random() < self.SEEK_SELF_FIND:
+            self.seek_log = (self.seek_log + [[sk["word"], sk["tries"], "스스로 찾음"]])[-500:]
+            self.seeking = None
+            return [{"do": "click", "as": "follow", "word": sk["word"]}]
+        if sk["tries"] > self.SEEK_PATIENCE:
+            self.seek_log = (self.seek_log + [[sk["word"], sk["tries"], "그만둠"]])[-500:]
+            self.seeking = None
+            return []
+        return [{"do": "type", "as": "search", "word": sk["typos"][(sk["tries"] - 1) % len(sk["typos"])]}]
+
+    # ── 도와주기(귀띔) ──
+    def _maybe_hint(self, screen, p):
+        """헤매면 지금 화면에서 다음에 할 것 하나를 말해 준다. 말한 걸 안 했는데 아직 할 수 있으면 같은 말을 다시,
+        화면이 바뀌어 못 하게 됐으면 지금 화면에서 다시 귀띔한다. 잘하게 될수록 덜 돕는다(부탁 종류마다 도울 마음)."""
+        h = p.get("hint")
+        if h is not None and not h.get("checked"):
+            h["checked"] = True
+            if self._did(screen, h):
+                p["next_hint"] = p["age"] + self.HINT_GAP
+                return None
+            step = self._next_step(screen, p)
+            if step is not None and list(step[:2]) == [h["action"], h["name"]]:
+                h["times"] += 1
+                h["checked"] = False
+                p["hints"] = p.get("hints", 0) + 1
+                return {"type": "utter", "text": h["text"]}
+            return self._give_hint(p, step)
+        if p["age"] < max(self.HINT_AFTER, p.get("next_hint", 0)):
+            return None
+        if "helping" not in p:
+            p["helping"] = self.rng.random() < self.help.get(p["intent"], 1.0)
+        if not p["helping"]:
+            return None
+        return self._give_hint(p, self._next_step(screen, p))
+
+    def _give_hint(self, p, step):
+        if step is None:
+            return None
+        action, name, kind = step
+        text = self.rng.choice(HINT_SAYINGS[action])(name)
+        p["hint"] = {"action": action, "name": name, "kind": kind, "text": text, "times": 1, "checked": False}
+        p["hints"] = p.get("hints", 0) + 1
+        return {"type": "utter", "text": text}
+
+    def _did(self, screen, h):
+        """귀띔한 걸 했나(화면을 보고 안다)."""
+        name, act = h["name"], h["action"]
+        stem = name.rsplit(".", 1)[0]
+        if act == "search":
+            return screen.kind in ("results", "error") and screen.title == name
+        if act == "run":
+            return screen.kind == "output" and screen.title in (name, stem)
+        return screen.kind == h.get("kind", "page") and screen.title in (name, stem)     # 눌러서 그것을 열었다
+
+    def _path_of(self, word, intent):
+        if self.files is None:
+            return None
+        pool = (sorted(getattr(self.files, "programs", ()) or ()) if intent == "run_request"
+                else sorted(getattr(self.files, "files", {}) or {}))
+        for path in pool:
+            if path.split("/")[-1].rsplit(".", 1)[0] == word:
+                return path
+        return None
+
+    def _next_step(self, screen, p):
+        """사람이 아는 길: 지금 화면에서 부탁한 것 쪽으로 한 걸음(누르기·찾기·실행 중 하나)."""
+        word, intent = p["word"], p["intent"]
+        if intent == "run_request" and screen.kind == "file" and screen.title == word:
+            return ("run", word, "output")
+        names = [n for n in (screen.resolve(t) for t in screen.visible()) if n]
+        targets = getattr(screen, "targets", None) or {}
+        for n in names:
+            kind = (targets.get(n) or ("page",))[0]
+            if intent == "request" and n == word and kind == "page":
+                return ("follow", n, "page")
+            if intent != "request" and kind == "file" and n.rsplit(".", 1)[0] == word:
+                return ("follow", n, "file")
+        if intent != "request":
+            path = self._path_of(word, intent)
+            if path:
+                if screen.kind == "home" and FILES_LINK in names:
+                    return ("follow", FILES_LINK, "folder")
+                src = screen.source or ""
+                if screen.kind == "folder" and src.startswith("files:"):
+                    cur = src.split(":", 1)[1]
+                    want = path.split("/")[:-1]
+                    have = cur.split("/") if cur else []
+                    if want[:len(have)] == have and len(want) > len(have) and want[len(have)] in names:
+                        return ("follow", want[len(have)], "folder")
+        return ("search", word, "results")
+
+    def _end_help(self, p, ok):
+        """부탁이 끝났다: 귀띔 없이 해냈으면 다음엔 덜 돕고, 못 했으면 더 돕는다."""
+        it, n = p["intent"], p.get("hints", 0)
+        h = self.help.get(it, 1.0)
+        if ok:
+            h *= self.HELP_FADE if n == 0 else self.HELP_FADE_HINTED
+        else:
+            h = min(1.0, h + self.HELP_MORE)
+        self.help[it] = round(h, 3)
+        self.hint_log = (self.hint_log + [[it, n, bool(ok)]])[-1000:]
+
+    def _tone(self, good):
+        return {"type": "tone", "good": good,
+                "text": self.rng.choice(GOOD_SAYINGS if good else BAD_SAYINGS)}
+
+    def _answer_ok(self, word, said):
+        page = self.source.page(word)
+        if not page or not said:
+            return False
+        want = set(split_words(page["text"]))
+        got = set(split_words(said))
+        return said.strip() == page["text"].strip() or len(want & got) >= max(2, len(want) // 3)
+
+    def _actual_folder(self, stem):
+        for path in sorted(getattr(self.files, "files", {}) or {}):
+            folder, name = path.rsplit("/", 1)
+            if name.rsplit(".", 1)[0] == stem:
+                return folder
+        return None
+
+    def _believe_all(self):
+        if self.beliefs is None:
+            self.beliefs = {}
+            for path in sorted(getattr(self.files, "files", {}) or {}):
+                folder, name = path.rsplit("/", 1)
+                self.beliefs[name.rsplit(".", 1)[0]] = folder        # 처음엔 정리해 둔 대로 안다
+        return self.beliefs
+
+    def maybe_talk(self, screen):
+        said, self._heard = self._heard, None
+        if self.away > 0:                         # 자리에 없다: 듣지도 보지도 못함
+            self.away -= 1
+            if self.away == 0:
+                self._come_back()
+                return {"type": "back", "text": "나 왔어"}
+            return None
+        sk = self.seeking
+        if sk is not None and self.pending is None:
+            w = sk["word"]
+            if sk.get("moved"):                   # 옮겨진 줄 모르고 옛 자리에서 찾는 중: 새 자리를 알려 줘야 도움
+                if said is not None and w in said and sk["actual"] in said:
+                    self.seeking = None
+                    self.beliefs[w] = sk["actual"]
+                    self.seek_log = (self.seek_log + [[w, sk["tries"], "아기가 도움(옮겨진 자리)"]])[-500:]
+                    return {"type": "thanks", "text": "아 거기로 옮겨졌구나, 고마워"}
+            else:
+                shown = screen.kind in ("page", "file") and screen.title == w
+                told = said is not None and w in said
+                if shown or told:                 # 아기가 보여 주거나 알려 줬다
+                    self.seeking = None
+                    self.seek_log = (self.seek_log + [[w, sk["tries"], "아기가 도움"]])[-500:]
+                    return {"type": "thanks", "text": self._seek_rng.choice(["고마워! 그거 찾고 있었어", "오 그거야, 고마워"])}
+        if said is not None and self.pending is None and self.beliefs is not None:
+            told = self._told_place(said)         # 아기가 무엇이 어디 있는지 말해 줬다
+            if told is not None:
+                return told
+        if sk is not None and self.pending is None:
+            return None                           # 찾느라 바빠서 말 안 함
+        if (self.pending is None and self.files is not None and self.talk_rate > 0 and self.AWAY_RATE > 0
+                and self._away_rng.random() < self.AWAY_RATE):
+            self._believe_all()
+            self.away = self.AWAY_STEPS
+            return {"type": "away", "text": "잠깐 나갔다 올게"}
+        p = self.pending
+        if p is not None:
+            p["age"] += 1
+            if p["intent"] in SATISFIED_BY:
+                if screen.kind == SATISFIED_BY[p["intent"]] and screen.title == p["word"]:
+                    self.pending = None
+                    self._end_help(p, True)
+                    return self._tone(True)
+                if said is not None:          # 찾아 달랬는데 말만 했다
+                    self.pending = None
+                    self._end_help(p, False)
+                    return self._tone(False)
+                hint = self._maybe_hint(screen, p)
+                if hint is not None:
+                    return hint
+            elif p["intent"] == "question" and said is not None:
+                self.pending = None
+                page = self.source.page(p["word"])
+                if said.strip() == "몰라" and page:
+                    # 모른다고 하면 사람은 꾸짖지 않고 알려 준다(아기가 배우는 큰 길)
+                    return {"type": "teach", "word": p["word"], "text": page["text"]}
+                return self._tone(self._answer_ok(p["word"], said))
+            elif p["intent"] == "why" and said is not None:
+                self.pending = None
+                reason = self.reason_of(p["word"])
+                if said.strip() == "몰라" and reason:
+                    return {"type": "teach", "word": p["word"], "text": reason}     # 까닭만 알려 준다
+                want = set(split_words(reason or ""))
+                return self._tone(bool(want) and len(want & set(split_words(said))) >= max(2, len(want) // 2))
+            wait = {"mention": 12, "question": self.QUESTION_PATIENCE, "why": self.QUESTION_PATIENCE}.get(p["intent"], self.PATIENCE)
+            if p["age"] >= wait:
+                self.pending = None
+                if p["intent"] in SATISFIED_BY:
+                    self._end_help(p, False)
+                return None if p["intent"] == "mention" else self._tone(False)
+            return None
+        if self.rng.random() >= self.talk_rate:
+            return None
+        titles = self.source.titles()
+        if not titles:
+            return None
+        word = self.rng.choice(titles)
+        intents = ["request", "question", "mention"]
+        if self.files is not None and getattr(self.files, "files", None):
+            intents += ["file_request", "run_request"]
+        if self.reason_of(word):
+            intents.append("why")       # 까닭이 있는 말이면 '왜'도 묻는다
+        intent = self.rng.choice(intents)
+        if intent == "file_request":
+            word = self.rng.choice(sorted(self.files.files)).split("/")[-1].rsplit(".", 1)[0]
+        elif intent == "run_request":
+            progs = sorted(getattr(self.files, "programs", ()))
+            if not progs:
+                return None
+            word = self.rng.choice(progs).split("/")[-1].rsplit(".", 1)[0]
+        sayings = {"request": REQUEST_SAYINGS, "question": QUESTION_SAYINGS, "mention": MENTION_SAYINGS,
+                   "file_request": FILE_SAYINGS, "run_request": RUN_SAYINGS, "why": WHY_SAYINGS}[intent]
+        self.pending = {"intent": intent, "word": word, "age": 0}
+        return {"type": "utter", "text": self.rng.choice(sayings)(word)}
+
+
+class RealPerson:
+    """화면 채팅의 진짜 사람. 스스로 말하지 않고, 들어온 말을 한 걸음에 하나씩 보여준다."""
+    kind = "human"
+
+    def __init__(self):
+        self.inbox = []
+        self.waiting_for = None
+
+    def say(self, event):
+        self.inbox.append(event)
+
+    def hear(self, text):
+        self.last_heard = text          # 화면에 아기 말로 보인다
+
+    def answer(self, word):
+        # 진짜 사람은 바로 대답하지 않는다: 화면의 '아기가 물어본 것'에서 나중에 대답한다
+        return {"type": "answer", "word": word, "text": None, "truth": None, "waiting": True}
+
+    def maybe_talk(self, screen):
+        if self.waiting_for and screen.kind == "page" and screen.title == self.waiting_for:
+            done = self.waiting_for
+            self.waiting_for = None
+            return {"type": "found", "word": done, "text": f"{done} 페이지를 찾음"}
+        return self.inbox.pop(0) if self.inbox else None
+
+
+# ───────────────────────── 세상 ─────────────────────────
+FRIEND_TOPICS = ("식생활", "삶", "의생활", "주생활", "자연", "동식물", "문화")   # 친구가 아는 사전 갈래(정해 둔 것)
+
+
+class SimFriend:
+    """가끔 놀러 오는 다른 사람(친구) — 시뮬 사람과 아는 게 다르다. 사전 갈래 몇 개(먹고 입고 사는 것·자연·동식물·문화)만
+    알고, 갈래가 없는 말은 반쯤만 앎. 아기가 물으면 아는 건 알려 주고 모르는 건 '몰라'. 아기 화면에 보이는 것 중 모르는
+    걸 정말 몰라서 묻기도 함('X 뭐야?') — 대답을 들으면 알게 되어 고마워함(몰라서 맞다·틀리다 하지 않음).
+    아기가 나중에 '무엇 + 뜻'을 말해 주면 그것도 알게 되어 고마워함.
+    (사람 쪽 사정 — 아기는 누가 무엇을 아는지 모르고, 물어보고 들어 보며 배운다)"""
+    kind = "친구"
+    VISIT_RATE = 0.01        # 없을 때 걸음마다 놀러 올 가능성
+    VISIT_STEPS = 20         # 한 번 오면 머무는 걸음
+    ASK_RATE = 0.15          # 와 있을 때 걸음마다 아기에게 물을 가능성
+    ASK_PATIENCE = 4         # 대답을 기다리는 걸음
+
+    def __init__(self, source, rng):
+        self.source = source
+        self._rng = random.Random(hash(rng.getstate()) ^ 0x5151)   # 친구만 쓰는 주사위(세상 주사위를 안 건드림)
+        self.here = 0
+        self.asking = None
+        self._heard = None
+        self.learned = set()
+        self.log = []
+
+    def knows(self, word):
+        if not word:
+            return False
+        if word in self.learned:
+            return True
+        info = (getattr(self.source, "entries", None) or {}).get(word)
+        if info is None:
+            return False
+        cat = (info.get("category") or "").split(">")[0].strip()
+        if cat:
+            return cat in FRIEND_TOPICS
+        return zlib.crc32(word.encode("utf-8")) % 2 == 0
+
+    def answer(self, word):
+        page = self.source.page(word) if self.knows(word) else None
+        if page:
+            return {"type": "answer", "word": word, "text": page["text"], "truth": True, "who": self.kind}
+        return {"type": "answer", "word": word, "text": "몰라", "truth": None, "who": self.kind}
+
+    def understands(self, text, word):
+        if not word or word not in (text or ""):
+            return False
+        return any(q in text for q in ("뭐야", "뭐", "알아", "말해", "왜", "?"))
+
+    def answer_to(self, text, word):
+        return self.answer(word)
+
+    def hear(self, text):
+        self._heard = text
+
+    def _learn(self, word, how):
+        self.learned.add(word)
+        self.log = (self.log + [[word, how]])[-200:]
+
+    def step(self, screen):
+        """한 걸음: 오고 가기, 물은 것의 대답 듣기, 새로 묻기. 아기에게 보이는 일(dict) 또는 None."""
+        said, self._heard = self._heard, None
+        if self.here <= 0:
+            if self.VISIT_RATE > 0 and self._rng.random() < self.VISIT_RATE:
+                self.here = self.VISIT_STEPS
+                return {"type": "friend", "what": "came", "text": "안녕, 나 놀러 왔어"}
+            return None
+        self.here -= 1
+        if self.here == 0:
+            self.asking = None
+            return {"type": "friend", "what": "left", "text": "나 갈게, 안녕"}
+        a = self.asking
+        if a is not None:
+            word = a["word"]
+            shown = getattr(screen, "kind", None) == "page" and getattr(screen, "title", None) == word
+            content = said is not None and said.strip(" ?") not in ("", "몰라", word, "…", "응?")
+            if content or shown:
+                self.asking = None
+                self._learn(word, "물어서")
+                return {"type": "friend", "what": "learned", "word": word, "text": "아 그렇구나, 고마워"}
+            if said is not None and said.strip(" ?") == "몰라":
+                self.asking = None
+                return {"type": "friend", "what": "dunno", "word": word, "text": "그렇구나, 너도 모르는구나"}
+            a["age"] += 1
+            if a["age"] > self.ASK_PATIENCE:
+                self.asking = None
+                return {"type": "friend", "what": "gaveup", "word": word, "text": "모르나 보네"}
+            return None
+        if said:
+            parts = split_words(said)
+            head = parts[0] if parts else ""
+            if (head and len(parts) >= 3 and head in (getattr(self.source, "entries", None) or {})
+                    and not self.knows(head)):
+                self._learn(head, "알려 줘서")                # 묻지 않았는데 아기가 알려 줌
+                return {"type": "friend", "what": "learned", "word": head, "text": "아 그거였구나, 고마워"}
+        if self.ASK_RATE > 0 and self._rng.random() < self.ASK_RATE:
+            names = []
+            for t in (screen.visible() if hasattr(screen, "visible") else []):
+                n = screen.resolve(t) if hasattr(screen, "resolve") else t
+                if n and n in (getattr(self.source, "entries", None) or {}) and not self.knows(n) and n not in names:
+                    names.append(n)
+            if names:
+                word = self._rng.choice(sorted(names))
+                self.asking = {"word": word, "age": 0}
+                return {"type": "utter", "who": self.kind, "text": f"{word} 뭐야?"}
+        return None
+
+
+class ComputerWorld:
+    """행동 하나 → 관측 토큰 묶음. 엔진(live_one)이 부르는 형식."""
+    legacy_reward_enabled = False
+    last_vision = last_audio = None
+    last_vision_source = last_audio_source = None
+
+    def __init__(self, source, person=None, seed=None, files=None):
+        self.rng = random.Random(seed)
+        self.files = files
+        self.ask_text = None                  # 아기가 이번에 묻는 말(엔진이 배운 말로 만든다)
+        self.run_guard = lambda path: True    # 진짜 PC에서는 엔진이 '사람이 부탁했을 때만'으로 바꾼다
+        self.tick = 0
+        self.source = source
+        self.person = person if person is not None else SimPerson(source, self.rng)
+        if hasattr(self.person, "files") and self.person.files is None:
+            self.person.files = files
+        # 시뮬 세상엔 가끔 놀러 오는 친구도 있다(아는 게 다른 사람). 진짜 PC엔 없음
+        self.friend = SimFriend(source, self.rng) if isinstance(self.person, SimPerson) else None
+        self.friend_event = None
+        self.ask_to = None                    # 아기가 이번에 누구에게 묻나(없으면 늘 곁에 있는 사람)
+        self.history = []
+        self.screen = self._home()
+        self.focus = None
+        self.last_event = None        # 이번 걸음에 사람이 한 말
+        self.last_read = None         # 이번 걸음에 읽은 부분 {"title","words","text","source"}
+        self.last_effect = "new"
+
+    MOVE_AWAY = 0.15         # 사람이 자리를 비운 동안 걸음마다 이 확률로 누군가 파일 하나를 다른 폴더로 옮김
+    MOVE_PRESENT = 0.004     # 사람이 있을 때도 가끔(사람도 봄)
+
+    def _maybe_move(self):
+        """누군가 파일을 정리한다(아기는 옮긴 걸 본다). 사람이 자리에 없으면 사람은 모른다."""
+        p = self.person
+        if self.files is None or not hasattr(self.files, "move") or getattr(p, "talk_rate", 0) <= 0:
+            return []
+        rng = getattr(self, "_move_rng", None)
+        if rng is None:
+            rng = self._move_rng = random.Random(hash(self.rng.getstate()) + 1)
+        away = getattr(p, "away", 0) > 0
+        if rng.random() >= (self.MOVE_AWAY if away else self.MOVE_PRESENT):
+            return []
+        paths = [x for x in sorted(self.files.files) if "/" in x]
+        folders = [f for f in sorted(self.files.tree) if f not in ("", "프로그램")]
+        if not paths or len(folders) < 2:
+            return []
+        path = rng.choice(paths)
+        old, name = path.rsplit("/", 1)
+        to = rng.choice([f for f in folders if f != old])
+        if hasattr(p, "_believe_all"):
+            p._believe_all()
+        if self.files.move(path, to) is None:
+            return []
+        stem = name.rsplit(".", 1)[0]
+        if not away and hasattr(p, "saw_move"):
+            p.saw_move(stem, to)
+        return [{"moved": name, "from": old, "to": to}]
+
+    # 화면 만들기
+    def _home(self):
+        titles = self.source.titles()
+        shown = self.rng.sample(titles, min(HOME_LINKS, len(titles))) if titles else []
+        targets = {}
+        if self.files is not None:
+            shown = [FILES_LINK] + shown
+            targets[FILES_LINK] = ("folder", "")
+        return Screen("home", None, shown, shown, source="home", targets=targets)
+
+    def _open_folder(self, path):
+        entries = self.files.list(path)
+        if entries is None:
+            return Screen("error", path or FILES_LINK, [path or FILES_LINK], (), source="files")
+        targets = {}
+        for name in entries:
+            child = f"{path}/{name}" if path else name
+            kind = "folder" if self.files.list(child) is not None else "file"
+            targets[name] = (kind, child)
+        title = path.split("/")[-1] if path else FILES_LINK
+        return Screen("folder", title, list(entries), list(entries), source=f"files:{path}", targets=targets)
+
+    def _open_file(self, path):
+        text = self.files.read(path)
+        name = path.split("/")[-1]
+        if text is None:
+            return Screen("error", name, [name], (), source="files")
+        title = name.rsplit(".", 1)[0]
+        return Screen("file", title, [title] + split_words(text), (), source=f"file:{path}", text=text,
+                      targets={"__path__": ("file", path)})
+
+    def _open(self, title):
+        target = self.screen.targets.get(title) if getattr(self, "screen", None) else None
+        if target is not None and self.files is not None:
+            return self._open_folder(target[1]) if target[0] == "folder" else self._open_file(target[1])
+        # 같은 글자의 링크가 사이트마다 다른 곳을 가리킬 수 있어서, 지금 보는 페이지의 링크를 먼저 쓴다
+        frm = getattr(self.screen, "source", None) if getattr(self, "screen", None) else None
+        page_from = getattr(self.source, "page_from", None)
+        p = page_from(title, frm) if (page_from is not None and frm) else self.source.page(title)
+        if not p:
+            return Screen("error", title, [title], (), source=None)
+        return Screen("page", title, p["words"], p["links"], source=p["source"], text=p["text"])
+
+    def agent_say(self, text, to=None):
+        """아기가 사람에게 말한다(사람은 다음 걸음에 반응). to='친구'면 친구에게."""
+        self.last_said = text
+        friend = getattr(self, "friend", None)
+        if to == "친구" and friend is not None and friend.here > 0:
+            friend.hear(text)
+        elif hasattr(self.person, "hear"):
+            self.person.hear(text)
+
+    def action_state(self):
+        return {"screen": self.screen.kind, "has_link": self._has_link(),
+                "person": self.last_event["type"] if self.last_event else "quiet"}
+
+    def _has_link(self):
+        return any(self.screen.resolve(w) for w in self.screen.visible())
+
+    def choose_focus(self, interest=None):
+        """주의: 보이는 단어 중 가장 궁금한 것. interest(word)->점수 를 엔진이 준다."""
+        vocab = getattr(self.source, "vocab", set())
+        vis = [self.screen.resolve(w) or strip_josa(w, vocab) or w for w in self.screen.visible()]
+        if self.last_event and self.last_event.get("word"):
+            vis = vis + [self.last_event["word"]]
+        if not vis:
+            self.focus = None
+            return None
+        if interest is None:
+            self.focus = vis[0]
+        else:
+            self.focus = max(vis, key=lambda w: (interest(w), -vis.index(w)))
+        return self.focus
+
+    def step(self, action, prev_sit=None, years=None, query=None):
+        """엔진 형식: (관측, 보상(항상 0), 들은 단어, 언어)."""
+        s = self.screen
+        effect = "same"
+        self.last_read = None
+        self.last_answer = None       # 이번 걸음에 새로 들은 대답만
+        target = query or self.focus
+        if action == "read":
+            if s.cursor + CHUNK < len(s.words):
+                s.cursor += CHUNK
+                effect = "more"
+            else:
+                effect = "end"
+        elif action == "follow":
+            shown = [s.resolve(w) for w in s.visible()]
+            shown = [w for w in shown if w]
+            pick = target if target in shown else (shown[0] if shown else None)
+            if pick is not None:
+                self.history.append(s)
+                self.screen = self._open(pick)
+                effect = "new"
+        elif action == "home":
+            # 컴퓨터는 언제든 처음 화면(바탕화면)으로 갈 수 있다. 거기에 '내파일'이 있다.
+            if s.kind != "home":
+                self.history.append(s)
+                self.screen = self._home()
+                effect = "new"
+        elif action == "back":
+            if self.history:
+                self.screen = self.history.pop()
+                effect = "new"
+        elif action == "search":
+            if target:
+                found = list(self.source.search(target))
+                targets = {}
+                if self.files is not None and hasattr(self.files, "find"):
+                    # 컴퓨터 검색처럼 이름이 맞는 파일·프로그램도 나온다
+                    for path in self.files.find(target):
+                        name = path.split("/")[-1]
+                        if name not in targets and name not in found:
+                            targets[name] = ("file", path)
+                            found.append(name)
+                # 실제 컴퓨터 검색처럼 이름이 딱 맞는 것(페이지든 파일이든)을 맨 앞에
+                stem = lambda n: n.rsplit(".", 1)[0] if n in targets else n
+                found = sorted(found, key=lambda n: 0 if stem(n) == target else 1)
+                self.history.append(s)
+                if found:
+                    self.screen = Screen("results", target, found, found, source="search", targets=targets)
+                else:
+                    self.screen = Screen("error", target, [target], (), source="search")
+                effect = "new"
+        elif action == "ask":
+            if target:
+                # 아기가 말로 묻는다(ask_text). 사람은 알아들을 때만 대답한다.
+                said_q = self.ask_text or target
+                self.ask_text = None
+                friend = getattr(self, "friend", None)
+                to_friend = self.ask_to == "친구" and friend is not None and friend.here > 0
+                self.ask_to = None
+                who = friend if to_friend else self.person
+                if not to_friend and getattr(self.person, "away", 0) > 0:
+                    # 자리에 없는 사람은 대답 못 함
+                    ans = {"type": "answer", "word": target, "text": "…", "truth": None, "understood": False,
+                           "nobody": True}
+                elif hasattr(who, "understands") and not who.understands(said_q, target):
+                    ans = {"type": "answer", "word": target, "text": "응?", "truth": None, "understood": False}
+                elif hasattr(who, "answer_to"):
+                    ans = who.answer_to(said_q, target)          # 아기가 한 말 그대로에 대답('왜'면 까닭)
+                    ans = dict(ans, understood=True) if to_friend else ans
+                else:
+                    ans = who.answer(target)
+                    ans = dict(ans, understood=None if ans.get("waiting") else True)
+                ans["asked"] = said_q
+                ans.setdefault("who", getattr(who, "kind", None))
+                if not to_friend and hasattr(self.person, "recast"):
+                    ans["recast"] = self.person.recast(said_q, target)
+                self.history.append(s)
+                vocab = getattr(self.source, "vocab", set())
+                said = split_words(ans["text"])
+                # 대답 속 말 중 페이지가 있는 말은 눌러서 찾아볼 수 있다(대답 화면에 갇히지 않게)
+                links = {b for b in (strip_josa(t, vocab) for t in said) if b and b != target}
+                self.screen = Screen("answer", target, [target] + said, links,
+                                     source="person", text=ans["text"])
+                self.last_answer = ans
+                effect = "new"
+        elif action == "run":
+            # 지금 보는 파일이 실행해도 되는 프로그램일 때만(허락 목록)
+            path = s.targets.get("__path__", (None, None))[1] if s.kind == "file" else None
+            if (path and self.files is not None and self.files.is_program(path)
+                    and self.run_guard(path)):
+                out = self.files.run(path, self.tick, self.rng)
+                if out is not None:
+                    self.history.append(s)
+                    self.screen = Screen("output", s.title, split_words(out), (), source=f"run:{path}", text=out)
+                    effect = "new"
+        # wait: 아무것도 안 바뀜
+        if len(self.history) > 50:
+            self.history = self.history[-50:]
+        self.last_effect = effect
+        self.tick += 1
+        if self.screen.kind in ("page", "answer", "file", "output") and effect in ("new", "more"):
+            self.last_read = {"title": self.screen.title, "kind": self.screen.kind,
+                              "words": self.screen.visible(), "text": self.screen.text,
+                              "source": self.screen.source,
+                              "first_chunk": self.screen.cursor == 0}
+        self.person_seen = (self.person.act(self.screen) if hasattr(self.person, "act") else [])
+        self.world_seen = self._maybe_move()
+        self.last_event = self.person.maybe_talk(self.screen)
+        self.friend_event = self.friend.step(self.screen) if getattr(self, "friend", None) is not None else None
+        heard = self.last_event.get("word") if self.last_event else None
+        return self.observation(), 0.0, heard, ("ko" if heard else None)
+
+    def observation(self):
+        tokens = [f"scr:{self.screen.kind}", f"chg:{self.last_effect}",
+                  "link:yes" if self._has_link() else "link:no",
+                  "who:spoke" if self.last_event else "who:quiet"]
+        if self.focus:
+            # 어떤 단어인지는 넣지 않는다(내용 기억은 엔진의 읽은 것·들은 것으로 따로 간다).
+            # 여기서 배우는 건 '컴퓨터가 어떻게 움직이나'. 마음에 둔 단어가 화면 제목과
+            # 같은지(찾던 걸 보고 있나)만 본다.
+            focus = self.focus.rsplit(".", 1)[0] if isinstance(self.focus, str) else self.focus
+            tokens.append("match:yes" if self.screen.title in (self.focus, focus) else "match:no")
+        return tuple(tokens)
+
+    # 저장/복원(내용 자체는 source에서 다시 만든다)
+    def snapshot(self):
+        return {"screen": self.screen.snapshot(),
+                "history": [h.snapshot() for h in self.history[-20:]],
+                "focus": self.focus, "last_effect": self.last_effect,
+                "waiting_for": getattr(self.person, "waiting_for", None),
+                "person_pending": getattr(self.person, "pending", None),
+                "person_help": dict(getattr(self.person, "help", None) or {}),
+                # 자리 비움·사람이 아는 파일 자리·옮겨진 파일(다시 켜도 그대로 — 틀린 믿음이 이어지게)
+                "person_away": int(getattr(self.person, "away", 0) or 0),
+                "person_beliefs": (dict(self.person.beliefs) if isinstance(getattr(self.person, "beliefs", None), dict)
+                                   else None),
+                "files_at": ({p.rsplit("/", 1)[1]: p.rsplit("/", 1)[0] for p in self.files.files if "/" in p}
+                             if self.files is not None and hasattr(self.files, "move") else None),
+                "friend": ({"here": self.friend.here, "learned": sorted(self.friend.learned),
+                            "asking": dict(self.friend.asking) if self.friend.asking else None}
+                           if getattr(self, "friend", None) is not None else None)}
+
+    def restore(self, d):
+        if not isinstance(d, dict):
+            return
+        try:
+            self.screen = Screen.restore(d["screen"])
+            self.history = [Screen.restore(h) for h in d.get("history", [])]
+            self.focus = d.get("focus")
+            self.last_effect = d.get("last_effect", "new")
+            if hasattr(self.person, "waiting_for"):
+                self.person.waiting_for = d.get("waiting_for")
+            if hasattr(self.person, "pending"):
+                self.person.pending = d.get("person_pending")
+            if hasattr(self.person, "help") and isinstance(d.get("person_help"), dict):
+                self.person.help = dict(d["person_help"])
+            if hasattr(self.person, "away"):
+                self.person.away = int(d.get("person_away") or 0)
+            if hasattr(self.person, "beliefs") and isinstance(d.get("person_beliefs"), dict):
+                self.person.beliefs = dict(d["person_beliefs"])
+            fr = d.get("friend")
+            if isinstance(fr, dict) and getattr(self, "friend", None) is not None:
+                self.friend.here = int(fr.get("here") or 0)
+                self.friend.learned = set(fr.get("learned") or [])
+                self.friend.asking = dict(fr["asking"]) if fr.get("asking") else None
+            if isinstance(d.get("files_at"), dict) and self.files is not None and hasattr(self.files, "move"):
+                now = {p.rsplit("/", 1)[1]: p for p in list(self.files.files) if "/" in p}
+                for name, folder in sorted(d["files_at"].items()):
+                    if name in now and now[name].rsplit("/", 1)[0] != folder:
+                        self.files.move(now[name], folder)
+        except Exception:
+            self.screen = self._home()
+            self.history = []
+
+
+def sim_entries_from_dictionary(levels=("초급", "중급"), pos=None, limit=3000):
+    """사전(국립국어원 한국어기초사전, CC BY-SA 2.0 KR)에서 페이지 재료를 가져온다.
+    이미 받아 둔 dict_cache가 있으면 그걸 쓰고, 없으면 dict_loader가 받는다(사용자 PC)."""
+    import dict_loader
+    words = dict_loader.load_words(levels=levels, pos_filter=pos, limit=limit, save=False)
+    return [w for w in words if w.get("definition")]
