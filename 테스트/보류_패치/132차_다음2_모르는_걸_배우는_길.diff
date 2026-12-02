@@ -1,0 +1,220 @@
+diff --git a/baby.py b/baby.py
+index e61e01a..36b5dac 100644
+--- a/baby.py
++++ b/baby.py
+@@ -1875,6 +1875,13 @@ class Baby:
+                 return
+         cur = getattr(self, "curiosity", None) or {}
+         read = getattr(self, "read_pages", {})
++        gaps = (getattr(self, "know_state", None) or {}).get("gaps") or {}
++        open_gaps = [w for w in gaps if w not in read and w not in probs]
++        if open_gaps and random.random() < self.GAP_SEEK_PROB:
++            w = max(reversed(open_gaps), key=lambda x: gaps[x].get("tick", 0))   # 가장 최근에 몰랐던 것부터
++            self.current_goal = {"word": w, "since": self.lived, "from": "self", "gap": True, "methods": {}}
++            self._clog(f"🔎 몰랐던 걸 알아내러 감: '{w}' (물었을 때 몰랐음)")
++            return
+         cands = [(n, w) for w, n in cur.items() if isinstance(n, (int, float)) and n >= SELF_GOAL_CURIOSITY
+                  and w not in read and w not in probs]
+         if cands and random.random() < SELF_GOAL_PROB:
+@@ -2370,6 +2377,7 @@ class Baby:
+                 self._learn_methods_from(text, title, tick)
+                 self._think_in_groups(title, text, tick)
+                 self.curiosity.pop(title, None)
++                self._close_gap(title)
+                 self.explored.add(title)
+                 if read["kind"] == "page":
+                     self._look_and_listen(title, tick)
+@@ -2829,11 +2837,14 @@ class Baby:
+         return {"say": reply, "source": where, "mind": mind}
+ 
+     def _say_answer(self, word, env, source):
+-        """물은 말에 대답한다(아는 느낌을 거쳐). 친구가 물었으면 친구에게."""
++        """물은 말에 대답한다(아는 느낌을 거쳐). 친구가 물었으면 친구에게. '몰라'라고 했으면 몰랐던 것으로 남겨
++        나중에 스스로 알아낸다."""
+         reply, where = self._answer_text(word)
+         reply, where, know = self._know_check(word, reply, where)
+         if know:
+             self.pending_utterance["know"] = know
++        if str(reply).strip(" ?") == "몰라":
++            self._note_gap(word, source)
+         if env is not None:
+             self._say(env, reply, to=source if source == "친구" else None)
+         return reply, where
+@@ -3345,6 +3356,29 @@ class Baby:
+         info["said"] = reply
+         return reply, where, info
+ 
++    GAP_SEEK_PROB = 0.1      # 물었을 때 몰랐던 게 남아 있으면, 할 일이 없을 때 이 확률로 알아내러 감(정해 둔 값)
++
++    def _note_gap(self, word, source):
++        """물었는데 몰랐다: 모르는 걸 안 것 — 나중에 할 일이 없을 때 스스로 찾아 읽어 알아낸다. 누가 물어서 모르는 걸
++        알게 되면 그게 더 궁금해진다(모르는 틈이 눈에 띄면 궁금해짐 — Loewenstein 1994)."""
++        if not word or word in (getattr(self, "read_pages", {}) or {}):
++            return
++        st = self._knows()
++        gaps = st.setdefault("gaps", {})
++        gaps[word] = {"tick": self.lived, "who": source}
++        st["gap_seen"] = st.get("gap_seen", 0) + 1
++
++    def _close_gap(self, word):
++        """몰랐던 걸 읽었다: 이제 안다(다음에 물으면 읽은 것으로 대답)."""
++        st = self._knows()
++        rec = (st.get("gaps") or {}).pop(word, None)
++        if rec is None:
++            return
++        st["gap_learned"] = st.get("gap_learned", 0) + 1
++        st["gap_log"] = (st.get("gap_log", []) + [{"말": word, "몰랐던 때": rec.get("tick"), "알게 된 때": self.lived,
++                                                     "물은 사람": rec.get("who")}])[-20:]
++        self._clog(f"💡 몰랐던 '{word}' — 읽어서 알게 됨({self.lived - rec.get('tick', self.lived)}걸음 뒤)")
++
+     def _know_log(self, word, kbin, p, what):
+         st = self._knows()
+         st["log"] = (st["log"] + [{"tick": self.lived, "말": word, "거리": kbin, "아는 느낌": round(p, 2),
+@@ -3382,6 +3416,9 @@ class Baby:
+     def _know_view(self):
+         st = self._knows()
+         return {"대답": st["answered"], "묻듯이 대답(잘 모름)": st["unsure"], "몰라(모른다고 함)": st["dunno"],
++                "물었을 때 몰랐던 것": st.get("gap_seen", 0),
++                "몰랐다가 스스로 읽어서 알게 됨": st.get("gap_learned", 0),
++                "아직 못 알아낸 것": len(st.get("gaps") or {}),
+                 "거리마다 맞았던 비율": {k: {"비율": round(a / (a + b), 2), "겪은 수": a + b - 4}
+                                        for k, (a, b) in st["bins"].items()},
+                 "최근": list(st["log"][-6:])}
+diff --git a/round132_tests/run_round132_gap.py b/round132_tests/run_round132_gap.py
+new file mode 100644
+index 0000000..8642f84
+--- /dev/null
++++ b/round132_tests/run_round132_gap.py
+@@ -0,0 +1,28 @@
++"""Run the round 132 learning what it did not know test in an isolated temporary folder (no network).
++
++Usage: python round132_tests/run_round132_gap.py
++"""
++from pathlib import Path
++import shutil
++import subprocess
++import sys
++import tempfile
++
++ROOT = Path(__file__).resolve().parents[1]
++TEST = Path(__file__).resolve().parent / "test_know_gap.py"
++
++def main():
++    with tempfile.TemporaryDirectory(prefix="baby-round132-gap-") as td:
++        d = Path(td)
++        for name in ("baby.py", "computer_world.py", "long_memory.py", "language_learning.py", "memory_vault.py", "method_learning.py", "concepts.py", "hypotheses.py", "screen_world.py", "web_source.py", "person_watch.py", "recall_practice.py", "learning_progress.py", "download_guard.py", "config.py"):
++            shutil.copy(ROOT / name, d / name)
++        shutil.copy(TEST, d / TEST.name)
++        r = subprocess.run([sys.executable, "-B", TEST.name], cwd=d, text=True,
++                           encoding="utf-8", errors="replace", stdout=subprocess.PIPE,
++                           stderr=subprocess.STDOUT, timeout=1200)
++        print(r.stdout)
++        print("exit", r.returncode)
++        return r.returncode
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/round132_tests/test_know_gap.py b/round132_tests/test_know_gap.py
+new file mode 100644
+index 0000000..12006ba
+--- /dev/null
++++ b/round132_tests/test_know_gap.py
+@@ -0,0 +1,98 @@
++"""모르는 걸 배우는 길 시험 — '몰라'라고 한 말은 몰랐던 것으로 남겨, 할 일이 없을 때 스스로 찾아 읽어 알아낸다.
++
++  근거: 모르는 틈이 눈에 띄면 그게 궁금해진다(정보 틈 — Loewenstein 1994). 누가 물어서 내가 모른다는 걸 알게 되면
++  그 말이 더 궁금해진다. 전에는 '몰라' 한 말(한 판에 30~40개)을 나중에 찾아본 게 0~1개였다.
++
++  1. 물었는데 '몰라'라고 하면 몰랐던 것으로 남김(누가 물었는지도). 읽은 말엔 '몰라'를 안 하니 안 남김.
++  2. 할 일이 없을 때 가장 최근에 몰랐던 것을 알아내러 감(스스로 정한 목표).
++  3. 엔진: 알아내러 가서 그 글을 읽으면 몰랐던 것에서 빠지고 '알게 됨'으로 셈, 다음에 물으면 읽은 것으로 대답.
++  4. 저장했다 다시 켜도 몰랐던 것·알게 된 수가 그대로, 아는 느낌 보기에 나옴.
++"""
++import pathlib
++import random
++import tempfile
++
++
++def check(name, ok):
++    print(("통과 " if ok else "실패 ") + name)
++    return bool(ok)
++
++
++def main():
++    results = []
++    import baby
++    with tempfile.TemporaryDirectory() as td:
++        baby.MEMORY_FILE = str(pathlib.Path(td) / "memory.json")
++        baby.set_setting("world", "computer")
++        random.seed(71)
++        bb = baby.Baby()
++        bb.live(3)
++        env = bb._active_world()
++        titles = [t for t in env.source.titles() if t not in bb.read_pages]
++        home = set(bb._in_view(env))
++        near = [t for t in titles if t in home] or titles
++        target, other = near[0], [t for t in titles if t != near[0]][0]
++
++        # 1. '몰라' → 몰랐던 것
++        bb.pending_utterance = {"frame": "_ 뭐 ~야", "word": other, "option": "answer", "tick": bb.lived,
++                                "text": f"{other} 뭐야?", "source": "친구"}
++        r1 = bb._say_answer(other, env, "친구")
++        bb.pending_utterance = {"frame": "_ ~이 뭐 ~야", "word": target, "option": "answer", "tick": bb.lived,
++                                "text": f"{target}이 뭐야?", "source": "simulation"}
++        r2 = bb._say_answer(target, env, "simulation")
++        gaps = dict(bb._knows().get("gaps") or {})
++        known = next(iter(bb.read_pages), None)
++        if known:
++            bb._say_answer(known, None, "simulation")
++        results.append(check(f"'몰라'라고 한 말은 몰랐던 것으로 남김 {[(w, g['who']) for w, g in gaps.items()]}"
++                             f" ({r1[0]}, {r2[0]}), 읽은 말은 안 남김",
++                             r1[0] == "몰라" and r2[0] == "몰라" and gaps.get(target, {}).get("who") == "simulation"
++                             and gaps.get(other, {}).get("who") == "친구"
++                             and (known is None or known not in bb._knows()["gaps"])))
++
++        # 2. 할 일이 없을 때 가장 최근에 몰랐던 것을 알아내러 감
++        bb.GAP_SEEK_PROB = 1.0
++        bb.current_goal = {}
++        bb.pending_utterance = {}
++        bb._pick_problem()
++        goal = dict(bb.current_goal or {})
++        results.append(check(f"할 일이 없을 때 가장 최근에 몰랐던 것을 알아내러 감: {goal.get('word')} "
++                             f"(스스로 정함 {goal.get('from')}, 몰랐던 것 {goal.get('gap')})",
++                             goal.get("word") == target and goal.get("from") == "self" and goal.get("gap") is True))
++
++        # 3. 엔진: 찾아 읽으면 알게 됨
++        bb._knows()["gaps"].pop(other, None)              # 이 시험에선 하나만
++        env.person.talk_rate = 0.0                        # 사람이 말을 걸지 않는 동안
++        if getattr(env, "friend", None) is not None:
++            env.friend.VISIT_RATE = 0.0
++        for _ in range(400):
++            bb.live(1)
++            if target in bb.read_pages:
++                break
++        st = bb._knows()
++        ans = bb._answer_text(target)
++        results.append(check(f"엔진: '{target}'을(를) 찾아 읽음({target in bb.read_pages}) → 몰랐던 것에서 빠짐"
++                             f"({target not in (st.get('gaps') or {})}), 알게 됨 {st.get('gap_learned', 0)}, "
++                             f"다음엔 '{ans[1]}'로 대답",
++                             target in bb.read_pages and target not in (st.get("gaps") or {})
++                             and st.get("gap_learned", 0) == 1 and ans[1].startswith("📖")))
++
++        # 4. 저장·보기
++        bb._note_gap("가상의말", "simulation")
++        bb.save()
++        bb._close_long_memory()
++        b2 = baby.Baby()
++        b2.load_recovering()
++        view = b2._know_view()
++        results.append(check(f"다시 켜도 그대로, 보기 {{물었을 때 몰랐던 것: {view.get('물었을 때 몰랐던 것')}, "
++                             f"알게 됨: {view.get('몰랐다가 스스로 읽어서 알게 됨')}, 아직: {view.get('아직 못 알아낸 것')}}}",
++                             "가상의말" in (b2._knows().get("gaps") or {})
++                             and view.get("몰랐다가 스스로 읽어서 알게 됨") == 1 and view.get("아직 못 알아낸 것") == 1
++                             and view.get("물었을 때 몰랐던 것", 0) >= 3))
++
++    print(f"{sum(results)}/{len(results)} 통과")
++    return 0 if all(results) else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
