@@ -2771,13 +2771,28 @@ class Baby:
         self._speech.observe_sounds(segs)
         env_ = env if env is not None else getattr(self, "_env", None)
         things = set(getattr(self, "read_pages", {}) or {}) | set(getattr(getattr(env_, "source", None), "vocab", ()) or ())
-        word = f.content_word(segs, self._known_words(), things)
+        g = self.current_goal or {}
+        pend_ = getattr(self, "pending_utterance", None) or {}
+        # 내 반응을 기다리는 그 사람이 또 말했다: 그 말이 들어 있으면 하던 이야기(그 말에 대한 말)로 듣고, 아니면 지금
+        # 같이 보고 있는 것의 이름을 먼저 본다 — 아이는 같이 하던 일에 비춰 어른이 무엇을 말하는지 가린다
+        # (Tomasello & Akhtar 1995). 전에는 '시계 검색해 봐'에서 '검색'을 할 말로 잡아 하던 일을 버렸다.
+        waiting = bool(pend_.get("word") and pend_.get("source") == source and source in self.PERSON_SOURCES)
+        if waiting and pend_["word"] in segs:
+            word = pend_["word"]
+        else:
+            word = None
+            if waiting:
+                view = self._in_view(env_)
+                stems = view | {n.rsplit(".", 1)[0] for n in view if n and "." in n}
+                shown = [s_ for s_ in segs if not s_.startswith("~") and s_ in stems]
+                if shown:
+                    word = f.content_word(shown, self._known_words(), things)
+            if word is None:
+                word = f.content_word(segs, self._known_words(), things)
         if word is None:
             return {"say": "…", "source": "못 알아들음", "mind": "말 조각이 없음"}
         frame = f.frame_of(segs, word)
         self._person_here(self.lived, [word])
-        g = self.current_goal or {}
-        pend_ = getattr(self, "pending_utterance", None) or {}
         # 하던 일을 시킨 그 사람이 한 말일 때만 그 일을 돕는 말로 듣는다(다른 사람의 말은 그 사람의 새 말)
         on_task = (g.get("from") in self.PERSON_SOURCES and g.get("word") and g.get("frame")
                    and g.get("from") == source
@@ -2789,6 +2804,9 @@ class Baby:
                 # 사람이 부탁한 걸 하는 중에 그 사람이 그 일이나 같이 보고 있는 것을 말했다:
                 # 하던 일을 돕는 말로 듣는다(하던 일은 그대로 — 같이 하는 일 중의 말은 그 일에 대한 말)
                 return self._hear_step(text, word, frame)
+        elif waiting and word == pend_["word"] and frame != pend_.get("frame"):
+            # 그냥 뒀거나 하던 일이 끊겼는데 그 사람이 같은 것을 다른 말로 또 했다: 앞 말에 대한 덧말
+            return self._hear_again(text, word, frame, source, env)
         old = getattr(self, "pending_utterance", None) or {}
         if old:
             f.update(old["frame"], old["option"], False, self.lived)   # 새 말이 오면 앞의 건 끝
@@ -2806,14 +2824,43 @@ class Baby:
             self.current_goal = {"word": word, "since": self.lived, "from": source, "frame": frame}
             reply, where = word, "찾아볼 것으로 받아들임"
         elif option == "answer":
-            reply, where = self._answer_text(word)
-            reply, where, know = self._know_check(word, reply, where)
-            if know:
-                self.pending_utterance["know"] = know
-            if env is not None:
-                self._say(env, reply, to=source if source == "친구" else None)
+            reply, where = self._say_answer(word, env, source)
         self._clog(f"🗣 '{text}' → {self._OPT_KO[option]}" + (f": {str(reply)[:30]}" if option == "answer" else ""))
         return {"say": reply, "source": where, "mind": mind}
+
+    def _say_answer(self, word, env, source):
+        """물은 말에 대답한다(아는 느낌을 거쳐). 친구가 물었으면 친구에게."""
+        reply, where = self._answer_text(word)
+        reply, where, know = self._know_check(word, reply, where)
+        if know:
+            self.pending_utterance["know"] = know
+        if env is not None:
+            self._say(env, reply, to=source if source == "친구" else None)
+        return reply, where
+
+    def _hear_again(self, text, word, frame, source, env):
+        """내 반응을 기다리는 사람이 같은 것을 다른 말로 또 했다(그냥 뒀거나 하던 일이 끊긴 뒤): 앞 말에 대한 덧말로 듣고,
+        다시 말해 준 말투로 무엇을 바라는지 다시 골라 본다. 찾으러 가면 덧말은 하던 일을 돕는 말로 — 무엇이 맞았는지는
+        앞 말(처음 부탁한 말투)로 배운다. 전에는 덧말마다 새 말로 들어서 앞 말을 '틀림'으로 끝내고 다시 골랐다."""
+        m, f = self._language()
+        pend = self.pending_utterance
+        option = f.choose(frame)
+        st = self._steps()
+        st["again"] = st.get("again", 0) + 1
+        if option == "find":
+            pend["option"] = "find"
+            if (self.current_goal or {}).get("word") not in (None, word):
+                self._finish_goal(False, "새 말로 바뀜")
+            self.current_goal = {"word": word, "since": self.lived, "from": source, "frame": pend["frame"]}
+            self._clog(f"🔁 '{text}' — 앞 말('{pend.get('text')}')에 대한 덧말 → 찾으러 감")
+            return self._hear_step(text, word, frame)
+        if option == "answer":
+            pend["option"] = "answer"
+            reply, where = self._say_answer(word, env, source)
+            self._clog(f"🔁 '{text}' — 앞 말에 대한 덧말 → 대답: {str(reply)[:30]}")
+            return {"say": reply, "source": where, "mind": f"앞 말('{pend.get('text')}')에 대한 덧말 → 대답"}
+        self._clog(f"🔁 '{text}' — 앞 말에 대한 덧말 → 그냥 둠")
+        return {"say": "…", "source": "그냥 들음(앞 말에 대한 덧말)", "mind": "앞 말에 대한 덧말"}
 
     # ───────────── 여러 길 연습(이것저것 해 보며 넘어지기) ─────────────
     VARY_PROB = 0.3          # 스스로 정한 일은 이 확률로 늘 하던 길 말고 다른 길로 해 본다
@@ -3932,7 +3979,9 @@ class Baby:
         tasks = st.get("tasks") or []
         half = len(tasks) // 2
         avg = lambda rows: round(sum(r[1] for r in rows) / len(rows), 2) if rows else None
-        return {"들은 도움말": st.get("heard", 0), "말투마다": best,
+        return {"들은 도움말": st.get("heard", 0), "찾다가 못 끝냄(찾기를 고른 건 맞음)": st.get("unfinished", 0),
+                "앞 말에 대한 덧말로 들음": st.get("again", 0),
+                "말투마다": best,
                 "부탁 하나에 들은 도움말(앞 절반 → 뒤 절반)": [avg(tasks[:half]), avg(tasks[half:])],
                 "최근": list(st["log"][-6:])}
 
@@ -4050,11 +4099,16 @@ class Baby:
             row["verdicts"] = row.get("verdicts", 0) + 1   # 내 대답에 맞다·아니다로 반응 — 알면서 떠보는 물음
         if pend:
             know = pend.get("know") or {}
+            unfinished = self._find_unfinished(pend, good)
             if (not good and pend["option"] == "answer" and know.get("bin") in self.KNOW_EMPTY
                     and know.get("said") != "몰라"):
                 # 알맹이 없이(그 말을 되풀이하거나 지어내서) 한 대답이 틀렸다: 몰라서 틀린 것이지 대답하기로 한 게
                 # 틀린 건 아님 — 이런 물음에 대답하는 게 맞는지는 배우지 않는다(아는 느낌에만 셈)
                 self._clog(f"🤔 '{pend.get('word')}' — 몰라서 틀림(대답하기로 한 게 틀린 건 아님)")
+            elif unfinished:
+                self._clog(f"⏳ '{pend.get('word')}' — 찾다가 못 끝냄(찾기를 고른 게 틀린 건 아님)")
+                st_ = self._steps()
+                st_["unfinished"] = st_.get("unfinished", 0) + 1
             else:
                 f.update(pend["frame"], pend["option"], good, self.lived)
             self._know_feedback(pend, good)
@@ -4067,7 +4121,8 @@ class Baby:
                     name = src.split(":", 1)[1].split("/")[-1]
                     tail = "." + name.rsplit(".", 1)[1] if "." in name else ""
                 f.learn_form(pend["frame"], tail)                 # 그때 누른 이름의 꼬리
-            elif not good and pend["option"] == "find" and env is not None and env.screen.kind in self.CONTENT_KINDS:
+            elif (not good and not unfinished and pend["option"] == "find" and env is not None
+                  and env.screen.kind in self.CONTENT_KINDS):
                 f.learn_not_target(pend["frame"], env.screen.kind)   # 이 화면을 보여 줬는데 아니라고 했다
             self._clog(("😊 " if good else "😕 ") + f"'{text}' — '{pend['text']}'에 {self._OPT_KO[pend['option']]} 한 게 "
                        + ("맞았다" if good else "아니었다"))
@@ -4078,6 +4133,21 @@ class Baby:
             if pend["option"] == "find" and g.get("frame") == pend["frame"] and g.get("word") == pend["word"]:
                 self._finish_goal(good, "사람 반응")
             self.pending_utterance = {}
+
+    FIND_SLOW = 10           # 부탁받고 이만큼 넘게 찾던 중에 '아니'를 들으면, 그동안 말하지 않았다면 못 끝낸 것으로 봄
+
+    def _find_unfinished(self, pend, good):
+        """찾아 달라는 말에 찾으러 갔는데 오래 걸려 사람이 그만뒀다: 찾기를 고른 게 틀린 게 아니라 아직 못 끝낸 것.
+        그 말투에 찾기가 맞다는 걸 이미 여러 번 겪었을 때만 이렇게 본다(아니면 정말 다른 걸 바랐을 수 있음) —
+        더 모르는 쪽(찾아가는 솜씨)을 탓한다. 그 사이 내가 말을 했으면 말한 게 탓일 수 있어 그대로 셈."""
+        if good or pend.get("option") != "find" or "tick" not in pend:
+            return False
+        if self.lived - pend["tick"] < self.FIND_SLOW:
+            return False
+        if (getattr(self, "_spoke_tick", None) or -1) >= pend["tick"]:
+            return False
+        g, b = self._language()[1].evidence(pend["frame"], "find")
+        return g >= 3 and g >= 0.6 * (g + b)
 
     def feedback(self, good, text=""):
         """사람이 누른 👍/👎: 방금 들은 말에 대해 해 본 것이 맞았는지(타고난 신호처럼).

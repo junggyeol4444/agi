@@ -107,6 +107,8 @@ class Morphology:
 
 
 class FrameLearner:
+    WIN_STAY = True          # 이긴 건 또 함(끄면 늘 겪은 만큼 골라 봄 — 견주기용)
+
     def __init__(self, rng=None):
         self.rng = rng or random.Random()
         # 틀 -> 선택 -> [성공+1, 실패+1]. '그냥 듣기'는 결과를 알 수 없어 처음부터 조금 낮게:
@@ -119,6 +121,7 @@ class FrameLearner:
         self.ask_values = defaultdict(lambda: [1.0, 1.0])   # 내가 물을 때 쓴 틀 -> [대답 옴+1, 못 알아들음+1]
         self.forms = defaultdict(Counter)   # 틀 -> 좋은 반응을 받았을 때 누른 이름의 꼬리(''·'.txt'·'.exe' 등)
         self.not_targets = defaultdict(Counter)   # 틀 -> 보여 줬는데 '아니'였던 화면 종류
+        self.last = {}                      # 틀 -> [선택, 맞았나]: 그 말투에서 마지막으로 해 보고 겪은 것
 
     # 내용어: 사람 말에서 드물게 나오는 조각(자주 나오는 건 '찾아줘' 같은 기능 조각)
     def content_word(self, segs, known, things=None):
@@ -161,6 +164,12 @@ class FrameLearner:
                 for o in OPTIONS}
 
     def choose(self, frame, allowed=OPTIONS):
+        """그 말투에서 마지막으로 한 게 맞았으면 또 그걸 하고(이긴 건 또 함), 틀렸거나 처음 듣는 말투면 겪은 만큼 골라 본다
+        (해 보면서 배우기). 아이도 맞았던 생각은 그대로 두고 틀렸을 때만 다른 걸 골라 본다(win-stay, lose-sample —
+        Bonawitz 외 2014). 전에는 '찾아 줘'에 찾기가 여러 번 맞았어도, 해 본 적 없는 '말로 대답'을 가끔 골라 봤다."""
+        last = self.last.get(frame) if self.WIN_STAY else None
+        if last and last[1] and last[0] in allowed:
+            return last[0]
         c = self._counts(frame)
         samples = {o: self.rng.betavariate(max(1e-3, c[o][0]), max(1e-3, c[o][1])) for o in allowed}
         return max(samples, key=samples.get)
@@ -181,6 +190,7 @@ class FrameLearner:
             return
         v = self.values[frame]
         v[option][0 if success else 1] += 1.0
+        self.last[frame] = [option, bool(success)]
         b = self._backoff(frame)
         if b is not None:
             self.values[b][option][0 if success else 1] += 1.0
@@ -283,7 +293,8 @@ class FrameLearner:
                 "ask_values": dict(self.ask_values),
                 "targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.targets.items()},
                 "forms": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.forms.items()},
-                "not_targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.not_targets.items()}}
+                "not_targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.not_targets.items()},
+                "last": {k: list(v) for k, v in self.last.items() if isinstance(k, str)}}
 
     def restore(self, d):
         if not isinstance(d, dict):
@@ -306,6 +317,13 @@ class FrameLearner:
         for k, v in d.get("not_targets", {}).items():
             key = tuple(k.split("\x00")) if "\x00" in k else k
             self.not_targets[key] = Counter(v)
+        if "last" in d:
+            self.last = {k: list(v) for k, v in d["last"].items()}
+        else:                                # 예전 기억: 겪은 기록에서 말투마다 마지막 것을 찾음
+            self.last = {}
+            for h in self.history:
+                if len(h) >= 4 and isinstance(h[1], str) and h[3] is not None:
+                    self.last[h[1]] = [h[2], bool(h[3])]
 
 
 def _has_batchim(word):

@@ -22,6 +22,7 @@ INNER = r'''
 import json, random, sys, pathlib
 from collections import Counter
 import baby, computer_world as cw
+import language_learning as ll_
 try:
     import memory_vault                                   # 재는 동안 시계로 하는 기억 잠금은 끔(걸음마다 같게)
     memory_vault.SEAL_INTERVAL = 10 ** 9
@@ -31,13 +32,13 @@ seed, steps = int(sys.argv[1]), int(sys.argv[2])
 import os as _os
 # 견주기용(같은 세상에서 한 가지만 끄거나 바꿔서 잴 때): MEASURE_OFF=아기의 일 이름(쉼표로) → 그 일은 안 함,
 # MEASURE_DICT=1 → 사전 세상(받아 둔 국립국어원 기초사전 3000개, dict_cache)에서 잼(없으면 내장 글 24개).
-# MEASURE_SET=클래스.값=숫자(;로) → 세상(또는 Baby) 값을 바꿈. 예) MEASURE_OFF=_watch_seeking  MEASURE_SET=SimPerson.SEEK_RATE=0
+# MEASURE_SET=클래스.값=숫자(;로) → 세상(또는 Baby·FrameLearner 등 말 배우기) 값을 바꿈. 예) MEASURE_OFF=_watch_seeking  MEASURE_SET=SimPerson.SEEK_RATE=0
 for _name in filter(None, (_os.environ.get("MEASURE_OFF") or "").split(",")):
     setattr(baby.Baby, _name.strip(), lambda self, *a, **k: None)
 for _kv in filter(None, (_os.environ.get("MEASURE_SET") or "").split(";")):
     _k, _v = _kv.split("=", 1)
     _cls, _attr = _k.strip().split(".")
-    setattr(getattr(baby if _cls == "Baby" else cw, _cls), _attr, float(_v))
+    setattr(getattr(baby if _cls == "Baby" else (ll_ if hasattr(ll_, _cls) else cw), _cls), _attr, float(_v))
 baby.MEMORY_FILE = str(pathlib.Path("memory.json").resolve())
 baby.set_setting("world", "computer")
 random.seed(seed)
@@ -95,6 +96,14 @@ if _tp:                                                   # 켰을 때만 엿봄
                     "since": g.get("since"), "found": bool(found), "how": how})
         return _orig_fg(self, found, how)
     baby.Baby._finish_goal = _fg
+    _orig_cs = cw.ComputerWorld.step
+    def _cs(self, action, prev_sit=None, years=None, query=None):
+        r = _orig_cs(self, action, prev_sit, years, query)
+        scr = self.screen
+        _TR.append({"k": "act", "t": _now(), "a": action, "q": query, "kind": getattr(scr, "kind", None),
+                    "title": getattr(scr, "title", None)})
+        return r
+    cw.ComputerWorld.step = _cs
 import time as _time
 b = baby.Baby()
 _t0 = _time.time()
