@@ -716,6 +716,7 @@ class Baby:
         self.help_state={}        # 먼저 돕기: 사람이 헤매는 걸 보고 알려 준 일, 그때 좋아했나(겪은 것)
         self.mind_state={}        # 남의 마음: 사람이 무엇을 봤나(자리에 있었나), 옮겨진 걸 아는지, 말해 주면 쓸모 있었나
         self.know_state={}        # 아는 느낌: 대답할 거리(어디서 알았나·또렷한가)마다 대답이 맞았던 비율(겪은 것)
+        self.people_state={}      # 사람마다 아는 것: 누가 무엇을(어느 무리를) 알고 몰랐나, 누가 무엇을 물었나, 누구에게 알려 줬나
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
@@ -2375,12 +2376,17 @@ class Baby:
             self.open_questions[ans.get("word") or read["title"]] = {
                 "asked": ans.get("asked"), "frame": getattr(self, "_asked_frame", None), "tick": tick}
             self._clog(f"❓ '{ans.get('asked')}' 물어봄 — 사람 대답 기다림")
+        elif (read and read["kind"] == "answer" and read.get("first_chunk") and getattr(env, "last_answer", None)
+              and env.last_answer.get("nobody")):
+            self._clog(f"🙊 '{env.last_answer.get('word')}' 물었는데 아무도 없어 대답이 없음")
         elif read and read["kind"] == "answer" and read.get("first_chunk") and getattr(env, "last_answer", None):
             # '뒤로'로 예전 대답 화면에 돌아간 건 새로 들은 게 아니다
             ans = env.last_answer
             word = ans.get("word") or read["title"]
             self._person_here(tick, [word])                 # 물었더니 사람이 대답했다(사람이 곁에 있음)
-            rec = {"text": ans.get("text"), "tick": tick, "from": getattr(env.person, "kind", None)}
+            rec = {"text": ans.get("text"), "tick": tick, "from": ans.get("who") or getattr(env.person, "kind", None)}
+            if ans.get("understood") is not False:
+                self._note_knows(rec["from"], word, rec["text"] not in (None, "몰라", "응?", "…"))
             page = self.read_pages.get(word)
             if page and rec["text"] not in (None, "몰라"):
                 rec["matches_reading"] = (rec["text"] == page.get("text"))
@@ -2443,6 +2449,10 @@ class Baby:
         self._map_note(env, action)
         self._watch_seeking(env, tick)
         self._mind_step(env, tick)
+        fev = getattr(env, "friend_event", None)
+        if fev:
+            self._friend_heard(fev, env, tick)
+        self._people_step(env, tick)
         self._plan_check(action)
         run = getattr(self, "_chunk_run", None)
         if run and (env.last_event or {}).get("type") == "utter":
@@ -2670,6 +2680,7 @@ class Baby:
                 "먼저 돕기": self._help_view(),
                 "남의 마음": self._mind_view(),
                 "아는 느낌": self._know_view(),
+                "사람마다 아는 것": self._people_view(),
                 "잠": {"잔 횟수": (getattr(self, "sleep_state", None) or {}).get("count", 0),
                        "최근 잠": list((getattr(self, "sleep_state", None) or {}).get("log", [])[-5:])},
                 "최근 한 일": list(self.computer_log[-15:]),
@@ -2781,7 +2792,7 @@ class Baby:
             if know:
                 self.pending_utterance["know"] = know
             if env is not None:
-                self._say(env, reply)
+                self._say(env, reply, to=source if source == "친구" else None)
         self._clog(f"🗣 '{text}' → {self._OPT_KO[option]}" + (f": {str(reply)[:30]}" if option == "answer" else ""))
         return {"say": reply, "source": where, "mind": mind}
 
@@ -3052,6 +3063,165 @@ class Baby:
                                      "사람이 못 봤을 때": rate(st["stats"]["unseen"])},
                 "최근": list(st["log"][-6:])}
 
+    # ───────────── 사람마다 아는 것 ─────────────
+    PEOPLE_ASK_MIN = 0.3     # 그 사람이 알 것 같은 정도가 이만큼도 안 되면 묻지 않고 직접 찾음
+
+    def _people(self):
+        st = getattr(self, "people_state", None)
+        if not isinstance(st, dict) or "who" not in st:
+            st = self.people_state = {"who": {}, "here": {}, "asked_by": {}, "told": {}, "log": [],
+                                      "asked_to": {}, "redirected": 0, "self_search": 0, "informed": 0}
+        return st
+
+    def _people_row(self, who):
+        return self._people()["who"].setdefault(str(who), {"words": {}, "groups": {}, "all": [0, 0],
+                                                           "verdicts": 0, "genuine": 0})
+
+    def _group_id(self, word):
+        try:
+            gid, _g = self._concepts().group_of(word)
+            return gid
+        except Exception:
+            return None
+
+    def _note_knows(self, who, word, knew):
+        """물었더니 그 사람이 알았다/몰랐다 — 그 말, 그 말이 든 무리(내가 묶은 것), 그 사람 전체로 셈."""
+        if not who or not word:
+            return
+        row = self._people_row(who)
+        i = 0 if knew else 1
+        row["words"].setdefault(word, [0, 0])[i] += 1
+        row["all"][i] += 1
+        gid = self._group_id(word)
+        if gid is not None:
+            row["groups"].setdefault(str(gid), [0, 0])[i] += 1
+        st = self._people()
+        st["log"] = (st["log"] + [{"tick": self.lived, "누가": who, "말": word, "알았나": bool(knew)}])[-30:]
+
+    def _knows_p(self, who, word):
+        """그 사람이 그 말을 알 것 같은 정도(겪은 것으로): 알려 준 건 앎, 정말 몰라서 묻는 사람이 물었던 건 모름,
+        그 말을 물어본 적 있으면 그때 대답, 아니면 그 말이 든 무리, 아니면 그 사람 전체."""
+        st = self._people()
+        row = self._people_row(who)
+        if word in (st["told"].get(who) or {}):
+            return 0.9
+        if word in (st["asked_by"].get(who) or {}) and row.get("genuine", 0) > row.get("verdicts", 0):
+            return 0.1
+        rec = row["words"].get(word)
+        if rec and sum(rec) > 0:
+            return (rec[0] + 0.5) / (sum(rec) + 1)          # 그 말을 물어본 적 있으면 그때 대답이 가장 큼('몰라' 한 번이면 다시 안 물음)
+        rec = row["groups"].get(str(self._group_id(word)))
+        if rec and sum(rec) > 0:
+            return (rec[0] + 1) / (sum(rec) + 2)
+        a, b = row["all"]
+        return (a + 1) / (a + b + 2)
+
+    def _main_kind(self, env):
+        return getattr(getattr(env, "person", None), "kind", None)
+
+    def _ask_who(self, w, action):
+        """물으려 할 때: 지금 곁에 있는 사람 중 그 말을 알 것 같은 사람에게. 아무도 없거나 다 모를 것 같으면 직접 찾는다
+        (아이도 누가 무엇을 잘 아는지 가려 묻는다 — Koenig & Harris 2005, Lutz & Keil 2002)."""
+        word = getattr(w, "focus", None)
+        if action != "ask" or not word:
+            return action
+        st = self._people()
+        main = self._main_kind(w)
+        cands = []
+        if self._mind()["present"]:
+            cands.append(main)
+        if st["here"].get("친구"):
+            cands.append("친구")
+        if not cands:
+            st["self_search"] += 1
+            self._clog(f"🔎 '{word}' — 물을 사람이 없어 직접 찾음")
+            return "search"
+        ps = {who: self._knows_p(who, word) for who in cands}
+        best = max(cands, key=lambda c: (ps[c], c == main))
+        if ps[best] < self.PEOPLE_ASK_MIN:
+            st["self_search"] += 1
+            self._clog(f"🔎 '{word}' — 곁에 있는 사람이 모를 것 같아 직접 찾음({', '.join(f'{c} {ps[c]:.0%}' for c in cands)})")
+            return "search"
+        if best != main:
+            st["redirected"] += 1
+            self._clog(f"🙋 '{word}' — {best}에게 물음({', '.join(f'{c} {ps[c]:.0%}' for c in cands)})")
+        w.ask_to = "친구" if best == "친구" else None
+        st["asked_to"][str(best)] = st["asked_to"].get(str(best), 0) + 1
+        return action
+
+    def _friend_heard(self, ev, env, tick):
+        """친구가 한 일: 오고 감, 물음(정말 몰라서 묻나는 대답한 뒤 반응으로 앎), 알게 됨·몰라서 그만둠."""
+        st = self._people()
+        what = ev.get("what")
+        if what == "came":
+            st["here"]["친구"] = True
+            self._clog("👋 친구가 왔다")
+        elif what == "left":
+            st["here"]["친구"] = False
+            self._clog("👋 친구가 갔다")
+        elif ev.get("type") == "utter":
+            # 친구의 물음은 친구에게 대답할 일 — 엄마(늘 곁에 있는 사람)가 시킨 일과 그 반응을 기다리는 건 그대로 둔다
+            st["here"]["친구"] = True
+            mom_pend = getattr(self, "pending_utterance", None) or {}
+            mom_goal = getattr(self, "current_goal", None) or {}
+            busy = mom_goal.get("from") in self.PERSON_SOURCES and mom_goal.get("word")
+            self.pending_utterance = {}
+            if busy:
+                self.current_goal = None
+            self._hear_utterance(ev.get("text") or "", "친구", env)
+            fp = getattr(self, "pending_utterance", None) or {}
+            st["_friend_pend"] = dict(fp) if fp.get("source") == "친구" else None
+            self.pending_utterance = mom_pend
+            if busy:
+                if (self.current_goal or {}).get("from") == "친구":
+                    self._clog("🙏 엄마가 시킨 일을 하는 중이라 친구가 물은 걸 찾으러 가지는 않음")
+                self.current_goal = mom_goal
+            if fp.get("source") == "친구" and fp.get("word"):
+                st["asked_by"].setdefault("친구", {})[fp["word"]] = tick
+        elif what in ("learned", "dunno", "gaveup"):
+            word = ev.get("word")
+            row = self._people_row("친구")
+            fp = st.pop("_friend_pend", None) or {}
+            if fp.get("frame") and what != "gaveup":
+                self._language()[1].update(fp["frame"], fp["option"], True, self.lived)   # 대답하길 바랐고 대답함
+            if what == "learned":
+                row["genuine"] = row.get("genuine", 0) + 1   # 내 말을 듣고 알게 됐다 — 정말 몰라서 물었던 것
+                st["told"].setdefault("친구", {})[word] = tick
+                if st.pop("_informing", None) == word:
+                    st["informed"] += 1
+                self._feel(self.EMO_TONE, "알려 줘서 고마워함")
+            self._clog(f"👂 친구: {ev.get('text')}")
+
+    def _people_step(self, env, tick):
+        """친구가 정말 몰라서 물었는데 그땐 몰랐던 걸 이제 알면(읽었으면), 친구가 와 있을 때 알려 준다."""
+        st = self._people()
+        if not st["here"].get("친구") or getattr(self, "_spoke_tick", None) == self.lived:
+            return
+        row = self._people_row("친구")
+        if row.get("genuine", 0) <= row.get("verdicts", 0) or st.get("_informing"):
+            return
+        told = st["told"].get("친구") or {}
+        for word in sorted(st["asked_by"].get("친구") or {}, key=lambda x: -st["asked_by"]["친구"][x]):
+            page = self.read_pages.get(word)
+            if word in told or not page or not page.get("text"):
+                continue
+            st["_informing"] = word
+            self._say(env, f"{word} {page['text']}", to="친구")
+            self._clog(f"🗣 친구가 물었던 '{word}' — 이제 알아서 알려 줌")
+            return
+
+    def _people_view(self):
+        st = self._people()
+        out = {}
+        for who, row in st["who"].items():
+            a, b = row["all"]
+            out[who] = {"물어봄": a + b, "알았음": a, "몰랐음": b,
+                        "그 사람의 물음": ("정말 몰라서 묻는 편" if row.get("genuine", 0) > row.get("verdicts", 0)
+                                     else "알면서 떠보는 편" if row.get("verdicts", 0) else "아직 모름"),
+                        "잘 아는 무리": sorted((g for g, r in row["groups"].items() if r[0] > r[1]), key=str)[:6]}
+        return {"사람": out, "누구에게 물었나": dict(st["asked_to"]), "아는 사람에게 돌려 물음": st["redirected"],
+                "아무도 모를 것 같아 직접 찾음": st["self_search"], "나중에 알려 줌": st["informed"]}
+
     # ───────────── 아는 느낌(내가 아는지 모르는지 알기) ─────────────
     KNOW_SURE = 0.6          # 아는 느낌이 이만큼 넘으면 그냥 대답
     KNOW_DUNNO = 0.4         # 이만큼 안 되면 '몰라'(그 사이면 묻듯이 대답하고 다시 알아보러 감)
@@ -3160,10 +3330,13 @@ class Baby:
                                     "ignored": 0, "log": []}
         return st
 
-    def _say(self, env, text):
-        """사람에게 말한다(한 걸음에 한 마디 — 같은 걸음에 또 말하면 앞의 말은 사람이 못 듣는다)."""
+    def _say(self, env, text, to=None):
+        """사람에게 말한다(한 걸음에 한 마디 — 같은 걸음에 또 말하면 앞의 말은 사람이 못 듣는다). to: 친구에게."""
         if hasattr(env, "agent_say"):
-            env.agent_say(text)
+            if to == "친구":
+                env.agent_say(text, to)
+            else:
+                env.agent_say(text)
         self._spoke_tick = self.lived
 
     @staticmethod
@@ -3853,6 +4026,9 @@ class Baby:
         segs = m.segments(text)
         f.learn_tone(segs, good)
         pend = getattr(self, "pending_utterance", None) or {}
+        if pend and pend.get("option") == "answer" and pend.get("source") != "친구":
+            row = self._people_row(pend.get("source"))
+            row["verdicts"] = row.get("verdicts", 0) + 1   # 내 대답에 맞다·아니다로 반응 — 알면서 떠보는 물음
         if pend:
             know = pend.get("know") or {}
             if (not good and pend["option"] == "answer" and know.get("bin") in self.KNOW_EMPTY
@@ -4008,6 +4184,10 @@ class Baby:
                 planned_steps, plan_origin = [], "unplanned"
             if computer and sg.get("word") and not stepping:
                 self._chunk_start(sg, action, avoid_)
+            if computer and action == "ask" and not getattr(self, "_why_asking", None):
+                asked_ = self._ask_who(w, action)              # 누구에게 물을까(그 사람이 알 것 같나)
+                if asked_ != action:                           # 묻지 않고 직접 찾기로: 세운 계획은 버림
+                    action, planned_steps, plan_origin = asked_, [], "unplanned"
             forecast = self.experience_forecasts()[action]
         finally:
             self._frozen_choice = None
@@ -6116,7 +6296,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "milestone_state", "plan_state", "chunk_state", "help_state", "mind_state", "know_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "milestone_state", "plan_state", "chunk_state", "help_state", "mind_state", "know_state", "people_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):

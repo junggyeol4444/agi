@@ -22,6 +22,7 @@
 """
 import random
 import re
+import zlib
 
 ACTIONS = ["read", "follow", "back", "search", "ask", "wait", "run", "home"]
 CHUNK = 4            # 한 번에 보이는 단어 수
@@ -800,6 +801,113 @@ class RealPerson:
 
 
 # ───────────────────────── 세상 ─────────────────────────
+FRIEND_TOPICS = ("식생활", "삶", "의생활", "주생활", "자연", "동식물", "문화")   # 친구가 아는 사전 갈래(정해 둔 것)
+
+
+class SimFriend:
+    """가끔 놀러 오는 다른 사람(친구) — 시뮬 사람과 아는 게 다르다. 사전 갈래 몇 개(먹고 입고 사는 것·자연·동식물·문화)만
+    알고, 갈래가 없는 말은 반쯤만 앎. 아기가 물으면 아는 건 알려 주고 모르는 건 '몰라'. 아기 화면에 보이는 것 중 모르는
+    걸 정말 몰라서 묻기도 함('X 뭐야?') — 대답을 들으면 알게 되어 고마워함(몰라서 맞다·틀리다 하지 않음).
+    아기가 나중에 '무엇 + 뜻'을 말해 주면 그것도 알게 되어 고마워함.
+    (사람 쪽 사정 — 아기는 누가 무엇을 아는지 모르고, 물어보고 들어 보며 배운다)"""
+    kind = "친구"
+    VISIT_RATE = 0.01        # 없을 때 걸음마다 놀러 올 가능성
+    VISIT_STEPS = 20         # 한 번 오면 머무는 걸음
+    ASK_RATE = 0.15          # 와 있을 때 걸음마다 아기에게 물을 가능성
+    ASK_PATIENCE = 4         # 대답을 기다리는 걸음
+
+    def __init__(self, source, rng):
+        self.source = source
+        self._rng = random.Random(hash(rng.getstate()) ^ 0x5151)   # 친구만 쓰는 주사위(세상 주사위를 안 건드림)
+        self.here = 0
+        self.asking = None
+        self._heard = None
+        self.learned = set()
+        self.log = []
+
+    def knows(self, word):
+        if not word:
+            return False
+        if word in self.learned:
+            return True
+        info = (getattr(self.source, "entries", None) or {}).get(word)
+        if info is None:
+            return False
+        cat = (info.get("category") or "").split(">")[0].strip()
+        if cat:
+            return cat in FRIEND_TOPICS
+        return zlib.crc32(word.encode("utf-8")) % 2 == 0
+
+    def answer(self, word):
+        page = self.source.page(word) if self.knows(word) else None
+        if page:
+            return {"type": "answer", "word": word, "text": page["text"], "truth": True, "who": self.kind}
+        return {"type": "answer", "word": word, "text": "몰라", "truth": None, "who": self.kind}
+
+    def understands(self, text, word):
+        if not word or word not in (text or ""):
+            return False
+        return any(q in text for q in ("뭐야", "뭐", "알아", "말해", "왜", "?"))
+
+    def answer_to(self, text, word):
+        return self.answer(word)
+
+    def hear(self, text):
+        self._heard = text
+
+    def _learn(self, word, how):
+        self.learned.add(word)
+        self.log = (self.log + [[word, how]])[-200:]
+
+    def step(self, screen):
+        """한 걸음: 오고 가기, 물은 것의 대답 듣기, 새로 묻기. 아기에게 보이는 일(dict) 또는 None."""
+        said, self._heard = self._heard, None
+        if self.here <= 0:
+            if self.VISIT_RATE > 0 and self._rng.random() < self.VISIT_RATE:
+                self.here = self.VISIT_STEPS
+                return {"type": "friend", "what": "came", "text": "안녕, 나 놀러 왔어"}
+            return None
+        self.here -= 1
+        if self.here == 0:
+            self.asking = None
+            return {"type": "friend", "what": "left", "text": "나 갈게, 안녕"}
+        a = self.asking
+        if a is not None:
+            word = a["word"]
+            shown = getattr(screen, "kind", None) == "page" and getattr(screen, "title", None) == word
+            content = said is not None and said.strip(" ?") not in ("", "몰라", word, "…", "응?")
+            if content or shown:
+                self.asking = None
+                self._learn(word, "물어서")
+                return {"type": "friend", "what": "learned", "word": word, "text": "아 그렇구나, 고마워"}
+            if said is not None and said.strip(" ?") == "몰라":
+                self.asking = None
+                return {"type": "friend", "what": "dunno", "word": word, "text": "그렇구나, 너도 모르는구나"}
+            a["age"] += 1
+            if a["age"] > self.ASK_PATIENCE:
+                self.asking = None
+                return {"type": "friend", "what": "gaveup", "word": word, "text": "모르나 보네"}
+            return None
+        if said:
+            parts = split_words(said)
+            head = parts[0] if parts else ""
+            if (head and len(parts) >= 3 and head in (getattr(self.source, "entries", None) or {})
+                    and not self.knows(head)):
+                self._learn(head, "알려 줘서")                # 묻지 않았는데 아기가 알려 줌
+                return {"type": "friend", "what": "learned", "word": head, "text": "아 그거였구나, 고마워"}
+        if self.ASK_RATE > 0 and self._rng.random() < self.ASK_RATE:
+            names = []
+            for t in (screen.visible() if hasattr(screen, "visible") else []):
+                n = screen.resolve(t) if hasattr(screen, "resolve") else t
+                if n and n in (getattr(self.source, "entries", None) or {}) and not self.knows(n) and n not in names:
+                    names.append(n)
+            if names:
+                word = self._rng.choice(sorted(names))
+                self.asking = {"word": word, "age": 0}
+                return {"type": "utter", "who": self.kind, "text": f"{word} 뭐야?"}
+        return None
+
+
 class ComputerWorld:
     """행동 하나 → 관측 토큰 묶음. 엔진(live_one)이 부르는 형식."""
     legacy_reward_enabled = False
@@ -816,6 +924,10 @@ class ComputerWorld:
         self.person = person if person is not None else SimPerson(source, self.rng)
         if hasattr(self.person, "files") and self.person.files is None:
             self.person.files = files
+        # 시뮬 세상엔 가끔 놀러 오는 친구도 있다(아는 게 다른 사람). 진짜 PC엔 없음
+        self.friend = SimFriend(source, self.rng) if isinstance(self.person, SimPerson) else None
+        self.friend_event = None
+        self.ask_to = None                    # 아기가 이번에 누구에게 묻나(없으면 늘 곁에 있는 사람)
         self.history = []
         self.screen = self._home()
         self.focus = None
@@ -896,10 +1008,13 @@ class ComputerWorld:
             return Screen("error", title, [title], (), source=None)
         return Screen("page", title, p["words"], p["links"], source=p["source"], text=p["text"])
 
-    def agent_say(self, text):
-        """아기가 사람에게 말한다(사람은 다음 걸음에 반응)."""
+    def agent_say(self, text, to=None):
+        """아기가 사람에게 말한다(사람은 다음 걸음에 반응). to='친구'면 친구에게."""
         self.last_said = text
-        if hasattr(self.person, "hear"):
+        friend = getattr(self, "friend", None)
+        if to == "친구" and friend is not None and friend.here > 0:
+            friend.hear(text)
+        elif hasattr(self.person, "hear"):
             self.person.hear(text)
 
     def action_state(self):
@@ -980,15 +1095,25 @@ class ComputerWorld:
                 # 아기가 말로 묻는다(ask_text). 사람은 알아들을 때만 대답한다.
                 said_q = self.ask_text or target
                 self.ask_text = None
-                if hasattr(self.person, "understands") and not self.person.understands(said_q, target):
+                friend = getattr(self, "friend", None)
+                to_friend = self.ask_to == "친구" and friend is not None and friend.here > 0
+                self.ask_to = None
+                who = friend if to_friend else self.person
+                if not to_friend and getattr(self.person, "away", 0) > 0:
+                    # 자리에 없는 사람은 대답 못 함
+                    ans = {"type": "answer", "word": target, "text": "…", "truth": None, "understood": False,
+                           "nobody": True}
+                elif hasattr(who, "understands") and not who.understands(said_q, target):
                     ans = {"type": "answer", "word": target, "text": "응?", "truth": None, "understood": False}
-                elif hasattr(self.person, "answer_to"):
-                    ans = self.person.answer_to(said_q, target)    # 아기가 한 말 그대로에 대답('왜'면 까닭)
+                elif hasattr(who, "answer_to"):
+                    ans = who.answer_to(said_q, target)          # 아기가 한 말 그대로에 대답('왜'면 까닭)
+                    ans = dict(ans, understood=True) if to_friend else ans
                 else:
-                    ans = self.person.answer(target)
+                    ans = who.answer(target)
                     ans = dict(ans, understood=None if ans.get("waiting") else True)
                 ans["asked"] = said_q
-                if hasattr(self.person, "recast"):
+                ans.setdefault("who", getattr(who, "kind", None))
+                if not to_friend and hasattr(self.person, "recast"):
                     ans["recast"] = self.person.recast(said_q, target)
                 self.history.append(s)
                 vocab = getattr(self.source, "vocab", set())
@@ -1022,6 +1147,7 @@ class ComputerWorld:
         self.person_seen = (self.person.act(self.screen) if hasattr(self.person, "act") else [])
         self.world_seen = self._maybe_move()
         self.last_event = self.person.maybe_talk(self.screen)
+        self.friend_event = self.friend.step(self.screen) if getattr(self, "friend", None) is not None else None
         heard = self.last_event.get("word") if self.last_event else None
         return self.observation(), 0.0, heard, ("ko" if heard else None)
 
@@ -1050,7 +1176,10 @@ class ComputerWorld:
                 "person_beliefs": (dict(self.person.beliefs) if isinstance(getattr(self.person, "beliefs", None), dict)
                                    else None),
                 "files_at": ({p.rsplit("/", 1)[1]: p.rsplit("/", 1)[0] for p in self.files.files if "/" in p}
-                             if self.files is not None and hasattr(self.files, "move") else None)}
+                             if self.files is not None and hasattr(self.files, "move") else None),
+                "friend": ({"here": self.friend.here, "learned": sorted(self.friend.learned),
+                            "asking": dict(self.friend.asking) if self.friend.asking else None}
+                           if getattr(self, "friend", None) is not None else None)}
 
     def restore(self, d):
         if not isinstance(d, dict):
@@ -1070,6 +1199,11 @@ class ComputerWorld:
                 self.person.away = int(d.get("person_away") or 0)
             if hasattr(self.person, "beliefs") and isinstance(d.get("person_beliefs"), dict):
                 self.person.beliefs = dict(d["person_beliefs"])
+            fr = d.get("friend")
+            if isinstance(fr, dict) and getattr(self, "friend", None) is not None:
+                self.friend.here = int(fr.get("here") or 0)
+                self.friend.learned = set(fr.get("learned") or [])
+                self.friend.asking = dict(fr["asking"]) if fr.get("asking") else None
             if isinstance(d.get("files_at"), dict) and self.files is not None and hasattr(self.files, "move"):
                 now = {p.rsplit("/", 1)[1]: p for p in list(self.files.files) if "/" in p}
                 for name, folder in sorted(d["files_at"].items()):
