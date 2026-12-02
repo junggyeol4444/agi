@@ -1,6 +1,6 @@
 """부탁 해내기 재기(시험이 아니라 재는 도구): 시뮬 세상에서 N걸음 살며 사람이 한 부탁마다 해냈는지 센다.
 
-쓰기: python round130_tests/measure_requests.py [씨앗] [걸음]
+쓰기: python round130_tests/measure_requests.py [씨앗] [걸음] [잴 코드 폴더]
   (저장소 폴더에서 직접 돌리지 말고, 아래처럼 임시 폴더에 복사해서 돌린다 — 기억 파일이 임시 폴더에 생김)
 결과: 말투(부탁 종류)마다 해냄/받음, 실행 부탁은 어떻게 끝났는지(대답하기로 끝 / 기다리다 끝 / 해냄).
 """
@@ -13,7 +13,7 @@ import sys
 import tempfile
 from collections import Counter
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+ROOT = pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 else pathlib.Path(__file__).resolve().parents[1]   # 셋째 값: 잴 코드 폴더
 FILES = ("baby.py", "computer_world.py", "long_memory.py", "language_learning.py", "memory_vault.py",
          "method_learning.py", "concepts.py", "hypotheses.py", "person_watch.py", "recall_practice.py",
          "learning_progress.py", "screen_world.py", "web_source.py")
@@ -29,8 +29,8 @@ except ImportError:
     pass
 seed, steps = int(sys.argv[1]), int(sys.argv[2])
 import os as _os
-# MEASURE_DICT=1 → 사전 세상(받아 둔 국립국어원 기초사전 3000개, dict_cache)에서 잼(없으면 내장 글 24개).
 # 견주기용(같은 세상에서 한 가지만 끄거나 바꿔서 잴 때): MEASURE_OFF=아기의 일 이름(쉼표로) → 그 일은 안 함,
+# MEASURE_DICT=1 → 사전 세상(받아 둔 국립국어원 기초사전 3000개, dict_cache)에서 잼(없으면 내장 글 24개).
 # MEASURE_SET=클래스.값=숫자(;로) → 세상(또는 Baby) 값을 바꿈. 예) MEASURE_OFF=_watch_seeking  MEASURE_SET=SimPerson.SEEK_RATE=0
 for _name in filter(None, (_os.environ.get("MEASURE_OFF") or "").split(",")):
     setattr(baby.Baby, _name.strip(), lambda self, *a, **k: None)
@@ -48,11 +48,13 @@ def maybe_talk(self, screen):
     r = orig(self, screen)
     if before is None and self.pending is not None:
         got[self.pending["intent"]] += 1
+        globals().get("_TR", []).append({"k": "ask", "t": globals().get("_now", lambda: None)(), "intent": self.pending["intent"], "word": self.pending.get("word")})
     elif before is not None and self.pending is None:
         it = before["intent"]
         good = bool(r) and r.get("type") == "tone" and r.get("good")
         if good:
             done[it] += 1
+        globals().get("_TR", []).append({"k": "end", "t": globals().get("_now", lambda: None)(), "intent": it, "word": before.get("word"), "good": bool(good), "age": before.get("age"), "r": (r or {}).get("type")})
         if it == "run_request":
             how["해냄" if good else ("말로 대답해서 끝" if before["age"] <= 2 else "기다리다 끝")] += 1
         if it == "question":
@@ -61,6 +63,38 @@ def maybe_talk(self, screen):
                   ("틀리게 대답" if before["age"] < self.QUESTION_PATIENCE - 1 and kind == "tone" else "대답 안 함"))] += 1
     return r
 cw.SimPerson.maybe_talk = maybe_talk
+
+# MEASURE_TRACE=파일 → 따라가 보기: 들은 말·고른 것·결과·목표 끝을 그 파일에(재는 값은 그대로)
+import language_learning as _ll
+_TR = []
+_tp = _os.environ.get("MEASURE_TRACE")
+def _now():
+    bb = globals().get("b")
+    return getattr(bb, "lived", None)
+if _tp:                                                   # 켰을 때만 엿봄(안 켜면 전과 똑같이 돎)
+    _orig_up = _ll.FrameLearner.update
+    def _up(self, frame, option, success, tick=None):
+        _TR.append({"k": "upd", "t": tick, "frame": frame, "opt": option, "ok": success})
+        return _orig_up(self, frame, option, success, tick)
+    _ll.FrameLearner.update = _up
+    _orig_hu = baby.Baby._hear_utterance
+    def _hu(self, text, source, env=None):
+        r = _orig_hu(self, text, source, env)
+        pend = getattr(self, "pending_utterance", None) or {}
+        m, f = self._language()
+        fr = pend.get("frame")
+        _TR.append({"k": "hear", "t": self.lived, "text": text, "src": source, "frame": fr, "opt": pend.get("option"), "word": pend.get("word"),
+                    "belief": ({o: round(v, 2) for o, v in f.belief(fr).items()} if fr else None),
+                    "say": (r or {}).get("say") if isinstance(r, dict) else None})
+        return r
+    baby.Baby._hear_utterance = _hu
+    _orig_fg = baby.Baby._finish_goal
+    def _fg(self, found, how):
+        g = dict(self.current_goal or {})
+        _TR.append({"k": "goal_end", "t": self.lived, "word": g.get("word"), "from": g.get("from"), "frame": g.get("frame"),
+                    "since": g.get("since"), "found": bool(found), "how": how})
+        return _orig_fg(self, found, how)
+    baby.Baby._finish_goal = _fg
 import time as _time
 b = baby.Baby()
 _t0 = _time.time()
@@ -78,6 +112,11 @@ for g in b.goal_history:                                  # 목표가 어디서 
     row[0] += bool(g.get("found"))
     row[1] += 1
 items = b._recall().items.values()
+if _tp:
+    m_, f_ = b._language()
+    open(_tp, "w", encoding="utf-8").write(json.dumps({"trace": _TR, "values": {str(k): v for k, v in f_.values.items()},
+        "targets": {str(k): dict(v) for k, v in f_.targets.items()}, "not_targets": {str(k): dict(v) for k, v in f_.not_targets.items()},
+        "forms": {str(k): dict(v) for k, v in f_.forms.items()}}, ensure_ascii=False, default=str))
 print(json.dumps({"seed": seed, "got": got, "done": done, "run_how": how, "question_how": qhow,
                   "read_pages": len(b.read_pages), "goals": goals,
                   "recall_ok_fail": [sum(i["ok"] for i in items), sum(i["fail"] for i in items)],
