@@ -2103,7 +2103,16 @@ class Baby:
             self.current_goal = {"word": word, "since": self.lived, "from": "recall", "methods": {}}
         return r
 
-    SLEEP_AFTER = 1500       # 이만큼 깨어 있으면 잔다(걸음). 사람이 부탁한 걸 하는 중이면 미룬다.
+    SLEEP_AFTER = 1500       # 다 자라면 이만큼 깨어 있다가 잔다(걸음, 가장 긴 것). 사람이 부탁한 걸 하는 중이면 미룬다.
+    # 단계마다 한 번에 깨어 있는 걸음(어릴수록 자주 잔다). 자랄수록 잠이 줄고 낮잠도 사라진다는 방향은
+    # 연구(NSF 2015: 신생아 하루 14~17시간 → 어른 7~9시간)에서 왔고, 숫자 자체는 정해 둔 값.
+    SLEEP_BY_STAGE = (250, 350, 500, 700, 900, 1100, 1300, 1500)
+
+    def _awake_span(self):
+        """지금 단계에서 한 번에 깨어 있는 걸음(단계는 20걸음마다 잰 값을 씀). SLEEP_AFTER보다 길지는 않음."""
+        stage = int((getattr(self, "milestone_state", None) or {}).get("stage") or 0)
+        spans = self.SLEEP_BY_STAGE
+        return min(self.SLEEP_AFTER, spans[max(0, min(stage, len(spans) - 1))])
 
     def _maybe_sleep(self, tick):
         st = getattr(self, "sleep_state", None)
@@ -2111,7 +2120,7 @@ class Baby:
             st = self.sleep_state = {"last": tick, "count": 0, "log": []}
         if (self.current_goal or {}).get("from") in self.PERSON_SOURCES:
             return None
-        if tick - st.get("last", tick) >= self.SLEEP_AFTER:
+        if tick - st.get("last", tick) >= self._awake_span():
             return self._sleep(tick)
         return None
 
@@ -2143,7 +2152,8 @@ class Baby:
             if r and r.get("solved"):
                 solved += 1
                 self._clog(f"💡 자다가 풂: '{r['text'][:24]}' → '{r['answer'][:30]}' ({r['how']})")
-        rec = {"tick": tick, "깨어 있던 걸음": tick - since, "굳힌 것": len(firmed),
+        rec = {"tick": tick, "깨어 있던 걸음": tick - since, "단계": int((getattr(self, "milestone_state", None) or {}).get("stage") or 0),
+               "굳힌 것": len(firmed),
                "무리": len(self._concepts().groups), "새 무리": max(0, len(self._concepts().groups) - groups_before),
                "자다가 푼 수수께끼": solved}
         st["log"] = (st.get("log", []) + [rec])[-30:]
@@ -2682,6 +2692,7 @@ class Baby:
                 "아는 느낌": self._know_view(),
                 "사람마다 아는 것": self._people_view(),
                 "잠": {"잔 횟수": (getattr(self, "sleep_state", None) or {}).get("count", 0),
+                       "한 번에 깨어 있는 걸음(단계에 따라)": self._awake_span(),
                        "최근 잠": list((getattr(self, "sleep_state", None) or {}).get("log", [])[-5:])},
                 "최근 한 일": list(self.computer_log[-15:]),
             }
