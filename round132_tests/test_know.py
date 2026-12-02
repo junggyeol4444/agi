@@ -9,7 +9,8 @@
   3. 그런 거리로 한 대답이 틀렸다는 반응을 겪을수록 아는 느낌이 줄어 → 묻듯이 대답(…?) → '몰라'라는 말을 알면 '몰라'.
      맞았다는 반응을 겪으면 다시 대답.
   4. '몰라' 했더니 사람이 알려 줌: 머릿속 대답과 거의 같았으면 알았던 것(그런 거리를 더 믿음), 달랐으면 몰랐던 게 맞음.
-  5. 사람 반응(좋아함/아님)이 그 대답의 거리에 이어짐(엔진 연결). 알맹이 없이(그 말을 되풀이하거나 지어내서) 한 대답이
+  5. 사람 반응(좋아함/아님)이 그 대답의 거리에 이어짐(엔진 연결). 알맹이 있는 대답이 틀렸을 때 이런 물음에 대답하는 게
+     맞다는 걸 아직 잘 모르면 '대답하기로 한 것' 탓(아는 느낌엔 안 셈) — 더 모르는 쪽을 탓함. 알맹이 없이(그 말을 되풀이하거나 지어내서) 한 대답이
      틀리면 몰라서 틀린 것 — '이런 물음엔 대답한다'를 틀린 걸로 배우지 않음(읽은 걸로 틀리면 셈).
   6. 엔진: 살면서 사람이 물으면 아는 느낌을 거쳐 대답함. 저장 후에도 그대로, 성장 보기에 '아는 느낌'.
 """
@@ -83,15 +84,24 @@ def main():
         results.append(check(f"'몰라' 뒤 알려 준 것과 맞춰 봄: 같았으면 알았던 것, 달랐으면 몰랐던 게 맞음 {before}→{after_same} / [1, 3]→{after_diff}",
                              r[0] == "몰라" and r2[0] == "몰라" and after_same == [2, 3] and after_diff == [1, 4]))
 
-        # 5. 사람 반응이 그 대답의 거리에 이어짐
+        # 5. 사람 반응이 그 대답의 거리에 이어짐 — 이런 물음엔 대답하는 게 맞다고 잘 알 때만 틀림이 아는 느낌으로 감
         bb.know_state = {}
         st = bb._knows()
+        mm, ff = bb._language()
+        for _ in range(4):
+            ff.update("_ 뭐야", "answer", True, bb.lived)        # '뭐야'엔 대답하는 게 맞다고 여러 번 겪음
         bb.pending_utterance = {"frame": "_ 뭐야", "word": w1, "option": "answer", "tick": bb.lived,
                                 "text": f"{w1} 뭐야", "source": "simulation",
                                 "know": {"bin": "읽음", "cand": "x", "said": "x"}}
         bb._hear_tone("아니야", False)
-        results.append(check("사람이 아니라고 하면 그 거리(읽음)에 틀림 하나", st["bins"]["읽음"] == [3, 2]
-                             and not bb.pending_utterance))
+        sure_frame = list(st["bins"]["읽음"])
+        bb.pending_utterance = {"frame": "_ 처음 보는 말투", "word": w1, "option": "answer", "tick": bb.lived,
+                                "text": f"{w1} 처음 보는 말투", "source": "simulation",
+                                "know": {"bin": "읽음", "cand": "x", "said": "x"}}
+        bb._hear_tone("아니야", False)
+        unsure_frame = list(st["bins"]["읽음"])
+        results.append(check(f"대답하는 게 맞는 물음에서 틀리면 그 거리(읽음)에 틀림, 처음 보는 말투면 대답하기 쪽 탓 {sure_frame} {unsure_frame}",
+                             sure_frame == [3, 2] and unsure_frame == [3, 2] and not bb.pending_utterance))
         # 5-2. 알맹이 없이(되풀이) 한 대답이 틀리면 말투 배움('이런 물음엔 대답')은 그대로, 읽은 걸로 틀리면 셈
         m, f = bb._language()
         frame = "_ 무엇일까"

@@ -1,0 +1,410 @@
+diff --git a/baby.py b/baby.py
+index f137cca..d0418cb 100644
+--- a/baby.py
++++ b/baby.py
+@@ -716,6 +716,7 @@ class Baby:
+         self.help_state={}        # 먼저 돕기: 사람이 헤매는 걸 보고 알려 준 일, 그때 좋아했나(겪은 것)
+         self.mind_state={}        # 남의 마음: 사람이 무엇을 봤나(자리에 있었나), 옮겨진 걸 아는지, 말해 주면 쓸모 있었나
+         self.know_state={}        # 아는 느낌: 대답할 거리(어디서 알았나·또렷한가)마다 대답이 맞았던 비율(겪은 것)
++        self.speech_state={}      # 말하기: 짧게 한 말을 사람이 늘려 말해 준 수
+         self.computer_log=[]      # 화면에 보일 최근 일
+         self.computer_env_state={}
+         self.language_state={}      # 말 배운 것(조각 나누기·틀·반응 단어)
+@@ -2410,6 +2411,8 @@ class Baby:
+                 self._hear_utterance(ev.get("text", ""), getattr(env.person, "kind", None), env)
+             elif kind == "tone":
+                 self._hear_tone(ev.get("text", ""), bool(ev.get("good")))
++                if ev.get("expand"):
++                    self._hear_expansion(ev.get("word"), ev["expand"], getattr(env.person, "kind", None))
+             elif kind == "teach":
+                 self._hear_teaching(ev, getattr(env.person, "kind", None))
+             elif kind == "thanks":
+@@ -2656,6 +2659,7 @@ class Baby:
+                 "먼저 돕기": self._help_view(),
+                 "남의 마음": self._mind_view(),
+                 "아는 느낌": self._know_view(),
++                "말하기": self._speech_view(),
+                 "잠": {"잔 횟수": (getattr(self, "sleep_state", None) or {}).get("count", 0),
+                        "최근 잠": list((getattr(self, "sleep_state", None) or {}).get("log", [])[-5:])},
+                 "최근 한 일": list(self.computer_log[-15:]),
+@@ -2764,6 +2768,7 @@ class Baby:
+         elif option == "answer":
+             reply, where = self._answer_text(word)
+             reply, where, know = self._know_check(word, reply, where)
++            reply = self._fit_answer(word, reply)
+             if know:
+                 self.pending_utterance["know"] = know
+             if env is not None:
+@@ -2970,7 +2975,8 @@ class Baby:
+             self._clog(f"🤔 '{rec['thing']}' 옮겨진 거 — 사람이 " + ("같이 봤으니" if rec["cat"] == "saw" else "모를 텐데도")
+                        + " 말 안 함(겪어 보니 그럴 땐 말해도 소용없었음)")
+             return False
+-        text = f"{rec['thing']} {rec['to']}"
++        k = self._speech_span()[0]
++        text = rec["to"] if k == 1 else f"{rec['thing']} {rec['to']}"    # 한 낱말 때는 새 자리만
+         self._say(env, text)
+         rec["told"] = tick
+         st["pending"] = rec
+@@ -3009,6 +3015,10 @@ class Baby:
+         if not todo:
+             return
+         todo.sort(key=lambda r: (r.get("was") in opened, r["tick"]), reverse=True)
++        if self._speech_span()[0] == 1:
++            # 한 낱말 때는 '어디'만 말할 수 있다 — 사람이 옛 자리를 여는 걸 보고 무엇을 찾는지 알 때만 알려 줌
++            # (12~18개월 아이도 찾는 사람에게 있는 곳을 가리켜 알려 준다 — Liszkowski 외 2006)
++            todo = [r for r in todo if r.get("was") in opened]
+         for r in todo:
+             if self._maybe_tell_move(r, env, tick):
+                 return
+@@ -3038,6 +3048,73 @@ class Baby:
+                                      "사람이 못 봤을 때": rate(st["stats"]["unseen"])},
+                 "최근": list(st["log"][-6:])}
+ 
++    # ───────────── 말하기가 자라기 ─────────────
++    SPEAK_GROWS = True       # 끄면 늘 다 말함(다른 시험에서 말 길이를 따로 보지 않을 때)
++    # 아는 낱말 수 → 한 번에 말하는 낱말 수. 50개쯤부터 두 낱말을 잇는다(18~24개월, 두 낱말 시기)는 연구에서 왔고,
++    # 200·500은 정해 둔 값(그 뒤 토씨 없는 짧은 문장 → 토씨 갖춘 긴 말로 간다는 차례만 연구에서 옴).
++    SPEAK_STAGES = ((50, 1, "한 낱말"), (200, 2, "두 낱말"), (500, 4, "짧은 문장(토씨 없이)"))
++
++    def _speech_span(self):
++        """(한 번에 말하는 낱말 수 — 없으면 다 말함, 이름, 아는 낱말 수)."""
++        n = self._known_word_count()
++        if not self.SPEAK_GROWS:
++            return None, "다 말함(꺼 둠)", n
++        for need, k, name in self.SPEAK_STAGES:
++            if n < need:
++                return k, name, n
++        return None, "긴 설명", n
++
++    def _fit_words(self, words):
++        """중요한 차례로 준 말들을 지금 말할 수 있는 만큼만."""
++        k = self._speech_span()[0]
++        words = [x for x in words if x]
++        return " ".join(words if k is None else words[:k])
++
++    def _fit_answer(self, word, reply):
++        """대답을 지금 말할 수 있는 만큼으로: 한 낱말 때는 가장 뜻있는 말 하나(물은 말 말고 첫 내용 말),
++        두 낱말 때는 물은 말 + 그 말, 짧은 문장 때는 토씨 없이 내용 말 네 개까지, 그 뒤로는 그대로.
++        한 낱말 시기의 말은 어른 말에서 가장 뜻있는 말 하나다(한 낱말 시기)."""
++        k = self._speech_span()[0]
++        text = str(reply or "")
++        if k is None or text.strip() in ("몰라", "…", "응?", ""):
++            return text
++        q = text.endswith("?")
++        m = self._language()[0]
++        content = []
++        for s in m.segments(text.rstrip("?")):
++            s = s.strip(" .,!?\"'()[]…·:;")
++            if not s or s.startswith("~") or s in content or not re.search(r"[가-힣A-Za-z0-9]", s):
++                continue
++            content.append(s)
++        others = [s for s in content if not s.startswith(word)]          # 물은 말(토씨 붙은 것 포함) 말고
++        picked = (others[:1] or content[:1]) if k == 1 else ([word] + others[:k - 1])
++        return (" ".join(picked) if picked else text) + ("?" if q else "")
++
++    def _hear_expansion(self, word, text, who=None):
++        """짧게 한 말을 사람이 길게 늘려 다시 말해 줌('맞아, 고래는 …'): 그 말을 듣고 배운다 — 어른이 아이의 짧은 말을
++        늘려 다시 말해 주는 것(Brown & Bellugi 1964). 들은 뜻으로도 기억한다."""
++        if not word or not text:
++            return
++        m, f = self._language()
++        m.observe(text)
++        for sent in re.split(r"[.!?]\s*", text):
++            if sent.strip():
++                self._speech.observe(m.segments(sent))
++        self.heard_answers.setdefault(word, []).append({"text": text, "tick": self.lived, "from": who,
++                                                         "expanded": True})
++        st = getattr(self, "speech_state", None)
++        if not isinstance(st, dict):
++            st = self.speech_state = {}
++        st["expanded"] = st.get("expanded", 0) + 1
++        self._clog(f"👂 '{word}' — 짧게 한 말을 사람이 늘려 말해 줌: {text[:40]}")
++
++    def _speech_view(self):
++        k, name, n = self._speech_span()
++        nxt = next(((need, nm) for need, _k, nm in self.SPEAK_STAGES if n < need), None)
++        return {"아는 낱말": n, "지금": name, "한 번에 말하는 낱말": k if k is not None else "제한 없음",
++                "다음": f"낱말 {n}/{nxt[0]}" if nxt else None,
++                "사람이 늘려 말해 준 것": (getattr(self, "speech_state", None) or {}).get("expanded", 0)}
++
+     # ───────────── 아는 느낌(내가 아는지 모르는지 알기) ─────────────
+     KNOW_SURE = 0.6          # 아는 느낌이 이만큼 넘으면 그냥 대답
+     KNOW_DUNNO = 0.4         # 이만큼 안 되면 '몰라'(그 사이면 묻듯이 대답하고 다시 알아보러 감)
+@@ -3214,7 +3291,7 @@ class Baby:
+                 and w.get("last") == tick and getattr(self, "_spoke_tick", None) != self.lived
+                 and not self._mind().get("pending")):
+             place = self._where_seen(w["target"])
+-            text = w["target"] + (f" {place}" if place and place != w["target"] else "")
++            text = self._fit_words([w["target"]] + ([place] if place and place != w["target"] else []))
+             self._say(env, text)
+             w["told"] = tick
+             hs["told"] += 1
+@@ -6088,7 +6165,7 @@ class Baby:
+         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
+         "relations", "isa", "causes", "doubts", "concept_web",
+         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
+-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "milestone_state", "plan_state", "chunk_state", "help_state", "mind_state", "know_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
++        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "milestone_state", "plan_state", "chunk_state", "help_state", "mind_state", "know_state", "speech_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+     ]
+ 
+     def _memory_snapshot(self, checkpoint=None):
+diff --git a/computer_world.py b/computer_world.py
+index e5fb419..83d1fa3 100644
+--- a/computer_world.py
++++ b/computer_world.py
+@@ -654,6 +654,18 @@ class SimPerson:
+         return {"type": "tone", "good": good,
+                 "text": self.rng.choice(GOOD_SAYINGS if good else BAD_SAYINGS)}
+ 
++    def _short_ok(self, word, said):
++        """낱말 몇 개(4개까지)로 한 짧은 대답: 물은 말 말고 그 뜻풀이에 든 말이 있고, 말한 것 대부분이 뜻풀이에
++        있으면 맞힌 걸로 친다(어린아이의 한두 낱말 대답을 어른이 알아듣듯이). 사람 쪽 사정 — 아기는 이 규칙을 모른다."""
++        page = self.source.page(word)
++        got = split_words(said)
++        if not page or not got or len(got) > 4:
++            return False
++        want = split_words(page["text"])
++        rest = [g for g in got if not g.startswith(word)]          # 물은 말(토씨 붙은 것 포함)은 빼고
++        hits = [g for g in rest if any(t.startswith(g) for t in want)]
++        return bool(hits) and len(hits) * 2 >= len(rest)
++
+     def _answer_ok(self, word, said):
+         page = self.source.page(word)
+         if not page or not said:
+@@ -689,7 +701,8 @@ class SimPerson:
+         if sk is not None and self.pending is None:
+             w = sk["word"]
+             if sk.get("moved"):                   # 옮겨진 줄 모르고 옛 자리에서 찾는 중: 새 자리를 알려 줘야 도움
+-                if said is not None and w in said and sk["actual"] in said:
++                # 새 자리를 말해 줌(무엇인지까지 말하거나, 한 낱말로 그 자리만 말해도 — 찾던 건 사람이 앎)
++                if said is not None and sk["actual"] in said and (w in said or said.strip(" ?") == sk["actual"]):
+                     self.seeking = None
+                     self.beliefs[w] = sk["actual"]
+                     self.seek_log = (self.seek_log + [[w, sk["tries"], "아기가 도움(옮겨진 자리)"]])[-500:]
+@@ -733,6 +746,9 @@ class SimPerson:
+                 if said.strip() == "몰라" and page:
+                     # 모른다고 하면 사람은 꾸짖지 않고 알려 준다(아기가 배우는 큰 길)
+                     return {"type": "teach", "word": p["word"], "text": page["text"]}
++                if page and not self._answer_ok(p["word"], said) and self._short_ok(p["word"], said):
++                    # 한두 낱말로 맞힌 말: 맞다고 하고 길게 늘려 다시 말해 준다(어른이 아이 말을 늘려 주듯)
++                    return dict(self._tone(True), expand=page["text"], word=p["word"])
+                 return self._tone(self._answer_ok(p["word"], said))
+             elif p["intent"] == "why" and said is not None:
+                 self.pending = None
+diff --git a/round132_tests/run_round132_speech.py b/round132_tests/run_round132_speech.py
+new file mode 100644
+index 0000000..10ff4d7
+--- /dev/null
++++ b/round132_tests/run_round132_speech.py
+@@ -0,0 +1,28 @@
++"""Run the round 132 speech that grows test in an isolated temporary folder (no network).
++
++Usage: python round132_tests/run_round132_speech.py
++"""
++from pathlib import Path
++import shutil
++import subprocess
++import sys
++import tempfile
++
++ROOT = Path(__file__).resolve().parents[1]
++TEST = Path(__file__).resolve().parent / "test_speech_grow.py"
++
++def main():
++    with tempfile.TemporaryDirectory(prefix="baby-round132-speech-") as td:
++        d = Path(td)
++        for name in ("baby.py", "computer_world.py", "long_memory.py", "language_learning.py", "memory_vault.py", "method_learning.py", "concepts.py", "hypotheses.py", "screen_world.py", "web_source.py", "person_watch.py", "recall_practice.py", "learning_progress.py", "download_guard.py", "config.py"):
++            shutil.copy(ROOT / name, d / name)
++        shutil.copy(TEST, d / TEST.name)
++        r = subprocess.run([sys.executable, "-B", TEST.name], cwd=d, text=True,
++                           encoding="utf-8", errors="replace", stdout=subprocess.PIPE,
++                           stderr=subprocess.STDOUT, timeout=1200)
++        print(r.stdout)
++        print("exit", r.returncode)
++        return r.returncode
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/round132_tests/test_mind.py b/round132_tests/test_mind.py
+index 652ce10..2728cc8 100644
+--- a/round132_tests/test_mind.py
++++ b/round132_tests/test_mind.py
+@@ -78,6 +78,8 @@ def main():
+                              and person.beliefs[stem] == moved[0]["to"] and (knew or {}).get("type") == "knew"))
+ 
+         # 3·4. 아기: 처음엔 같이 본 것도 말함 → '알아' → 다음엔 안 함 / 못 본 건 돌아오면 알려 줌 → 고마워함
++        # (여기선 '무엇 어디' 두 낱말로 말할 수 있을 때 — 한 낱말 때는 말하기 시험에서 따로 봄)
++        bb.SPEAK_GROWS = False
+         said = []
+         env.agent_say = lambda text: said.append(text)
+         bb.mind_state = {}
+@@ -148,7 +150,8 @@ def main():
+         env.person_seen = []
+         del env.agent_say
+ 
+-        # 5. 엔진
++        # 5. 엔진(말하기는 자라는 그대로 — 한 낱말 때는 사람이 옛 자리를 여는 걸 보고 새 자리를 알려 줌)
++        bb.SPEAK_GROWS = True
+         bb.mind_state = {}
+         person.seeking = None
+         person.seek_log = []
+diff --git a/round132_tests/test_speech_grow.py b/round132_tests/test_speech_grow.py
+new file mode 100644
+index 0000000..9582470
+--- /dev/null
++++ b/round132_tests/test_speech_grow.py
+@@ -0,0 +1,154 @@
++"""말하기가 자라기 시험 — 아는 낱말이 늘수록 한 번에 말하는 낱말이 늘어난다.
++
++  근거: 9~18개월은 한 낱말 시기(어른 말에서 가장 뜻있는 말 하나), 아는 낱말이 50개쯤 되는 18~24개월에 두 낱말을
++  잇고, 그 뒤 토씨 없는 짧은 문장 → 토씨를 갖춘 말로 간다. 어른은 아이의 짧은 말을 알아듣고 늘려 다시 말해 준다
++  (Brown & Bellugi 1964). (200·500 낱말 기준은 정해 둔 값)
++
++  1. 아는 낱말 49개까지 한 낱말, 50개부터 두 낱말, 200개부터 짧은 문장(4낱말), 500개부터 다 말함.
++  2. 대답 줄이기: 한 낱말 때는 물은 말 말고 첫 내용 말, 두 낱말 때는 물은 말 + 그 말, 다 말할 땐 그대로.
++     '몰라'는 그대로, 묻듯이 한 대답의 '?'는 남김.
++  3. (세상 쪽) 사람은 한두 낱말로 맞힌 대답을 맞다고 하고 길게 늘려 말해 줌. 물은 말만 되풀이하거나 엉뚱한 말이면 아님.
++  4. 늘려 말해 준 걸 아기가 듣고 배움(들은 뜻으로도 기억).
++  5. 먼저 돕기·옮겨진 것 알려 주기도 말할 수 있는 만큼: 한 낱말 때는 찾는 것만 / 새 자리만 — 새 자리는 사람이
++     옛 자리를 여는 걸 보고 나서(무엇을 찾는지 알 때), 옛 자리에서 찾는 사람은 새 자리 이름만 들어도 알아듣고 고마워함.
++  6. 저장 후에도 그대로, 성장 보기에 '말하기'.
++"""
++import pathlib
++import random
++import tempfile
++
++
++def check(name, ok):
++    print(("통과 " if ok else "실패 ") + name)
++    return bool(ok)
++
++
++def main():
++    results = []
++    import baby
++    with tempfile.TemporaryDirectory() as td:
++        baby.MEMORY_FILE = str(pathlib.Path(td) / "memory.json")
++        baby.set_setting("world", "computer")
++        random.seed(53)
++        bb = baby.Baby()
++        bb.live(3)
++        env = bb._active_world()
++        person = env.person
++        page_word = next(t for t in sorted(env.source.titles())
++                         if len(t) >= 2 and len((env.source.page(t) or {}).get("text", "").split()) >= 4)
++        page_text = env.source.page(page_word)["text"]
++
++        # 1. 아는 낱말 수 → 한 번에 말하는 낱말
++        keep = dict(bb.read_pages)
++        spans = []
++        for n in (10, 49, 50, 199, 200, 499, 500):
++            bb.read_pages = {f"낱말{i}": {"text": "x", "times": 1} for i in range(n)}
++            bb.heard_answers = {}
++            spans.append(bb._speech_span()[0])
++        bb.read_pages = keep
++        results.append(check(f"아는 낱말 49개까지 한 낱말, 50개부터 두 낱말, 200개부터 4낱말, 500개부터 다 말함 {spans}",
++                             spans == [1, 1, 2, 2, 4, 4, None]))
++
++        # 2. 대답 줄이기
++        def with_known(n, fn):
++            keep_ = dict(bb.read_pages)
++            bb.read_pages = {f"낱말{i}": {"text": "x", "times": 1} for i in range(n)}
++            try:
++                return fn()
++            finally:
++                bb.read_pages = keep_
++        one = with_known(10, lambda: bb._fit_answer(page_word, page_text))
++        two = with_known(60, lambda: bb._fit_answer(page_word, page_text))
++        full = with_known(600, lambda: bb._fit_answer(page_word, page_text))
++        dunno = with_known(10, lambda: bb._fit_answer(page_word, "몰라"))
++        unsure = with_known(10, lambda: bb._fit_answer(page_word, page_text + "?"))
++        results.append(check(f"대답 줄이기: 한 낱말 '{one}', 두 낱말 '{two}', 다 말함, '몰라' 그대로, '?' 남김('{unsure}')",
++                             len(one.split()) == 1 and not one.startswith(page_word)
++                             and two.split()[0] == page_word and len(two.split()) == 2 and two.split()[1] == one
++                             and full == page_text and dunno == "몰라" and unsure == one + "?"))
++
++        # 3. 사람: 한두 낱말로 맞힌 대답은 맞다고 하고 늘려 말해 줌
++        person.SEEK_RATE = 0.0
++        if hasattr(person, "AWAY_RATE"):
++            person.AWAY_RATE = 0.0
++
++        def ask(said):
++            person.seeking = None
++            person.pending = {"intent": "question", "word": page_word, "age": 0}
++            person.hear(said)
++            return person.maybe_talk(env.screen)
++        ok_short = ask(one)
++        topic_only = ask(page_word)
++        wrong = ask("뷁뷁")
++        long_ok = ask(page_text)
++        results.append(check("사람: 한 낱말로 맞히면 맞다 + 늘려 말해 줌, 물은 말만·엉뚱한 말은 아님, 다 말하면 예전처럼",
++                             (ok_short or {}).get("good") is True and ok_short.get("expand") == page_text
++                             and (topic_only or {}).get("good") is False and (wrong or {}).get("good") is False
++                             and (long_ok or {}).get("good") is True and not long_ok.get("expand")))
++
++        # 4. 늘려 말해 준 걸 듣고 배움
++        bb.heard_answers.pop(page_word, None)
++        env.last_event = ok_short
++        bb._after_computer_step(env, "wait")
++        heard = bb.heard_answers.get(page_word) or [{}]
++        results.append(check("늘려 말해 준 걸 듣고 배움(들은 뜻으로 기억, 센 수)",
++                             heard[-1].get("text") == page_text and heard[-1].get("expanded")
++                             and bb.speech_state.get("expanded") == 1))
++        env.last_event = None
++
++        # 5. 먼저 돕기·옮겨진 것 알려 주기도 말할 수 있는 만큼
++        said = []
++        env.agent_say = lambda text: said.append(text)
++        help_one = with_known(10, lambda: bb._fit_words(["고래", "문서"]))
++        help_two = with_known(60, lambda: bb._fit_words(["고래", "문서"]))
++        bb.mind_state = {}
++        bb.help_state = {}
++        bb.current_goal = {}
++        env.person_seen = []
++        st = bb._mind()
++        bb._person_left(True, env, bb.lived)
++        bb._see_move({"moved": "가.txt", "from": "A", "to": "B"}, env, bb.lived)
++        bb._person_left(False, env, bb.lived)
++        env.last_event = None
++        bb.lived += 1
++        with_known(10, lambda: bb._mind_step(env, bb.lived))
++        before_look = list(said)                      # 사람이 어디를 찾는지 보기 전엔 '어디'만으로는 말 안 함
++        env.person_seen = [{"do": "click", "as": "follow", "word": "A"}]
++        bb.lived += 1
++        with_known(10, lambda: bb._mind_step(env, bb.lived))
++        told_one = list(said)
++        env.person_seen = []
++        del env.agent_say
++        # 옛 자리에서 찾는 사람은 새 자리 한 낱말만 들어도 알아들음
++        files = env.files
++        path = next(p for p in sorted(files.files) if "/" in p and not p.startswith("프로그램"))
++        old, name = path.rsplit("/", 1)
++        stem = name.rsplit(".", 1)[0]
++        to = next(f for f in sorted(files.tree) if f not in ("", "프로그램", old))
++        person.beliefs = None
++        person._believe_all()
++        files.move(path, to)
++        person.seeking = {"word": stem, "tries": 0, "typos": [], "moved": True, "believed": old, "actual": to}
++        person.pending = None
++        person.hear(to)
++        thanks = person.maybe_talk(env.screen)
++        results.append(check(f"한 낱말 때 돕는 말은 찾는 것만('{help_one}'), 두 낱말이면 곳도('{help_two}'), "
++                             f"옮겨진 건 새 자리만 {told_one} → 옛 자리에서 찾던 사람이 알아듣고 고마워함",
++                             help_one == "고래" and help_two == "고래 문서" and before_look == [] and told_one == ["B"]
++                             and (thanks or {}).get("type") == "thanks"))
++
++        bb.save()
++        bb._close_long_memory()
++        c2 = baby.Baby()
++        c2.load_recovering()
++        gv = c2.growth_view()
++        results.append(check(f"저장 후에도 그대로, 성장 보기에 '말하기' {gv.get('말하기')}",
++                             c2.speech_state == bb.speech_state and "말하기" in gv
++                             and gv["말하기"].get("한 번에 말하는 낱말") in (1, 2, 4, "제한 없음")))
++
++    print(f"{sum(results)}/{len(results)} 통과")
++    return 0 if all(results) else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())

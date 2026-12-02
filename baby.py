@@ -3102,10 +3102,16 @@ class Baby:
         self._clog(f"🤔 '{word}' — 아는 느낌 {p:.0%}({kbin}) → {what}")
 
     def _know_feedback(self, pend, good):
-        """대답한 게 맞았나(사람 반응) → 그런 거리로 한 대답을 얼마나 믿을지 다듬음. '몰라'라고 했으면 여기선 셈 안 함."""
+        """대답한 게 맞았나(사람 반응) → 그런 거리로 한 대답을 얼마나 믿을지 다듬음. '몰라'라고 했으면 여기선 셈 안 함.
+        알맹이 있는 대답이 틀렸을 때, 이런 물음에 대답하는 게 맞다는 걸 아직 잘 모르면(겪은 게 적거나 반반) 틀림은
+        '대답하기로 한 것' 쪽으로 돌리고 아는 느낌엔 안 셈 — 더 모르는 쪽을 탓한다(사람이 다른 걸 바랐을 수 있어서)."""
         info = pend.get("know")
         if not info or info.get("said") == "몰라" or info.get("bin") not in self._knows()["bins"]:
             return
+        if not good and info["bin"] not in self.KNOW_EMPTY and pend.get("frame"):
+            g, b = self._language()[1].evidence(pend["frame"], "answer")
+            if not (g >= 3 and g >= 0.6 * (g + b)):
+                return
         self._knows()["bins"][info["bin"]][0 if good else 1] += 1
 
     @staticmethod

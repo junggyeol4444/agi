@@ -30,13 +30,13 @@ except ImportError:
 seed, steps = int(sys.argv[1]), int(sys.argv[2])
 import os as _os
 # 견주기용(같은 세상에서 한 가지만 끄거나 바꿔서 잴 때): MEASURE_OFF=아기의 일 이름(쉼표로) → 그 일은 안 함,
-# MEASURE_SET=클래스.값=숫자(;로) → 세상 값을 바꿈. 예) MEASURE_OFF=_watch_seeking  MEASURE_SET=SimPerson.SEEK_RATE=0
+# MEASURE_SET=클래스.값=숫자(;로) → 세상(또는 Baby) 값을 바꿈. 예) MEASURE_OFF=_watch_seeking  MEASURE_SET=SimPerson.SEEK_RATE=0
 for _name in filter(None, (_os.environ.get("MEASURE_OFF") or "").split(",")):
     setattr(baby.Baby, _name.strip(), lambda self, *a, **k: None)
 for _kv in filter(None, (_os.environ.get("MEASURE_SET") or "").split(";")):
     _k, _v = _kv.split("=", 1)
     _cls, _attr = _k.strip().split(".")
-    setattr(getattr(cw, _cls), _attr, float(_v))
+    setattr(getattr(baby if _cls == "Baby" else cw, _cls), _attr, float(_v))
 baby.MEMORY_FILE = str(pathlib.Path("memory.json").resolve())
 baby.set_setting("world", "computer")
 random.seed(seed)
