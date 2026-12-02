@@ -29,6 +29,7 @@ except ImportError:
     pass
 seed, steps = int(sys.argv[1]), int(sys.argv[2])
 import os as _os
+# MEASURE_DICT=1 → 사전 세상(받아 둔 국립국어원 기초사전 3000개, dict_cache)에서 잼(없으면 내장 글 24개).
 # 견주기용(같은 세상에서 한 가지만 끄거나 바꿔서 잴 때): MEASURE_OFF=아기의 일 이름(쉼표로) → 그 일은 안 함,
 # MEASURE_SET=클래스.값=숫자(;로) → 세상(또는 Baby) 값을 바꿈. 예) MEASURE_OFF=_watch_seeking  MEASURE_SET=SimPerson.SEEK_RATE=0
 for _name in filter(None, (_os.environ.get("MEASURE_OFF") or "").split(",")):
@@ -90,6 +91,10 @@ print(json.dumps({"seed": seed, "got": got, "done": done, "run_how": how, "quest
                   "know": (b._know_view() if hasattr(b, "_know_view") else None),
                   "speech": (b._speech_view() if hasattr(b, "_speech_view") else None),
                   "sleep": (getattr(b, "sleep_state", None) or {}).get("count"),
+                  "world_pages": len(list(b._active_world().source.titles())),
+                  "people": (b._people_view() if hasattr(b, "_people_view") else None),
+                  "friend_learned": (len(b._active_world().friend.learned)
+                                     if getattr(b._active_world(), "friend", None) is not None else None),
                   "off_set": [_os.environ.get("MEASURE_OFF"), _os.environ.get("MEASURE_SET")],
                   "milestones": dict((getattr(b, "milestone_state", None) or {}).get("reached", {})),
                   "hints": {"앞 절반": _part(hl[:half]), "뒤 절반": _part(hl[half:]),
@@ -104,6 +109,13 @@ def main():
         d = pathlib.Path(td)
         for name in FILES:
             shutil.copy(ROOT / name, d / name)
+        if os.environ.get("MEASURE_DICT"):
+            # 사전 세상(국립국어원 기초사전 3000개)에서 잼: 사전 읽는 코드와 받아 둔 사전(dict_cache)을 같이 둠.
+            # 없으면 내장 글 24개짜리 세상(전과 같음)
+            if not (ROOT / "dict_cache").is_dir():
+                raise SystemExit("MEASURE_DICT: 받아 둔 사전(dict_cache)이 없음")
+            shutil.copy(ROOT / "dict_loader.py", d / "dict_loader.py")
+            os.symlink(ROOT / "dict_cache", d / "dict_cache")
         (d / "inner.py").write_text(INNER, encoding="utf-8")
         env = dict(os.environ, PYTHONHASHSEED="0")          # 글자 묶음 순서도 매번 같게(다시 재면 같은 값)
         r = subprocess.run([sys.executable, "-B", "inner.py", str(seed), str(steps)], cwd=d, text=True,

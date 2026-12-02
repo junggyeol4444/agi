@@ -1716,6 +1716,20 @@ class Baby:
                         if score > 0:
                             found.append((score, steps))
                         break
+        # 몸에 밴 덩어리도 계획의 한 걸음 — 지금 상황(화면·목표 종류)에서 시작하는 덩어리는 그 자체로 목표까지 가는 길
+        # (내다보는 깊이보다 길어도). 덩어리로 해서 잘 됐던 만큼 고른다(익힌 순서를 한 단위로 골라 씀 —
+        # Graybiel 1998, Botvinick 2008). 자꾸 안 됐던 덩어리·이번에 안 쓸 행동이 낀 덩어리는 빼고.
+        g = getattr(self, "current_goal", None) or {}
+        here = getattr(getattr(getattr(self, "_env", None), "screen", None), "kind", None)
+        gk = self._kinds_for(g)
+        for key, ch in self._chunks()["chunks"].items():
+            acts = ch["acts"]
+            if ch["start"] != here or ch["goal"] != gk or any(a in avoid for a in acts):
+                continue
+            ok, n = ch["runs"]
+            if n >= 4 and ok < 0.5 * n:
+                continue
+            found.append(((ok + 1) / (n + 2), [{"action": acts[0], "after": [], "chunk": key}]))
         if not found:
             return None
         return random.choices([f[1] for f in found], weights=[f[0] for f in found], k=1)[0]
@@ -3268,6 +3282,7 @@ class Baby:
     def _chunk_start(self, g, action, avoid=()):
         """목표를 하다가, 몸에 밴 덩어리가 시작되던 바로 그 상황(같은 화면·같은 목표 종류)에서 그 첫 동작을 하면
         그 덩어리를 이어서 한다(생각 없이)."""
+        pick, self._chunk_pick = getattr(self, "_chunk_pick", None), None   # 계획에서 한 걸음으로 고른 덩어리
         if getattr(self, "_chunk_run", None):
             return
         st = self._chunks()
@@ -3282,11 +3297,13 @@ class Baby:
             ok, n = ch["runs"]
             if n >= 4 and ok < 0.5 * n:
                 continue                                  # 덩어리로 해서 자꾸 안 됐다: 지금은 안 씀
-            score = (ok + 1) / (n + 2) + 0.01 * len(acts)
+            score = (ok + 1) / (n + 2) + 0.01 * len(acts) + (10.0 if key == pick else 0.0)
             if best is None or score > best[0]:
                 best = (score, key)
         if best:
             ch = st["chunks"][best[1]]
+            if best[1] == pick:
+                st["planned"] = st.get("planned", 0) + 1
             self._chunk_run = {"key": best[1], "acts": ch["acts"], "after": ch["after"], "i": 1,
                                "goal": g.get("word"), "tick": self.lived}
 
@@ -3373,6 +3390,7 @@ class Baby:
         return {"덩어리": {f"{v['start']} 화면에서 {self._chunk_ko(v['acts'])}": {"만든 걸음": v["made"], "써서 [해냄, 씀]": v["runs"]}
                          for v in st["chunks"].values()},
                 "덩어리로 한 횟수": st.get("runs", 0),
+                "계획에서 한 걸음으로 고른 횟수": st.get("planned", 0),
                 "자주 해낸 순서": dict(sorted(((f"{k.split('|')[0]} 화면에서 {self._chunk_ko(k.split('|')[-1].split('>'))}", n)
                                           for k, n in st["seqs"].items()), key=lambda kv: -kv[1])[:6])}
 
@@ -3965,7 +3983,11 @@ class Baby:
                 planned_steps, plan_origin = [], "unplanned"
             elif computer and sg.get("word"):
                 goal_steps = self._goal_plan(avoid_)
-                if goal_steps:
+                if goal_steps and goal_steps[0].get("chunk"):
+                    # 몸에 밴 덩어리를 한 걸음으로 골랐다: 덩어리째 한다(상상한 계획이 아니라서 계획으로 적거나 지켜보지 않음)
+                    action, planned_steps, plan_origin = goal_steps[0]["action"], [], "unplanned"
+                    self._chunk_pick = goal_steps[0]["chunk"]
+                elif goal_steps:
                     action, planned_steps, plan_origin = goal_steps[0]["action"], goal_steps, "formed"
                     if not getattr(self, "_plan_watch", None):
                         # 이 계획이 내다본 대로 되는지 지켜본다(한 번에 하나)
