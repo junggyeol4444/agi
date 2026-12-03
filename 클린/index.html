@@ -262,8 +262,19 @@ async function toolReset(){
   tool("/reset",{});
 }
 async function loadGrowth(){
+  // 칸마다 접었다 펴는 묶음으로(전에는 앞 6000자만 보여서 뒤에 넣은 칸 — 먼저 돕기·남의 마음·아는 느낌·말하기·
+  // 사람마다 아는 것·잠 — 이 안 보였음)
   const o=document.getElementById("o_growth"); o.textContent="…";
-  const r=await post("/growth",{}); o.textContent=_pretty(r.growth||r).slice(0,6000);
+  const r=await post("/growth",{}); const g=r.growth||r;
+  if(!g || typeof g!=="object" || Array.isArray(g)){ o.textContent=_pretty(g); return; }
+  o.textContent="";
+  for(const [k,v] of Object.entries(g)){
+    const d=document.createElement("details");
+    const sm=document.createElement("summary"); sm.textContent=k; d.appendChild(sm);
+    const body=document.createElement("div"); body.style.whiteSpace="pre-wrap";
+    body.textContent=(v!==null && typeof v==="object" ? _pretty(v) : String(v)).slice(0,4000);
+    d.appendChild(body); o.appendChild(d);
+  }
 }
 async function loadQuestions(){
   const o=document.getElementById("o_q");

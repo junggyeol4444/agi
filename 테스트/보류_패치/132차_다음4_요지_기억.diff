@@ -1,0 +1,231 @@
+diff --git a/baby.py b/baby.py
+index 75d10a2..87e0a9e 100644
+--- a/baby.py
++++ b/baby.py
+@@ -2371,6 +2371,7 @@ class Baby:
+                 self._learn_methods_from(text, title, tick)
+                 self._think_in_groups(title, text, tick)
+                 self.curiosity.pop(title, None)
++                rp["gist"] = self._make_gist(title, text)
+                 self.explored.add(title)
+                 if read["kind"] == "page":
+                     self._look_and_listen(title, tick)
+@@ -2568,7 +2569,12 @@ class Baby:
+         모른다고 한다 — 모른다고 하면 사람이 알려 준다(사용자가 정함 2026-12-02: '몰라'는 처음부터 쓸 수 있음)."""
+         page = self.read_pages.get(word)
+         if page:
+-            return page.get("text"), "📖 직접 읽음"
++            text, faded = self._recall_text(word)
++            if faded:
++                st = self._knows()
++                st["gist_said"] = st.get("gist_said", 0) + 1
++                return text, "📖 읽었지만 흐림(요지만)"
++            return text, "📖 직접 읽음"
+         heard = [a for a in self.heard_answers.get(word, []) if a.get("text") not in (None, "몰라")]
+         if heard:
+             return heard[-1]["text"], "👂 들은 것(확인 안 됨)"
+@@ -2953,6 +2959,51 @@ class Baby:
+                     c["self_found"] = c.get("self_found", 0) + 1
+         return st
+ 
++    GIST_WORDS = 4           # 요지로 남기는 말 수(정해 둔 값)
++    GIST_BELOW = 0.7         # 기억이 이만큼 아래로 흐려지면 읽은 그대로는 못 떠올리고 요지만(아는 느낌의 '흐림'과 같은 선)
++
++    def _make_gist(self, title, text):
++        """읽은 글의 요지: 글의 내용 말 중 아는 말(사전·읽은 것·본 이름)을 차례대로 몇 개, 마지막 내용 말(무엇인지 — 우리말
++        뜻풀이는 '…하는 기계'처럼 끝에 온다)은 꼭. 사람은 읽은 글의 문장 모양은 금방 잊고 뜻은 오래 기억한다(Sachs 1967)."""
++        m = self._language()[0]
++        content = []
++        for s_ in m.segments(text or ""):
++            s_ = s_.strip(" .,!?\"'()[]…·:;")
++            if not s_ or s_.startswith("~") or s_ == title or s_ in content or not re.search(r"[가-힣A-Za-z0-9]", s_):
++                continue
++            content.append(s_)
++        if not content:
++            return []
++        known = set(m.prior) | set(m.names) | set(getattr(self, "read_pages", {}) or {})
++
++        def as_known(c):
++            """아는 말이면 그대로, 아는 말로 시작하면(토씨를 아직 못 떼어 낸 '시간을') 그 아는 말(두 글자 넘는 것)."""
++            if c in known:
++                return c
++            return next((c[:k] for k in range(len(c) - 1, 1, -1) if c[:k] in known), None)
++
++        head = as_known(content[-1]) or content[-1]
++        keep = []
++        for c in content[:-1]:
++            k = as_known(c)
++            if k and k not in keep and k != head and k != title:
++                keep.append(k)
++        return keep[:self.GIST_WORDS - 1] + [head]
++
++    def _recall_text(self, word):
++        """읽은 걸 떠올림: 기억이 또렷하면 읽은 그대로, 흐려졌으면 요지만(다시 읽으면 또렷해짐). 원문은 평생 기억에
++        그대로 있다 — 머릿속에서 떠오르는 게 요지뿐인 것."""
++        page = (getattr(self, "read_pages", {}) or {}).get(word) or {}
++        text = page.get("text") or ""
++        rp = self._recall()
++        r = rp.retention(word, self.lived) if word in rp.items else 1.0
++        if r >= self.GIST_BELOW or not text:
++            return text, False
++        gist = page.get("gist")
++        if gist is None:
++            gist = page["gist"] = self._make_gist(word, text)
++        return (" ".join(gist) if gist else text), bool(gist)
++
+     def _known_word_count(self):
+         """아는 낱말: 직접 읽은 것 + 사람에게 뜻을 들은 것('몰라' 빼고)."""
+         known = set(getattr(self, "read_pages", {}) or {})
+@@ -3287,7 +3338,7 @@ class Baby:
+             if word in told or not page or not page.get("text"):
+                 continue
+             st["_informing"] = word
+-            self._say(env, f"{word} {page['text']}", to="친구")
++            self._say(env, f"{word} {self._recall_text(word)[0]}", to="친구")
+             self._clog(f"🗣 친구가 물었던 '{word}' — 이제 알아서 알려 줌")
+             return
+ 
+@@ -3507,6 +3558,7 @@ class Baby:
+     def _know_view(self):
+         st = self._knows()
+         return {"대답": st["answered"], "묻듯이 대답(잘 모름)": st["unsure"], "몰라(모른다고 함)": st["dunno"],
++                "흐려져서 요지만 말함": st.get("gist_said", 0),
+                 "거리마다 맞았던 비율": {k: {"비율": round(a / (a + b), 2), "겪은 수": a + b - 4}
+                                        for k, (a, b) in st["bins"].items()},
+                 "최근": list(st["log"][-6:])}
+diff --git a/round119_tests/test_computer_world.py b/round119_tests/test_computer_world.py
+index 18d6b49..e981b3f 100644
+--- a/round119_tests/test_computer_world.py
++++ b/round119_tests/test_computer_world.py
+@@ -105,6 +105,7 @@ with tempfile.TemporaryDirectory() as td:
+     assert "틀 '" in r["mind"] and r["say"], r
+     assert b.pending_utterance.get("source") == "human"
+     title = sorted(b.read_pages)[0]
++    b._recall().reread(title, b.lived)            # 방금 다시 읽어 또렷할 때(흐려지면 요지만 — round132 gist 시험)
+     text, where = b._answer_text(title)
+     assert text == b.read_pages[title]["text"] and "직접 읽음" in where
+ 
+diff --git a/round132_tests/run_round132_gist.py b/round132_tests/run_round132_gist.py
+new file mode 100644
+index 0000000..1b6b020
+--- /dev/null
++++ b/round132_tests/run_round132_gist.py
+@@ -0,0 +1,28 @@
++"""Run the round 132 gist memory test in an isolated temporary folder (no network).
++
++Usage: python round132_tests/run_round132_gist.py
++"""
++from pathlib import Path
++import shutil
++import subprocess
++import sys
++import tempfile
++
++ROOT = Path(__file__).resolve().parents[1]
++TEST = Path(__file__).resolve().parent / "test_gist.py"
++
++def main():
++    with tempfile.TemporaryDirectory(prefix="baby-round132-gist-") as td:
++        d = Path(td)
++        for name in ("baby.py", "computer_world.py", "long_memory.py", "language_learning.py", "memory_vault.py", "method_learning.py", "concepts.py", "hypotheses.py", "screen_world.py", "web_source.py", "person_watch.py", "recall_practice.py", "learning_progress.py", "download_guard.py", "config.py"):
++            shutil.copy(ROOT / name, d / name)
++        shutil.copy(TEST, d / TEST.name)
++        r = subprocess.run([sys.executable, "-B", TEST.name], cwd=d, text=True,
++                           encoding="utf-8", errors="replace", stdout=subprocess.PIPE,
++                           stderr=subprocess.STDOUT, timeout=1200)
++        print(r.stdout)
++        print("exit", r.returncode)
++        return r.returncode
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/round132_tests/test_gist.py b/round132_tests/test_gist.py
+new file mode 100644
+index 0000000..594b0fb
+--- /dev/null
++++ b/round132_tests/test_gist.py
+@@ -0,0 +1,84 @@
++"""요지 기억 시험 — 읽은 글은 또렷할 땐 그대로, 흐려지면 요지만 떠오른다(다시 읽으면 또렷해짐).
++
++  근거: 사람은 읽은 글의 문장 모양은 금방 잊고 뜻은 오래 기억한다(Sachs 1967).
++  원문은 평생 기억(읽은 글)에 그대로 있다 — 머릿속에서 떠오르는 게 요지뿐인 것.
++
++  1. 처음 읽을 때 요지를 만듦: 글의 내용 말 중 아는 말 몇 개 + 마지막 내용 말(무엇인지).
++  2. 또렷하면 읽은 그대로 대답, 흐려지면(기억 70% 아래) 요지만 대답 — 아는 느낌은 '읽음·흐림', 요지만 말한 수를 셈.
++  3. 다시 읽으면 또렷해져서 읽은 그대로. 원문은 그대로 남아 있음.
++  4. 시뮬 사람은 요지로 한 짧은 대답을 맞다고 하고 늘려 말해 줌.
++  5. 엔진: 실제로 글을 읽으면 요지가 생김.
++"""
++import pathlib
++import random
++import tempfile
++
++
++def check(name, ok):
++    print(("통과 " if ok else "실패 ") + name)
++    return bool(ok)
++
++
++def main():
++    results = []
++    import baby
++    import computer_world as cw
++    with tempfile.TemporaryDirectory() as td:
++        baby.MEMORY_FILE = str(pathlib.Path(td) / "memory.json")
++        baby.set_setting("world", "computer")
++        random.seed(83)
++        bb = baby.Baby()
++        bb.live(2)
++        m, f = bb._language()
++        m.add_prior(["시간", "기계", "시계"])
++        text = "시간을 나타내는 기계."
++
++        # 1. 요지
++        gist = bb._make_gist("시계", text)
++        results.append(check(f"요지: {gist}", gist[-1] == "기계" and "시간" in gist and len(gist) <= bb.GIST_WORDS))
++
++        # 2. 또렷 → 그대로, 흐림 → 요지
++        bb.read_pages["시계"] = {"text": text, "times": 1, "gist": gist}
++        bb._recall().learned("시계", bb.lived)
++        fresh = bb._answer_text("시계")
++        bb.lived += 300
++        faded = bb._answer_text("시계")
++        kbin = bb._know_bin("시계", faded[1])
++        results.append(check(f"또렷하면 그대로 {fresh}, 흐려지면 요지만 {faded} (아는 느낌 '{kbin}', "
++                             f"요지만 말함 {bb._know_view().get('흐려져서 요지만 말함')})",
++                             fresh == (text, "📖 직접 읽음") and faded[0] == " ".join(gist)
++                             and faded[1].startswith("📖") and kbin == "읽음·흐림"
++                             and bb._know_view().get("흐려져서 요지만 말함") == 1))
++
++        # 3. 다시 읽으면 또렷
++        bb._recall().reread("시계", bb.lived)
++        again = bb._answer_text("시계")
++        results.append(check(f"다시 읽으면 그대로 {again}, 원문은 남아 있음",
++                             again == (text, "📖 직접 읽음") and bb.read_pages["시계"]["text"] == text))
++
++        # 4. 시뮬 사람
++        src = cw.SimSource([{"word": "시계", "definition": text}])
++        person = cw.SimPerson(src, random.Random(2))
++        person.pending = {"intent": "question", "word": "시계", "age": 0}
++        person.hear(" ".join(gist))
++        r = person.maybe_talk(cw.Screen("home", "처음", [], []))
++        results.append(check(f"시뮬 사람은 요지로 한 대답을 맞다고 하고 늘려 말함({r.get('good')}, "
++                             f"'{(r.get('expand') or '')[:10]}')", r.get("good") is True and r.get("expand") == text))
++
++        # 5. 엔진: 읽으면 요지가 생김
++        env = bb._active_world()
++        for _ in range(300):
++            bb.live(1)
++            fresh_pages = [t for t, p in bb.read_pages.items() if t != "시계" and p.get("gist")]
++            if fresh_pages:
++                break
++        page = bb.read_pages.get(fresh_pages[0]) if fresh_pages else {}
++        results.append(check(f"엔진: 글을 읽으면 요지가 생김 {fresh_pages[:1]} → {page.get('gist')}",
++                             bool(fresh_pages) and bool(page.get("gist"))))
++
++    print(f"{sum(results)}/{len(results)} 통과")
++    return 0 if all(results) else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
