@@ -1,0 +1,140 @@
+--- a/baby.py	2026-12-03 17:41:48.329648280 +0900
++++ b/baby.py	2026-12-03 17:41:48.333631447 +0900
+@@ -1145,11 +1145,15 @@
+                     (len(alternatives) == 1 or alternatives[0][1] > alternatives[1][1]) else None}
+         return result
+ 
+-    def imagine_action_sequences(self, signal=None, *, depth=2, width=8, first_action=None):
++    def imagine_action_sequences(self, signal=None, *, depth=2, width=8, first_action=None, reached=None):
+         """Bounded counterfactual rollout of learned transitions; never learn from it.
+ 
+         Weights are conditional model weights, not verified future probabilities.
+         Unknown branches terminate rather than inventing observations.
++        reached: 목표에 닿았나 보는 것(있으면). 닿은 길은 거기서 멈춰 따로 두어, 더 그럴듯하지만 아무 데도 안 가는 길
++        (다시 찾기·기다리기)에 밀려 잘리지 않게 한다 — 목표를 두고 하는 상상은 목표에 닿으면 거기서 멈춘다(수단-목표
++        생각, 돌 무렵부터: Willatts 1990). 전에는 내다보는 걸음이 3으로 자라자 '찾기 → 누르기'로 페이지에 닿는 길이
++        '찾기 → 찾기 → 찾기' 같은 길들에 밀려 잘려서, 찾을 길이 안 떠올라 처음 화면만 맴돌았다.
+         """
+         if depth < 1 or not 1 <= width <= 32 or depth * width > 1024:
+             raise ValueError("rollout bounds exceeded")      # 깊이는 자라며 늘 수 있다(한 번에 하는 일의 양만 막음)
+@@ -1158,6 +1162,7 @@
+             return []
+         frontier = [{"signal": list(observed), "steps": [], "weight": 1.0}]
+         cache = {}
++        done = []                       # 목표에 닿은 길(reached가 있을 때만)
+         for _ in range(depth):
+             expanded = []
+             for path in frontier:
+@@ -1173,16 +1178,17 @@
+                         alternatives = sorted(alternatives, key=lambda x: -x["weight"])[:IMAGINE_TOP]
+                     for alternative in alternatives:
+                         outcome = list(alternative["signal"])
+-                        expanded.append({"signal": outcome,
++                        new = {"signal": outcome,
+                             "steps": path["steps"] + [{"action": action,
+                                 "before": list(path["signal"]), "after": outcome,
+                                 "support": forecast["support"]}],
+                             "weight": path["weight"] * alternative["weight"],
+-                            "source": "imagined"})
++                            "source": "imagined"}
++                        (done if reached is not None and reached(outcome) else expanded).append(new)
+             if not expanded:
+-                return frontier if frontier[0]["steps"] else []
++                return (frontier if frontier[0]["steps"] else []) + done
+             frontier = sorted(expanded, key=lambda p: -p["weight"])[:width]
+-        return frontier
++        return frontier + done
+ 
+     def sensory_word_hypotheses(self, features, lang="ko"):
+         """Soft evidence from sensory/speech co-occurrence, not known-object labels."""
+@@ -1730,10 +1736,11 @@
+         kinds = self._goal_kinds()
+         found = []
+         depth, width = self._plan_reach()
++        reach = lambda sig: "match:yes" in sig and any("scr:" + k in sig for k in kinds)
+         for a in ACTIONS:
+             if a in avoid:
+                 continue
+-            for path in self.imagine_action_sequences(depth=depth, width=width, first_action=a):
++            for path in self.imagine_action_sequences(depth=depth, width=width, first_action=a, reached=reach):
+                 if any(st.get("action") in avoid for st in path["steps"]):
+                     continue
+                 for i, st in enumerate(path["steps"]):
+@@ -4479,6 +4486,10 @@
+                 action = "search" if tried.get("search", 0) < 3 else random.choice(
+                     [a for a in ACTIONS if a not in ("ask", "wait")])
+                 planned_steps, plan_origin = [], "unplanned"
++            elif computer and sg.get("word") and (new_ := self._try_new_method(action)) != action:
++                # 다시 해 보는 중: 떠오르는 계획보다 먼저, 전에 덜 해 본 방법을 해 본다(끈질긴 궁금증 — 늘 하던 계획대로만 하면
++                # 다시 해 보는 뜻이 없다. 목표에 닿는 길이 잘 떠오르게 된 뒤로 계획이 늘 앞서서 덜 해 본 방법을 못 썼다)
++                action, planned_steps, plan_origin = new_, [], "unplanned"
+             elif computer and sg.get("word"):
+                 goal_steps = self._goal_plan(avoid_)
+                 if (goal_steps and not goal_steps[0].get("chunk")
+@@ -4502,10 +4513,6 @@
+                 elif (nav := self._map_route(w, sg["word"])):
+                     # 가는 길(계획)이 안 떠오르고 눈앞에도 없다: 그걸 어디서 봤는지 떠올려 그쪽으로 간다(머릿속 지도)
+                     action, planned_steps, plan_origin = nav, [], "unplanned"
+-                else:
+-                    new = self._try_new_method(action)
+-                    if new != action:
+-                        action, planned_steps, plan_origin = new, [], "unplanned"
+             if avoid_ and action in avoid_ and not stepping:
+                 # 이번에는 늘 하던 길을 안 쓰기로 했다: 다른 걸 해 본다(헤매고 넘어지며 다른 길을 익힘)
+                 action = random.choice([a for a in ACTIONS if a not in avoid_ and a != "wait"])
+--- a/round132_tests/test_quiet_show.py	2026-12-03 17:41:48.338054444 +0900
++++ b/round132_tests/test_quiet_show.py	2026-12-03 17:41:48.341573431 +0900
+@@ -14,6 +14,8 @@
+      거쳐 가는 중이라 '보여 줬는데 반응 없음'으로 안 셈.
+   4. 이번 일에서 끝까지 봤는데 없던 곳은 다시 가지 않음(새 일이면 다시 감).
+   5. 계획의 첫걸음이 이미 와 있는 자리로 오는 걸음이면 안다(그다음 걸음부터 함).
++  6. 목표를 두고 상상할 때 목표에 닿은 길은 따로 두어, 아무 데도 안 가는 그럴듯한 길(다시 찾기·기다리기)에 밀려 잘리지 않음
++     (수단-목표 생각 — Willatts 1990).
+ """
+ import pathlib
+ import random
+@@ -179,6 +181,33 @@
+                              f"페이지로 가는 걸음은 아님 {bb._no_progress(there)}",
+                              bb._no_progress(here) is True and bb._no_progress(there) is False))
+ 
++        # 6. 목표를 두고 하는 상상: 목표에 닿은 길은 아무 데도 안 가는 그럴듯한 길에 밀려 잘리지 않음
++        S0 = ("chg:new", "match:no", "scr:home")
++        S1 = ("chg:new", "match:yes", "scr:results")
++        P = ("chg:new", "match:yes", "scr:page")
++        F = ("chg:new", "match:yes", "scr:file")
++        D = ("chg:new", "match:no", "scr:folder")
++
++        def fake(key):
++            alt = lambda sig, w: {"signal": list(sig), "weight": w}
++            if "scr:home" in key:
++                return {"search": {"alternatives": [alt(S1, 1.0)], "support": 5}}
++            if "scr:results" in key:
++                return {"search": {"alternatives": [alt(S1, 1.0)], "support": 5},
++                        "wait": {"alternatives": [alt(S1, 1.0)], "support": 5},
++                        "read": {"alternatives": [alt(S1, 1.0)], "support": 5},
++                        "follow": {"alternatives": [alt(P, 0.3), alt(F, 0.3), alt(D, 0.4)], "support": 5}}
++            return {}
++        bb.experience_forecasts = fake
++        reach = lambda sig: "match:yes" in sig and "scr:page" in sig
++        hit = lambda paths: [[s["action"] for s in p["steps"]] for p in paths if reach(p["steps"][-1]["after"])
++                             or any(reach(s["after"]) for s in p["steps"])]
++        old = hit(bb.imagine_action_sequences(S0, depth=3, width=3, first_action="search"))
++        new = hit(bb.imagine_action_sequences(S0, depth=3, width=3, first_action="search", reached=reach))
++        del bb.experience_forecasts
++        results.append(check(f"3걸음 앞까지 내다볼 때: 전에는 페이지에 닿는 길이 잘림 {old}, 이제는 남음 {new}",
++                             old == [] and ["search", "follow"] in new))
++
+         view = bb._step_view().get("보여 줬는데 반응이 없어 다른 걸 보여 줌")
+         pv = bb._people_view()["사람"].get("simulation") or {}
+         results.append(check(f"성장 보기: 반응 없어 다른 걸 보여 준 수 {view}, 사람 보기 {pv.get('맞는 걸 보여 주면 반응까지 걸린 걸음(최근)')}·"
+--- a/round131_tests/test_vary.py	2026-12-03 17:41:48.343792459 +0900
++++ b/round131_tests/test_vary.py	2026-12-03 17:41:48.346615108 +0900
+@@ -56,7 +56,7 @@
+ 
+         bb.current_goal = dict(mine)
+ 
+-        def fake_paths(depth=2, width=8, first_action=None):      # 상상한 길(배운 전이 대신 정해 둔 것)
++        def fake_paths(depth=2, width=8, first_action=None, reached=None):      # 상상한 길(배운 전이 대신 정해 둔 것)
+             done_ = ["scr:page", "match:yes"]
+             if first_action == "search":
+                 return [{"weight": 1.0, "steps": [{"action": "search", "after": ["scr:results"]},

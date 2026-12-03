@@ -7,6 +7,10 @@
   / 할 일인데 말로 대답 / 찾기 못 함(말은 맞게 들음) / 그냥 둠 / 물음: 대답 틀림
 그리고 같은 말투에서 같은 선택이 잇달아 3번 이상 틀렸는데도 계속 고른 것(굳은 버릇)과,
 할 일에 말로 대답한 것 중 그때 찾기를 더 믿고 있었던 수.
+
+걸음 보기: python round130_tests/trace_summary.py --걸음 흔적.json 시작-끝
+  그 걸음들에서 한 행동(→ 된 화면)·들은 말·부탁 끝·목표 끝을 차례로, MEASURE_PROBE로 남긴 'why'가 있으면
+  행동을 어느 길로 골랐는지(계획·눈앞에 보임·머릿속 지도·덜 해 본 방법 등)도 같이 보여 줌.
 """
 import json
 import sys
@@ -81,5 +85,29 @@ def main(paths):
     print(f"합 {total}번: {dict(why_all.most_common())}")
 
 
+def show_steps(path, span):
+    """한 판의 흔적에서 걸음 사이(시작-끝)를 차례로 보여 준다."""
+    lo, hi = map(int, span.split("-"))
+    for e in json.load(open(path, encoding="utf-8"))["trace"]:
+        t = e.get("t")
+        if t is None or not lo <= t <= hi:
+            continue
+        k = e.get("k")
+        if k == "act":
+            print(f"{t} 행동 {e['a']} → {e.get('kind')}:{e.get('title')}")
+        elif k == "why":
+            extra = ""
+            if e.get("fn") == "_goal_plan":
+                extra = f" 찾는 화면={e.get('kinds')} 계획={e.get('steps')}"
+                if e.get("search_paths"):
+                    extra += f" 찾기로 시작하는 상상={e['search_paths'][:3]}"
+            print(f"     {t} {e.get('fn')} → {e.get('ret')}{extra}")
+        else:
+            print(f"{t} {k} " + " ".join(f"{a}={b}" for a, b in e.items() if a not in ("k", "t", "belief")))
+
+
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    if len(sys.argv) == 4 and sys.argv[1] == "--걸음":
+        show_steps(sys.argv[2], sys.argv[3])
+    else:
+        main(sys.argv[1:])

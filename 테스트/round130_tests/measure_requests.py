@@ -104,6 +104,36 @@ if _tp:                                                   # 켰을 때만 엿봄
                     "title": getattr(scr, "title", None)})
         return r
     cw.ComputerWorld.step = _cs
+
+    # MEASURE_PROBE=시작-끝 (MEASURE_TRACE와 같이) → 그 걸음들에서 부탁받은 걸 찾을 때 어느 길로 행동을 골랐나(계획·덩어리·
+    # 눈앞에 보임·머릿속 지도·덜 해 본 방법)를 흔적에 'why'로 남김. 계획이 안 떠오르면 '찾기'로 시작하는 상상한 길도 남김.
+    _PR = _os.environ.get("MEASURE_PROBE")
+    if _PR:
+        _lo, _hi = map(int, _PR.split("-"))
+        def _wrap(name):
+            fn = getattr(baby.Baby, name, None)
+            if fn is None:
+                return
+            def w(self, *a, **k):
+                r = fn(self, *a, **k)
+                if _lo <= (self.lived or 0) <= _hi:
+                    extra = {}
+                    if name == "_goal_plan":
+                        extra = {"kinds": list(self._goal_kinds()),
+                                 "steps": [(s.get("action"), sorted(s.get("after") or [])[:6]) for s in (r or [])]}
+                        if not r:
+                            d_, w_ = self._plan_reach()
+                            paths = self.imagine_action_sequences(depth=d_, width=w_, first_action="search")
+                            extra["now"] = sorted(self.last_signal or [])
+                            extra["search_paths"] = [[(s["action"], sorted(x for x in s["after"] if x.startswith(("scr:", "match:"))))
+                                                      for s in p["steps"]] + [round(p["weight"], 3)] for p in paths[:6]]
+                    _TR.append({"k": "why", "t": self.lived, "fn": name,
+                                "ret": (r if isinstance(r, (str, bool, type(None))) else ("plan" if name == "_goal_plan" else str(r)[:80])),
+                                **extra})
+                return r
+            setattr(baby.Baby, name, w)
+        for _n in ("_goal_plan", "_map_route", "_sees_what_it_seeks", "_chunk_next", "_try_new_method", "_reach_action", "_wants_output"):
+            _wrap(_n)
 import time as _time
 b = baby.Baby()
 _t0 = _time.time()
