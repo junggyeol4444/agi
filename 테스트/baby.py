@@ -2662,6 +2662,7 @@ class Baby:
                 frames.append({"틀": key, "겪은 횟수": int(n),
                                "믿음": {self._OPT_KO[o]: round(a / (a + b), 2) for o, (a, b) in v.items()}})
             frames.sort(key=lambda r: -r["겪은 횟수"])
+            carried = {"이어받은 수": f.carried, "최근": [{"전 말투": a, "새로 나눈 말투": b} for a, b in f.carries[-5:]]}
             tones = sorted(((g - b, w, g, b) for w, (g, b) in f.tone_words.items() if g + b >= 2), reverse=True)
             pages = getattr(self, "read_pages", {})
             top = max(pages, key=lambda k: pages[k].get("times", 0)) if pages else None
@@ -2672,6 +2673,7 @@ class Baby:
                 "기억": self.memory_size(), "읽은 페이지": len(pages), "나이(걸음)": self.lived,
                 "말": {"스스로 찾은 끝부분": [{"끝부분": x, "붙어 본 단어 수": n} for n, x in endings if n >= 2],
                        "말 틀": frames[:10],
+                       "같은 말을 새로 나눠 들었을 때 겪은 것 이어받음": carried,
                        "좋은 반응 단어": [w for d, w, g, b in tones if d > 0][:6],
                        "아닌 반응 단어": [w for d, w, g, b in tones[::-1] if d < 0][:6],
                        "말 알아듣기 맞힌 비율(앞 절반→뒤 절반)": [rate(tried[:half]), rate(tried[half:])],
@@ -2796,7 +2798,14 @@ class Baby:
                 word = f.content_word(segs, self._known_words(), things)
         if word is None:
             return {"say": "…", "source": "못 알아들음", "mind": "말 조각이 없음"}
+        carried = f.carried
         frame = f.frame_of(segs, word)
+        for d_ in (pend_, g):
+            # 같은 말을 새로 나눠 들었다(끝부분을 알게 됨): 기다리던 말·하던 일도 지금 말투로 알아본다
+            if isinstance(d_.get("frame"), str) and f.current(d_["frame"]) != d_["frame"]:
+                d_["frame"] = f.current(d_["frame"])
+        if f.carried != carried:
+            self._clog(f"🔤 같은 말을 새로 나눠 들음: '{f.carries[-1][0]}' → '{frame}' (전에 겪은 것 이어받음)")
         self._person_here(self.lived, [word])
         # 하던 일을 시킨 그 사람이 한 말일 때만 그 일을 돕는 말로 듣는다(다른 사람의 말은 그 사람의 새 말)
         on_task = (g.get("from") in self.PERSON_SOURCES and g.get("word") and g.get("frame")

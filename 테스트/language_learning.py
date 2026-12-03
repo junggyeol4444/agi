@@ -16,6 +16,7 @@ import random
 import re
 
 OPTIONS = ("find", "answer", "ignore")
+_PRIOR = {"find": (1.0, 1.0), "answer": (1.0, 1.0), "ignore": (1.0, 2.0)}   # 말투마다 처음 믿음(겪기 전)
 MAX_SUFFIX = 3
 _SPLIT = re.compile(r"[\s\.,!?\"'“”‘’()\[\]{}<>:;·…~\-–—/？！]+")
 
@@ -113,7 +114,7 @@ class FrameLearner:
         self.rng = rng or random.Random()
         # 틀 -> 선택 -> [성공+1, 실패+1]. '그냥 듣기'는 결과를 알 수 없어 처음부터 조금 낮게:
         # 아기는 들으면 뭐든 해 본다(해 봐야 배운다).
-        self.values = defaultdict(lambda: {"find": [1.0, 1.0], "answer": [1.0, 1.0], "ignore": [1.0, 2.0]})
+        self.values = defaultdict(lambda: {o: list(v) for o, v in _PRIOR.items()})
         self.heard = Counter()            # 말 조각이 사람 말에 나온 횟수(내용어/기능어 구분용)
         self.tone_words = defaultdict(lambda: [0, 0])   # 단어 -> [좋음과 같이, 아님과 같이]
         self.history = []                 # (tick, 틀, 선택, 성공) — 얼마나 늘었는지 보기용
@@ -122,6 +123,9 @@ class FrameLearner:
         self.forms = defaultdict(Counter)   # 틀 -> 좋은 반응을 받았을 때 누른 이름의 꼬리(''·'.txt'·'.exe' 등)
         self.not_targets = defaultdict(Counter)   # 틀 -> 보여 줬는데 '아니'였던 화면 종류
         self.last = {}                      # 틀 -> [선택, 맞았나]: 그 말투에서 마지막으로 해 보고 겪은 것
+        self.sounds = {}                    # 들은 소리(나눈 자리 없이) -> 지금 그 소리를 알아듣는 말투
+        self.carries = []                   # 같은 소리를 새로 나눠 듣고 겪은 걸 옮긴 것(최근) [옛 말투, 새 말투]
+        self.carried = 0
 
     # 내용어: 사람 말에서 드물게 나오는 조각(자주 나오는 건 '찾아줘' 같은 기능 조각)
     def content_word(self, segs, known, things=None):
@@ -138,9 +142,81 @@ class FrameLearner:
             return ((2.0 if s in known else 1.0) / (1.0 + self.heard.get(s, 0)), -cands.index(s))
         return max(cands, key=score)
 
+    @staticmethod
+    def sound_of(frame):
+        """말투를 들은 소리 그대로(끝부분을 나눈 자리 없이): '_ 찾아 ~줘'와 '_ 찾아줘'는 같은 소리."""
+        if not isinstance(frame, str):
+            return None
+        out = []
+        for p in frame.split():
+            if p.startswith("~") and out:
+                out[-1] += p[1:]
+            else:
+                out.append(p)
+        return " ".join(out)
+
+    def current(self, frame):
+        """같은 소리를 지금 알아듣는 말투(예전에 나눈 대로 적힌 말투가 와도 지금 말투로)."""
+        if not isinstance(frame, str):
+            return frame
+        return self.sounds.get(self.sound_of(frame), frame)
+
     def frame_of(self, segs, word):
         parts = ["_" if s == word else s for s in segs]
-        return " ".join(parts)
+        frame = " ".join(parts)
+        key = self.sound_of(frame)
+        old = self.sounds.get(key)
+        if old is not None and old != frame:
+            self._carry(old, frame)
+        self.sounds[key] = frame
+        return frame
+
+    def _carry(self, old, new):
+        """같은 소리를 새로 나눠 들었다(끝부분을 알게 됨): 그 말투로 겪은 것을 새로 나눈 말투로 옮긴다. 아이도 통째로
+        익힌 말('찾아줘')을 '찾아 + 줘'로 알게 된 뒤에도 그 말에 무엇을 해야 하는지는 그대로 안다(덩어리로 익힌 말을
+        나중에 나눠 알게 됨 — Tomasello 2003, Bannard·Lieven·Tomasello 2009). 전에는 말을 새로 나누는 순간 처음 듣는
+        말투가 되어 해 오던 일을 다시 헤맸다(따라가 보니 그렇게 들은 부탁의 절반을 못 함 — 아는 말투는 89%)."""
+        ov = self.values.pop(old, None)
+        if ov is not None:
+            nv = self.values[new]
+            b_old, b_new = self._backoff(old), self._backoff(new)
+            for o in OPTIONS:
+                for i in (0, 1):
+                    net = ov[o][i] - _PRIOR[o][i]
+                    if net <= 0:
+                        continue
+                    nv[o][i] += net
+                    if o != "ignore" and b_old != b_new:
+                        # 비슷한 말투(빈자리 뒤 말이 같은 것)에 빌려주던 몫도 새로 나눈 말투 쪽으로 옮김
+                        if b_new is not None:
+                            self.values[b_new][o][i] += net
+                        if b_old is not None and b_old in self.values:
+                            self.values[b_old][o][i] = max(_PRIOR[o][i], self.values[b_old][o][i] - net)
+        k_old, k_new = self._kind_key(old), self._kind_key(new)
+        for table in (self.targets, self.forms, self.not_targets):
+            moved = table.pop(old, None)
+            if not moved:
+                continue
+            table[new].update(moved)
+            if k_old != k_new:
+                if k_new is not None:
+                    table[k_new].update(moved)
+                if k_old is not None and k_old in table:
+                    table[k_old].subtract(moved)
+                    table[k_old] = +table[k_old]
+                    if not table[k_old]:
+                        table.pop(k_old)
+        lo = self.last.pop(old, None)
+        if lo is not None and new not in self.last:
+            self.last[new] = lo
+        av = self.ask_values.pop(old, None)
+        if av is not None:
+            nav = self.ask_values[new]
+            nav[0] += av[0] - 1.0
+            nav[1] += av[1] - 1.0
+        if ov is not None or lo is not None:
+            self.carried += 1
+            self.carries = (self.carries + [[old, new]])[-20:]
 
     def _backoff(self, frame):
         """처음 듣는 틀은 '빈자리 뒤 조각'이 같은 틀들의 경험을 빌린다."""
@@ -155,6 +231,7 @@ class FrameLearner:
             self.heard[s] += 1
 
     def _counts(self, frame):
+        frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         own = self.values[frame]
         b = self._backoff(frame)
         if b is None:
@@ -167,6 +244,7 @@ class FrameLearner:
         """그 말투에서 마지막으로 한 게 맞았으면 또 그걸 하고(이긴 건 또 함), 틀렸거나 처음 듣는 말투면 겪은 만큼 골라 본다
         (해 보면서 배우기). 아이도 맞았던 생각은 그대로 두고 틀렸을 때만 다른 걸 골라 본다(win-stay, lose-sample —
         Bonawitz 외 2014). 전에는 '찾아 줘'에 찾기가 여러 번 맞았어도, 해 본 적 없는 '말로 대답'을 가끔 골라 봤다."""
+        frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         last = self.last.get(frame) if self.WIN_STAY else None
         if last and last[1] and last[0] in allowed:
             return last[0]
@@ -175,15 +253,18 @@ class FrameLearner:
         return max(samples, key=samples.get)
 
     def belief(self, frame):
+        frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         c = self._counts(frame)
         return {o: c[o][0] / (c[o][0] + c[o][1]) for o in OPTIONS}
 
     def evidence(self, frame, option="find"):
         """그 말투에 그 행동을 해 보고 좋았던/아니었던 수(비슷한 말투에서 빌려 온 것 포함)."""
+        frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         c = self._counts(frame)[option]
         return max(0.0, c[0] - 1.0), max(0.0, c[1] - 1.0)
 
     def update(self, frame, option, success, tick=None):
+        frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         if option == "ignore":
             # 그냥 둔 것은 결과를 모른다(아무 반응이 없어도 성공/실패를 알 수 없음).
             self.history.append((tick, frame, option, None))
@@ -234,6 +315,7 @@ class FrameLearner:
 
     def learn_target(self, frame, screen_kind):
         """이 틀로 부탁받았을 때 어떤 화면을 보여 줘야 사람이 좋아했나(겪은 대로)."""
+        frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         self.targets[frame][screen_kind] += 1
         b = self._kind_key(frame)
         if b is not None:
@@ -241,6 +323,7 @@ class FrameLearner:
 
     def learn_not_target(self, frame, screen_kind):
         """이 틀로 부탁받았을 때 이 화면을 보여 줬더니 아니라고 했다."""
+        frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         self.not_targets[frame][screen_kind] += 1
         b = self._kind_key(frame)
         if b is not None:
@@ -248,6 +331,7 @@ class FrameLearner:
 
     def ruled_out(self, frame):
         """좋아한 적은 없고 두 번 넘게 아니라고 한 화면 종류(이 틀, 없으면 비슷한 틀)."""
+        frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         out = set()
         for key in (frame, self._kind_key(frame)):
             if key is None:
@@ -258,11 +342,13 @@ class FrameLearner:
 
     def _blocked(self, frame, kind):
         """이 말투에서 직접 겪어 보니 그 화면은 아니었다(두 번 넘게 '아니', 맞은 적은 없음)."""
+        frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         bad, good = self.not_targets.get(frame) or {}, self.targets.get(frame) or {}
         return bad.get(kind, 0) >= 2 and not good.get(kind)
 
     def _borrowed_kind(self, frame):
         """비슷한 말투(빈자리 뒤 말이 모두 같은 것)에서 빌려 온 화면 종류 — 이 말투에서 직접 겪어 틀린 거면 빌리지 않음."""
+        frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         b = self._kind_key(frame)
         if b is None or not self.targets.get(b):
             return None, False
@@ -274,6 +360,7 @@ class FrameLearner:
         말투에선 여러 번 틀렸으면 빌리지 않고 다시 알아본다 — 아이도 따로 익힌 말이 일반 규칙을 막는다(went가 goed를
         막음 — Marcus 외 1992). 전에는 '_ 페이지 열어줘'가 '_ 파일 열어줘'의 '파일'을 빌려 와서, 파일이 아니라는 말을
         일곱 번 들어도 계속 파일을 열었다."""
+        frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         own = self.targets.get(frame)
         if own:
             return own.most_common(1)[0][0]
@@ -282,12 +369,14 @@ class FrameLearner:
 
     def learn_form(self, frame, tail):
         """이 틀의 부탁에는 이런 꼬리가 붙은 이름을 눌렀을 때 사람이 좋아했다(겪은 대로)."""
+        frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         self.forms[frame][tail] += 1
         b = self._kind_key(frame)
         if b is not None:
             self.forms[b][tail] += 1
 
     def form_counts(self, frame):
+        frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         own = self.forms.get(frame)
         if own:
             return own
@@ -321,7 +410,8 @@ class FrameLearner:
                 "targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.targets.items()},
                 "forms": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.forms.items()},
                 "not_targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.not_targets.items()},
-                "last": {k: list(v) for k, v in self.last.items() if isinstance(k, str)}}
+                "last": {k: list(v) for k, v in self.last.items() if isinstance(k, str)},
+                "sounds": dict(self.sounds), "carries": [list(c) for c in self.carries], "carried": self.carried}
 
     def restore(self, d):
         if not isinstance(d, dict):
@@ -351,6 +441,27 @@ class FrameLearner:
             for h in self.history:
                 if len(h) >= 4 and isinstance(h[1], str) and h[3] is not None:
                     self.last[h[1]] = [h[2], bool(h[3])]
+        self.carries = [list(c) for c in d.get("carries", [])]
+        self.carried = int(d.get("carried", 0))
+        if "sounds" in d:
+            self.sounds = dict(d["sounds"])
+        else:
+            self._join_same_sounds()
+
+    def _join_same_sounds(self):
+        """예전 기억(같은 소리를 여러 말투로 나눠 따로 겪은 것): 소리마다 가장 많이 겪은 말투 하나로 모은다(한 번만)."""
+        self.sounds = {}
+        groups = defaultdict(list)
+        for frame, v in list(self.values.items()):
+            if isinstance(frame, str) and "_" in frame.split():
+                n = sum(v[o][i] - _PRIOR[o][i] for o in OPTIONS for i in (0, 1))
+                groups[self.sound_of(frame)].append((n, frame))
+        for key, rows in groups.items():
+            rows.sort(key=lambda r: (-r[0], r[1]))
+            keep = rows[0][1]
+            for _n, other in rows[1:]:
+                self._carry(other, keep)
+            self.sounds[key] = keep
 
 
 def _has_batchim(word):
