@@ -222,24 +222,34 @@ class FrameLearner:
         if frame:
             self.ask_values[frame][0 if answered else 1] += 1.0
 
+    def _kind_key(self, frame):
+        """보여 줄 화면 종류를 빌려 올 비슷한 말투: 빈자리 뒤 말이 모두 같은 것('파일 열어줘'끼리). 끝말 하나만 같은 건
+        ('파일 열어줘'와 '페이지 열어줘') 무엇을 보여 달라는지가 다를 수 있어 빌리지 않는다 — 아이의 처음 말은 낱말마다
+        따로 익힌 덩어리다(Tomasello 2000). 무엇을 할지(찾기·대답)는 끝말이 같은 말투에서 그대로 빌린다(_backoff)."""
+        parts = frame.split() if isinstance(frame, str) else []
+        if "_" not in parts:
+            return None
+        tail = [p for p in parts[parts.index("_") + 1:] if not p.startswith("~")]
+        return ("kind", " ".join(tail)) if tail else None
+
     def learn_target(self, frame, screen_kind):
         """이 틀로 부탁받았을 때 어떤 화면을 보여 줘야 사람이 좋아했나(겪은 대로)."""
         self.targets[frame][screen_kind] += 1
-        b = self._backoff(frame)
+        b = self._kind_key(frame)
         if b is not None:
             self.targets[b][screen_kind] += 1
 
     def learn_not_target(self, frame, screen_kind):
         """이 틀로 부탁받았을 때 이 화면을 보여 줬더니 아니라고 했다."""
         self.not_targets[frame][screen_kind] += 1
-        b = self._backoff(frame)
+        b = self._kind_key(frame)
         if b is not None:
             self.not_targets[b][screen_kind] += 1
 
     def ruled_out(self, frame):
         """좋아한 적은 없고 두 번 넘게 아니라고 한 화면 종류(이 틀, 없으면 비슷한 틀)."""
         out = set()
-        for key in (frame, self._backoff(frame)):
+        for key in (frame, self._kind_key(frame)):
             if key is None:
                 continue
             bad, good = self.not_targets.get(key, {}), self.targets.get(key, {})
@@ -252,8 +262,8 @@ class FrameLearner:
         return bad.get(kind, 0) >= 2 and not good.get(kind)
 
     def _borrowed_kind(self, frame):
-        """비슷한 말투(뒷말이 같은 것)에서 빌려 온 화면 종류 — 이 말투에서 직접 겪어 틀린 거면 빌리지 않음."""
-        b = self._backoff(frame)
+        """비슷한 말투(빈자리 뒤 말이 모두 같은 것)에서 빌려 온 화면 종류 — 이 말투에서 직접 겪어 틀린 거면 빌리지 않음."""
+        b = self._kind_key(frame)
         if b is None or not self.targets.get(b):
             return None, False
         kind = self.targets[b].most_common(1)[0][0]
@@ -273,7 +283,7 @@ class FrameLearner:
     def learn_form(self, frame, tail):
         """이 틀의 부탁에는 이런 꼬리가 붙은 이름을 눌렀을 때 사람이 좋아했다(겪은 대로)."""
         self.forms[frame][tail] += 1
-        b = self._backoff(frame)
+        b = self._kind_key(frame)
         if b is not None:
             self.forms[b][tail] += 1
 
@@ -281,7 +291,7 @@ class FrameLearner:
         own = self.forms.get(frame)
         if own:
             return own
-        b = self._backoff(frame)
+        b = self._kind_key(frame)
         if b is None or self._borrowed_kind(frame)[1]:
             return Counter()                 # 빌려 온 화면이 이 말투에선 틀렸으니 이름 꼬리도 빌리지 않음
         return self.forms.get(b, Counter())
