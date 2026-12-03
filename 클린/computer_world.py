@@ -601,6 +601,9 @@ class SimPerson:
             return screen.kind in ("results", "error") and screen.title == name
         if act == "run":
             return screen.kind == "output" and screen.title in (name, stem)
+        opened = (getattr(screen, "targets", None) or {}).get("__path__", (None, None))[1]
+        if h.get("kind") == "file" and opened and "." in name and opened.split("/")[-1] != name:
+            return False                  # 같은 이름의 다른 파일을 열었다('시계.exe' 대신 '시계.txt')
         return screen.kind == h.get("kind", "page") and screen.title in (name, stem)     # 눌러서 그것을 열었다
 
     def _path_of(self, word, intent):
@@ -613,18 +616,29 @@ class SimPerson:
                 return path
         return None
 
+    def _right_file(self, path, intent):
+        """부탁한 그 파일인가: 실행해 달라면 프로그램, 파일을 열어 달라면 프로그램이 아닌 것. 사전에 '시계'라는 말이 있어
+        '시계.txt'(글)와 '시계.exe'(프로그램)가 같은 이름으로 함께 있다 — 사람은 어느 쪽을 바라는지 안다.
+        어느 파일인지 모르면(경로가 없으면) 맞는 것으로 친다."""
+        if not path or self.files is None or not hasattr(self.files, "is_program"):
+            return True
+        return bool(self.files.is_program(path)) == (intent == "run_request")
+
     def _next_step(self, screen, p):
-        """사람이 아는 길: 지금 화면에서 부탁한 것 쪽으로 한 걸음(누르기·찾기·실행 중 하나)."""
+        """사람이 아는 길: 지금 화면에서 부탁한 것 쪽으로 한 걸음(누르기·찾기·실행 중 하나).
+        전에는 이름 앞부분만 보고 골라서, '시계 켜줘'에 '시계.txt 눌러 봐' → 그 글에서 '시계 실행해 봐'로 틀린 길을 알려 줬다."""
         word, intent = p["word"], p["intent"]
-        if intent == "run_request" and screen.kind == "file" and screen.title == word:
+        targets = getattr(screen, "targets", None) or {}
+        if (intent == "run_request" and screen.kind == "file" and screen.title == word
+                and self._right_file(targets.get("__path__", (None, None))[1], intent)):
             return ("run", word, "output")
         names = [n for n in (screen.resolve(t) for t in screen.visible()) if n]
-        targets = getattr(screen, "targets", None) or {}
         for n in names:
-            kind = (targets.get(n) or ("page",))[0]
+            kind, path = (tuple(targets.get(n) or ("page",)) + (None,))[:2]
             if intent == "request" and n == word and kind == "page":
                 return ("follow", n, "page")
-            if intent != "request" and kind == "file" and n.rsplit(".", 1)[0] == word:
+            if (intent != "request" and kind == "file" and n.rsplit(".", 1)[0] == word
+                    and self._right_file(path, intent)):
                 return ("follow", n, "file")
         if intent != "request":
             path = self._path_of(word, intent)
