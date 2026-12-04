@@ -2600,6 +2600,8 @@ class Baby:
             g = self.current_goal or {}
             m = g.setdefault("methods", {})
             m[action] = m.get(action, 0) + 1            # 이 목표에 어떤 방법을 써 봤나
+            # 몇 걸음째 화면이 하나도 안 바뀌었나(새 화면도, 더 내려 본 것도 없음)
+            g["still"] = g.get("still", 0) + 1 if env.last_effect in ("same", "end") else 0
             acts = g.setdefault("acts", [])
             kb = (getattr(self, "_node_before", None) or "?:").split(":", 1)[0]
             acts.append([action, kb, env.screen.kind, env.last_effect == "new"])   # 무엇을, 어느 화면에서, 어디로 갔나
@@ -3046,6 +3048,7 @@ class Baby:
         return tuple(g.get("avoid") or ())
 
     _WAY_KO = {"search": "찾기", "home": "처음 화면", "links": "이어진 글 누르기"}
+    STUCK_AFTER = 4          # 부탁받은 걸 찾다가 이만큼 걸음째 화면이 하나도 안 바뀌면 늘 하던 길로 다시 시작(정해 둔 값)
 
     def _note_way(self, g, found):
         st = self._practice()
@@ -3069,6 +3072,7 @@ class Baby:
     def _practice_view(self):
         st = self._practice()
         return {"길마다 [해냄, 해 봄]": {self._WAY_KO.get(k, k): v for k, v in st["ways"].items()},
+                "막혀서 늘 하던 길로 다시 시작한 수": st.get("restarts", 0),
                 "늘 하던 길": self._WAY_KO.get(self._habit()) if self._habit() else None,
                 "다른 길로 해 봄 [해냄, 해 봄]": st["varied"], "늘 하던 대로 [해냄, 해 봄]": st["usual"],
                 "막혀서 다른 길로 바꿈 [해냄, 해 봄]": st.get("switched", [0, 0]),
@@ -4533,6 +4537,7 @@ class Baby:
                 and pend.get("option") == "find" and pend.get("word") == g["word"]):
             return
         q = g.setdefault("quiet", {"kind": None, "since": None, "out": []})
+        q.setdefault("steps", {})
         kind = self._shown_kind(env, g)
         stp = getattr(self, "_step", None) or {}
         if kind is not None and stp.get("tick") == tick and stp.get("goal") == g["word"]:
@@ -4551,11 +4556,15 @@ class Baby:
         if q["kind"] != kind:
             q["kind"], q["since"] = kind, tick
             return
-        if kind not in q["out"] and tick - q["since"] >= self._quiet_wait(g["from"]):
+        # 이번 일에서 그 종류를 보여 주며 조용했던 걸음을 모두 합해 센다(나갔다가 다시 같은 걸 보여 줘도 이어서) — 전에는
+        # 이어서 보여 준 걸음만 세서, 파일을 열었다 나갔다 하며 같은 파일을 네 번 다시 보여 주는 동안 '아님'으로 안 봤다
+        steps = q["steps"]
+        steps[kind] = steps.get(kind, 0) + 1
+        if kind not in q["out"] and steps[kind] >= self._quiet_wait(g["from"]):
             q["out"].append(kind)
             st = self._steps()
             st["quiet"] = st.get("quiet", 0) + 1
-            self._clog(f"🤫 '{g['word']}' — {kind} 화면을 보여 줬는데 {tick - q['since']}걸음 동안 반응이 없음 → 다른 걸 보여 줘 봄")
+            self._clog(f"🤫 '{g['word']}' — {kind} 화면을 보여 줬는데 모두 {steps[kind]}걸음 동안 반응이 없음 → 다른 걸 보여 줘 봄")
 
     def _note_react(self, pend, env):
         """맞는 걸 보여 주자 좋아했다: 보여 주기 시작한 때부터 반응까지 걸린 걸음 수를 그 사람 몫으로 적는다."""
@@ -4685,6 +4694,18 @@ class Baby:
                 elif (nav := self._map_route(w, sg["word"])):
                     # 가는 길(계획)이 안 떠오르고 눈앞에도 없다: 그걸 어디서 봤는지 떠올려 그쪽으로 간다(머릿속 지도)
                     action, planned_steps, plan_origin = nav, [], "unplanned"
+                elif (sg.get("still", 0) >= self.STUCK_AFTER and (habit_ := self._habit()) in self.WAY_KEYS
+                      and habit_ not in avoid_):
+                    # 계획도 안 떠오르고, 눈앞에도 머릿속 지도에도 없는데 몇 걸음째 아무것도 안 바뀐다: 늘 해내던 길로
+                    # 다시 시작한다 — 사람도 따져 볼 수 없을 땐 손에 익은 대로 한다(Daw·Niv·Dayan 2005). 전에는 대답
+                    # 화면에 머문 채 읽기·실행·기다리기만 23걸음 하다 시간이 다 됐다.
+                    w.focus = sg["word"]
+                    action, planned_steps, plan_origin = habit_, [], "unplanned"
+                    sg["still"] = 0
+                    sg["restarts"] = sg.get("restarts", 0) + 1
+                    st_ = self._practice()
+                    st_["restarts"] = st_.get("restarts", 0) + 1
+                    self._clog(f"🔁 '{sg['word']}': 몇 걸음째 그대로라 늘 하던 길({self._WAY_KO.get(habit_, habit_)})로 다시 시작")
                 else:
                     new = self._try_new_method(action)
                     if new != action:
