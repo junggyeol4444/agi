@@ -717,6 +717,7 @@ class Baby:
         self.mind_state={}        # 남의 마음: 사람이 무엇을 봤나(자리에 있었나), 옮겨진 걸 아는지, 말해 주면 쓸모 있었나
         self.know_state={}        # 아는 느낌: 대답할 거리(어디서 알았나·또렷한가)마다 대답이 맞았던 비율(겪은 것)
         self.speech_state={}      # 말하기: 한 번에 말하는 낱말 수(써 보며 늚), 못 알아들었던 일엔 더 말하기
+        self.run_state={}         # 해 보니 실행되는 것: 파일 이름 끝(.exe·.txt 등)마다 [실행됨, 안 됨]
         self.people_state={}      # 사람마다 아는 것: 누가 무엇을(어느 무리를) 알고 몰랐나, 누가 무엇을 물었나, 누구에게 알려 줬나
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
@@ -1706,14 +1707,21 @@ class Baby:
             if keep:
                 cands = keep                # 눌러 보니 폴더였던 것은 빼고(다 그렇다면 그대로)
             kinds = self._goal_kinds()
-            sure = [c for c in cands if self._leads_to(here, c) in kinds]
-            other = [c for c in cands if self._leads_to(here, c) is None]
-            if sure or other:
-                cands = sure or other       # 눌러 보니 바라는 종류였던 것 먼저, 아직 모르는 것 다음(이번에 반응 없던 종류는 뒤로)
+            wrong = [c for c in cands if self._leads_to(here, c) not in (None,) + tuple(kinds)]
+            if wrong and len(wrong) < len(cands):
+                # 눌러 보니 지금 바라는 종류가 아니던 것은 빼고(이번에 반응 없던 종류 등) — 아직 안 눌러 본 건 해 볼 만하다
+                # (전에는 눌러 봐서 아는 것만 골라서, 같은 이름의 프로그램처럼 안 눌러 본 걸 끝내 안 해 봤다)
+                cands = [c for c in cands if c not in wrong]
+            tried = [c for c in cands if c not in (g.get("no_run") or [])]
+            if tried and self._wants_output():
+                cands = tried               # 실행해 봤는데 안 된 것은 빼고(같은 이름의 다른 것을 해 봄)
             counts = self._language()[1].form_counts(g.get("frame")) if g.get("frame") else {}
             if len(set(cands)) > 1:
                 score = {c: random.betavariate(1 + counts.get(c[len(goal):], 0), 1 + sum(counts.values()) - counts.get(c[len(goal):], 0))
                          for c in sorted(set(cands))}
+                if self._wants_output():
+                    # 실행해야 하는 부탁: 해 보니 실행되던 끝 이름(.exe 등)일수록 먼저(무엇으로 무엇을 할 수 있는지 겪은 대로)
+                    score = {c: s * self._runs_ok(self._tail(c)) for c, s in score.items()}
                 env.focus = max(score, key=score.get)
             elif cands and cands[0] != goal:
                 # 그 말로 시작하는 게 하나뿐('시계.exe')이면 그걸 마음에 둔다 — 이 말투에서 다른 꼬리만 좋아했던 게 아니면
@@ -1791,10 +1799,72 @@ class Baby:
         return "follow"
 
     def _at_target_file(self, w):
-        """찾던 것을 열어 놓은 화면인가(그 이름의 파일 화면)."""
-        goal = (getattr(self, "current_goal", None) or {}).get("word")
+        """찾던 것을 열어 놓은 화면인가(그 이름의 파일 화면). 이번 일에서 실행해 봤는데 안 된 파일이면 아님
+        (같은 이름의 글 파일 '시계.txt'를 열어 놓고 실행을 되풀이하지 않게)."""
+        g = getattr(self, "current_goal", None) or {}
+        goal = g.get("word")
         t = w.screen.title or ""
+        if self._file_name(getattr(w.screen, "source", None)) in (g.get("no_run") or []):
+            return False
         return bool(goal) and w.screen.kind == "file" and (t == goal or t.rsplit(".", 1)[0] == goal)
+
+    def _at_no_run_file(self, w):
+        """이번 일에서 실행해 봤는데 안 된 파일을 열어 놓은 화면인가."""
+        g = getattr(self, "current_goal", None) or {}
+        return (w.screen.kind == "file"
+                and self._file_name(getattr(w.screen, "source", None)) in (g.get("no_run") or []))
+
+    # ───────────── 해 보니 실행되는 것(무엇으로 무엇을 할 수 있나) ─────────────
+    def _runs(self):
+        st = getattr(self, "run_state", None)
+        if not isinstance(st, dict) or "tails" not in st:
+            st = self.run_state = {"tails": {}, "log": []}
+        return st
+
+    @staticmethod
+    def _file_name(source):
+        """화면 출처('file:폴더/시계.txt')에서 파일 이름(끝 이름 포함). 파일 화면이 아니면 None."""
+        if isinstance(source, str) and source.startswith("file:"):
+            return source.split(":", 1)[1].replace("\\", "/").split("/")[-1] or None
+        return None
+
+    @staticmethod
+    def _tail(name):
+        """이름의 끝 이름('.exe'·'.txt', 없으면 '')."""
+        name = str(name or "")
+        return "." + name.rsplit(".", 1)[1].lower() if "." in name else ""
+
+    def _runs_ok(self, tail):
+        """그 끝 이름의 파일을 실행해 봤을 때 된 정도(겪은 대로, 안 해 봤으면 반반)."""
+        ok, bad = self._runs()["tails"].get(tail, [0, 0])
+        return (1 + ok) / (2 + ok + bad)
+
+    def _run_note(self, env, action):
+        """연 파일을 실행해 봤다: 실행됐나(결과 화면이 떴나)를 파일 이름의 끝(.exe·.txt 등)마다 센다 — 아이도 이것저것
+        해 보면서 무엇으로 무엇을 할 수 있는지 배우고(Gibson 1988), 한 번 본 쓰임을 오래 기억한다(Casler·Kelemen 2005).
+        하던 일에서 실행이 안 된 파일은 이번엔 다시 실행하지 않고 같은 이름의 다른 것을 해 본다. 전에는 사전에 있는 '시계'
+        글 파일(시계.txt)을 열어 놓고 실행을 되풀이하다가 시간이 다 됐다."""
+        if action != "run":
+            return
+        name = self._file_name(getattr(self, "_source_before", None))
+        if not name:
+            return
+        ran = env.screen.kind == "output" and env.last_effect == "new"
+        st = self._runs()
+        row = st["tails"].setdefault(self._tail(name), [0, 0])
+        row[0 if ran else 1] += 1
+        st["log"] = (st["log"] + [{"tick": self.lived, "파일": name, "됨": ran}])[-20:]
+        g = self.current_goal or {}
+        if not ran and g.get("word") and name.rsplit(".", 1)[0] == g["word"]:
+            bad = g.setdefault("no_run", [])
+            if name not in bad:
+                bad.append(name)
+                self._clog(f"⚙ '{name}'을(를) 실행해 봤는데 안 됨 → 같은 이름의 다른 것을 해 봄")
+
+    def _run_view(self):
+        st = self._runs()
+        return {"끝 이름마다 [실행됨, 안 됨]": {t or "(끝 이름 없음)": list(v) for t, v in sorted(st["tails"].items())},
+                "최근": list(st["log"][-6:])}
 
     def _goal_kinds(self):
         """부탁받은 걸 '보여 준' 것으로 칠 화면: 그 말 틀로 좋은 반응을 받았던 화면(배운 것).
@@ -2497,6 +2567,7 @@ class Baby:
             elif kind in ("away", "back"):
                 self._person_left(kind == "away", env, tick)
         self._quiet_check(env, ev, tick)              # 보여 주고 있는데 반응이 없나(말 없는 '아니')
+        self._run_note(env, action)                   # 연 파일을 실행해 봤으면 됐나
         pend = getattr(self, "pending_utterance", None) or {}
         if pend and tick - pend.get("tick", tick) >= self.UTTERANCE_PATIENCE:
             # 반응이 끝내 없었다: 해 본 것이 맞았는지 모른 채 끝 → 맞지 않았던 것으로 배운다
@@ -2755,6 +2826,7 @@ class Baby:
                 "아는 느낌": self._know_view(),
                 "말하기": self._speech_view(),
                 "사람마다 아는 것": self._people_view(),
+                "해 보니 실행되는 것": self._run_view(),
                 "잠": {"잔 횟수": (getattr(self, "sleep_state", None) or {}).get("count", 0),
                        "한 번에 깨어 있는 걸음(단계에 따라)": self._awake_span(),
                        "최근 잠": list((getattr(self, "sleep_state", None) or {}).get("log", [])[-5:])},
@@ -4252,6 +4324,7 @@ class Baby:
         return {"들은 도움말": st.get("heard", 0), "찾다가 못 끝냄(찾기를 고른 건 맞음)": st.get("unfinished", 0),
                 "앞 말에 대한 덧말로 들음": st.get("again", 0),
                 "보여 줬는데 반응이 없어 다른 걸 보여 줌": st.get("quiet", 0),
+                "보여 주는데 다른 걸 해 보라고 해서 그 화면은 뺌": st.get("redirected", 0),
                 "말투마다": best,
                 "부탁 하나에 들은 도움말(앞 절반 → 뒤 절반)": [avg(tasks[:half]), avg(tasks[half:])],
                 "최근": list(st["log"][-6:])}
@@ -4461,6 +4534,17 @@ class Baby:
             return
         q = g.setdefault("quiet", {"kind": None, "since": None, "out": []})
         kind = self._shown_kind(env, g)
+        stp = getattr(self, "_step", None) or {}
+        if kind is not None and stp.get("tick") == tick and stp.get("goal") == g["word"]:
+            # 보여 주는 중에 그 사람이 다른 걸 해 보라고 했다(도움말): 이 화면은 아니었다 — 아이도 어른이 다른 걸
+            # 가리키면 방금 보인 건 아니었다고 알아듣는다
+            if kind not in q["out"]:
+                q["out"].append(kind)
+                st = self._steps()
+                st["redirected"] = st.get("redirected", 0) + 1
+                self._clog(f"👉 '{g['word']}' — {kind} 화면을 보여 주는데 다른 걸 해 보라고 함 → 이 화면은 아닌가 봄")
+            q["kind"] = q["since"] = None
+            return
         if kind is None or ev or not self._mind().get("present", True):
             q["kind"] = q["since"] = None          # 보여 주는 중이 아니거나, 사람이 무슨 말을 했거나, 자리에 없다
             return
@@ -4578,7 +4662,8 @@ class Baby:
                     [a for a in ACTIONS if a not in ("ask", "wait")])
                 planned_steps, plan_origin = [], "unplanned"
             elif computer and sg.get("word"):
-                goal_steps = self._goal_plan(avoid_)
+                # 이번에 실행해 봤는데 안 된 파일을 열어 놓았으면 또 실행하는 계획은 세우지 않는다
+                goal_steps = self._goal_plan(tuple(avoid_) + (("run",) if self._at_no_run_file(w) else ()))
                 if (goal_steps and not goal_steps[0].get("chunk")
                         and self._no_progress(goal_steps[0]) and self._sees_what_it_seeks(w)):
                     # 계획의 첫걸음이 지금 이 모습(화면 종류·찾던 것인지)으로 오는 걸음인데 이미 와 있고, 찾던 게 눈앞에 보인다:
@@ -4627,6 +4712,7 @@ class Baby:
         effect_prediction = self.action_effect_prediction(action, world_before)
         if computer:
             self._where_before = (getattr(w.screen, "title", None), w.focus)
+            self._source_before = getattr(w.screen, "source", None)
             self._node_before = self._node_of(w.screen)
             self._names_before = [n for n in (w.screen.resolve(t) for t in w.screen.visible()) if n]
         if computer and action == "ask":
@@ -6725,7 +6811,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "milestone_state", "plan_state", "chunk_state", "help_state", "mind_state", "know_state", "speech_state", "people_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "milestone_state", "plan_state", "chunk_state", "help_state", "mind_state", "know_state", "speech_state", "people_state", "run_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):

@@ -11,7 +11,8 @@
   2. 사람이 자리에 없거나 무슨 말을 하면 '반응 없음'으로 안 셈. 새 일이면 다시 처음부터.
   3. 눌러 보니 같은 이름의 폴더였던 이름은 찾는 것으로 안 봄(눈앞에 보여도 안 누르고, 지도로도 거기로 안 감). 같은 이름이
      여럿 보이면 눌러 보니 바라는 종류로 가던 것을 먼저 마음에 둠. 실행 결과를 바라는 줄 알 때 프로그램 파일을 열어 둔 건
-     거쳐 가는 중이라 '보여 줬는데 반응 없음'으로 안 셈.
+     거쳐 가는 중이라 '보여 줬는데 반응 없음'으로 안 셈. 보여 주는 중에 그 사람이 다른 걸 해 보라고 하면(도움말) 그 화면은
+     바로 뺌. 눌러 봐서 아는 이름만 고르지 않고 아직 안 눌러 본 이름도 해 봄(바라는 종류가 아니던 것만 뺌).
   4. 이번 일에서 끝까지 봤는데 없던 곳은 다시 가지 않음(새 일이면 다시 감).
   5. 계획의 첫걸음이 이미 와 있는 자리로 오는 걸음이면 안다(그다음 걸음부터 함).
 """
@@ -127,6 +128,29 @@ def main():
         f_file = env.focus
         results.append(check(f"페이지를 바라면 '{f_page}', 파일을 바라면 '{f_file}'를 마음에 둠(눌러 보니 어디로 갔는지 앎)",
                              f_page == "볼거리" and f_file == "볼거리.txt"))
+
+        # 보여 주는 중에 그 사람이 다른 걸 해 보라고 함(도움말) → 그 화면은 바로 뺌
+        fr5 = "_ 실행해줘"
+        start("시계", frame=fr5)
+        show("page", "시계")
+        bb.lived += 1
+        bb._step = {"word": "시계", "frame": fr5, "action": "search", "tick": bb.lived, "did": None,
+                    "text": "시계 찾아봐", "goal": "시계", "heard": "시계"}
+        bb._quiet_check(env, {"type": "utter", "text": "시계 찾아봐"}, bb.lived)
+        red = list((bb.current_goal.get("quiet") or {}).get("out") or [])
+        results.append(check(f"보여 주는 중에 다른 걸 해 보라고 하면 그 화면은 바로 뺌 {red}, 성장 보기 "
+                             f"{bb._step_view().get('보여 주는데 다른 걸 해 보라고 해서 그 화면은 뺌')}",
+                             red == ["page"] and bb._step_view().get("보여 주는데 다른 걸 해 보라고 해서 그 화면은 뺌") == 1))
+        # 아직 안 눌러 본 이름은 해 볼 만함(눌러 봐서 아는 것만 고르지 않음)
+        mp = bb._maps()
+        mp["edges"]["results:시계"] = {"시계": "page:시계"}
+        env.screen = cw.Screen("results", "시계", ["시계", "시계.exe"], links={"시계", "시계.exe"})
+        start("시계", frame="_ 켜 ~줘")                     # 처음 듣는 말투(무엇을 보여 줘야 할지 모름)
+        seen = set()
+        for _ in range(40):
+            bb._computer_focus(env)
+            seen.add(env.focus)
+        results.append(check(f"아직 안 눌러 본 이름도 해 봄(처음 듣는 말투): {sorted(seen)}", seen == {"시계", "시계.exe"}))
 
         # 3. 같은 이름의 폴더
         start("기타", frame=fr2)
