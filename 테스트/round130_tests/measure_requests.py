@@ -168,6 +168,8 @@ print(json.dumps({"seed": seed, "got": got, "done": done, "run_how": how, "quest
                   "mind": (b._mind_view() if hasattr(b, "_mind_view") else None),
                   "know": (b._know_view() if hasattr(b, "_know_view") else None),
                   "speech": (b._speech_view() if hasattr(b, "_speech_view") else None),
+                  "steps": ({k: v for k, v in b._step_view().items() if k not in ("말투마다", "최근")}
+                            if hasattr(b, "_step_view") else None),
                   "sleep": (getattr(b, "sleep_state", None) or {}).get("count"),
                   "world_pages": len(list(b._active_world().source.titles())),
                   "people": (b._people_view() if hasattr(b, "_people_view") else None),

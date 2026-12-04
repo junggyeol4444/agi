@@ -105,6 +105,7 @@ with tempfile.TemporaryDirectory() as td:
     assert "틀 '" in r["mind"] and r["say"], r
     assert b.pending_utterance.get("source") == "human"
     title = sorted(b.read_pages)[0]
+    b._recall().reread(title, b.lived)            # 방금 다시 읽어 또렷할 때(흐려지면 요지만 — round132 gist 시험)
     text, where = b._answer_text(title)
     assert text == b.read_pages[title]["text"] and "직접 읽음" in where
 

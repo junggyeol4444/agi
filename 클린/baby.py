@@ -1670,7 +1670,24 @@ class Baby:
             return False
         if env.screen.kind not in ("results", "home", "folder") and env.screen.title in (tgt, str(tgt).rsplit(".", 1)[0]):
             return False            # 이미 그걸 열어 놓았다(찾기 결과 화면 제목은 찾은 말이라 빼고 본다)
+        if self._leads_elsewhere(self._node_of(env.screen), tgt):
+            return False            # 전에 눌러 보니 찾는 게 아닌 곳(폴더 등)으로 갔다
         return any(env.screen.resolve(t) == tgt for t in env.screen.visible())
+
+    def _leads_to(self, node, name):
+        """머릿속 지도: 그 화면에서 그걸 누르면 갔던 화면의 종류(모르면 None)."""
+        dest = self._maps()["edges"].get(node, {}).get(name)
+        return dest.split(":", 1)[0] if dest else None
+
+    def _leads_elsewhere(self, node, name):
+        """머릿속 지도에 '그 화면에서 그걸 누르면 어디로 가는지'가 있고, 그곳이 내용이 있는 화면이 아니다(눌러 보니 같은
+        이름의 폴더였다) — 이름이 같아도 찾는 그것은 아니다. 가 본 곳을 아는 아이는 같은 이름이 붙은 다른 곳으로 다시 가지
+        않는다(머릿속 지도 — Tolman 1948). 내용이 있는 화면(파일 등)은 바라는 것이 아니어도 거쳐 가는 길일 수 있어 막지
+        않는다(프로그램 파일을 열어야 실행할 수 있음)."""
+        if not (getattr(self, "current_goal", None) or {}).get("word"):
+            return False
+        kind = self._leads_to(node, name)
+        return kind is not None and kind not in self.CONTENT_KINDS
 
     def _computer_focus(self, env):
         g = getattr(self, "current_goal", None) or {}
@@ -1684,6 +1701,15 @@ class Baby:
                 name = env.screen.resolve(t)
                 if name and (name == goal or (name.startswith(goal) and name[len(goal):len(goal) + 1] == ".")):
                     cands.append(name)
+            here = self._node_of(env.screen)
+            keep = [c for c in cands if not self._leads_elsewhere(here, c)]
+            if keep:
+                cands = keep                # 눌러 보니 폴더였던 것은 빼고(다 그렇다면 그대로)
+            kinds = self._goal_kinds()
+            sure = [c for c in cands if self._leads_to(here, c) in kinds]
+            other = [c for c in cands if self._leads_to(here, c) is None]
+            if sure or other:
+                cands = sure or other       # 눌러 보니 바라는 종류였던 것 먼저, 아직 모르는 것 다음(이번에 반응 없던 종류는 뒤로)
             counts = self._language()[1].form_counts(g.get("frame")) if g.get("frame") else {}
             if len(set(cands)) > 1:
                 score = {c: random.betavariate(1 + counts.get(c[len(goal):], 0), 1 + sum(counts.values()) - counts.get(c[len(goal):], 0))
@@ -1738,6 +1764,12 @@ class Baby:
 
     CONTENT_KINDS = ("page", "file", "output")
 
+    def _no_progress(self, step):
+        """계획한 걸음 뒤의 모습(화면 종류·찾던 것인지)이 지금과 같다 — 그 걸음은 이미 와 있는 자리로 오는 것."""
+        key = lambda sig: sorted(str(x) for x in (sig or ()) if str(x).startswith(("scr:", "match:")))
+        now = key(getattr(self, "last_signal", None))
+        return bool(now) and key(step.get("after")) == now
+
     def _wants_output(self):
         """이 말투의 부탁은 '실행 결과'를 보여 줘야 하나(겪은 대로): 좋아했던 화면이 실행 결과였거나,
         아직 모르는데 열어서 보여 준 화면(파일·글)이 여러 번 '아니'였으면."""
@@ -1770,11 +1802,14 @@ class Baby:
         g = getattr(self, "current_goal", None) or {}
         if g.get("frame"):
             f = self._language()[1]
+            quiet = set((g.get("quiet") or {}).get("out") or ())    # 이번 일에서 보여 줘도 반응이 없던 종류
             kind = f.target_kind(g["frame"])
-            if kind:
+            if kind and kind not in quiet:
                 return (kind,)
             # 아직 맞은 적 없으면: 보여 줬다가 여러 번 '아니'였던 화면은 빼고 찾아본다
-            left = tuple(k for k in self.CONTENT_KINDS if k not in f.ruled_out(g["frame"]))
+            left = tuple(k for k in self.CONTENT_KINDS if k not in f.ruled_out(g["frame"]) and k not in quiet)
+            if not left:
+                left = tuple(k for k in self.CONTENT_KINDS if k not in quiet and k != kind)
             return left or self.CONTENT_KINDS
         return self.CONTENT_KINDS
 
@@ -1876,6 +1911,13 @@ class Baby:
                 return
         cur = getattr(self, "curiosity", None) or {}
         read = getattr(self, "read_pages", {})
+        gaps = (getattr(self, "know_state", None) or {}).get("gaps") or {}
+        open_gaps = [w for w in gaps if w not in read and w not in probs]
+        if open_gaps and random.random() < self.GAP_SEEK_PROB:
+            w = max(reversed(open_gaps), key=lambda x: gaps[x].get("tick", 0))   # 가장 최근에 몰랐던 것부터
+            self.current_goal = {"word": w, "since": self.lived, "from": "self", "gap": True, "methods": {}}
+            self._clog(f"🔎 몰랐던 걸 알아내러 감: '{w}' (물었을 때 몰랐음)")
+            return
         cands = [(n, w) for w, n in cur.items() if isinstance(n, (int, float)) and n >= SELF_GOAL_CURIOSITY
                  and w not in read and w not in probs]
         if cands and random.random() < SELF_GOAL_PROB:
@@ -2371,6 +2413,8 @@ class Baby:
                 self._learn_methods_from(text, title, tick)
                 self._think_in_groups(title, text, tick)
                 self.curiosity.pop(title, None)
+                self._close_gap(title)
+                rp["gist"] = self._make_gist(title, text)
                 self.explored.add(title)
                 if read["kind"] == "page":
                     self._look_and_listen(title, tick)
@@ -2452,6 +2496,7 @@ class Baby:
                 self._mind_reply(False, ev.get("text", ""))
             elif kind in ("away", "back"):
                 self._person_left(kind == "away", env, tick)
+        self._quiet_check(env, ev, tick)              # 보여 주고 있는데 반응이 없나(말 없는 '아니')
         pend = getattr(self, "pending_utterance", None) or {}
         if pend and tick - pend.get("tick", tick) >= self.UTTERANCE_PATIENCE:
             # 반응이 끝내 없었다: 해 본 것이 맞았는지 모른 채 끝 → 맞지 않았던 것으로 배운다
@@ -2568,7 +2613,12 @@ class Baby:
         모른다고 한다 — 모른다고 하면 사람이 알려 준다(사용자가 정함 2026-12-02: '몰라'는 처음부터 쓸 수 있음)."""
         page = self.read_pages.get(word)
         if page:
-            return page.get("text"), "📖 직접 읽음"
+            text, faded = self._recall_text(word)
+            if faded:
+                st = self._knows()
+                st["gist_said"] = st.get("gist_said", 0) + 1
+                return text, "📖 읽었지만 흐림(요지만)"
+            return text, "📖 직접 읽음"
         heard = [a for a in self.heard_answers.get(word, []) if a.get("text") not in (None, "몰라")]
         if heard:
             return heard[-1]["text"], "👂 들은 것(확인 안 됨)"
@@ -2843,12 +2893,15 @@ class Baby:
         return {"say": reply, "source": where, "mind": mind}
 
     def _say_answer(self, word, env, source):
-        """물은 말에 대답한다(아는 느낌을 거쳐). 친구가 물었으면 친구에게."""
+        """물은 말에 대답한다(아는 느낌을 거쳐). 친구가 물었으면 친구에게. '몰라'라고 했으면 몰랐던 것으로 남겨
+        나중에 스스로 알아낸다."""
         reply, where = self._answer_text(word)
         reply, where, know = self._know_check(word, reply, where)
         reply = self._fit_answer(word, reply)
         if know:
             self.pending_utterance["know"] = know
+        if str(reply).strip(" ?") == "몰라":
+            self._note_gap(word, source)
         self._spoke("answer", reply)
         if env is not None:
             self._say(env, reply, to=source if source == "친구" else None)
@@ -2961,6 +3014,51 @@ class Baby:
                 elif g.get("found") and g.get("from") in ("self", "hypothesis"):
                     c["self_found"] = c.get("self_found", 0) + 1
         return st
+
+    GIST_WORDS = 4           # 요지로 남기는 말 수(정해 둔 값)
+    GIST_BELOW = 0.7         # 기억이 이만큼 아래로 흐려지면 읽은 그대로는 못 떠올리고 요지만(아는 느낌의 '흐림'과 같은 선)
+
+    def _make_gist(self, title, text):
+        """읽은 글의 요지: 글의 내용 말 중 아는 말(사전·읽은 것·본 이름)을 차례대로 몇 개, 마지막 내용 말(무엇인지 — 우리말
+        뜻풀이는 '…하는 기계'처럼 끝에 온다)은 꼭. 사람은 읽은 글의 문장 모양은 금방 잊고 뜻은 오래 기억한다(Sachs 1967)."""
+        m = self._language()[0]
+        content = []
+        for s_ in m.segments(text or ""):
+            s_ = s_.strip(" .,!?\"'()[]…·:;")
+            if not s_ or s_.startswith("~") or s_ == title or s_ in content or not re.search(r"[가-힣A-Za-z0-9]", s_):
+                continue
+            content.append(s_)
+        if not content:
+            return []
+        known = set(m.prior) | set(m.names) | set(getattr(self, "read_pages", {}) or {})
+
+        def as_known(c):
+            """아는 말이면 그대로, 아는 말로 시작하면(토씨를 아직 못 떼어 낸 '시간을') 그 아는 말(두 글자 넘는 것)."""
+            if c in known:
+                return c
+            return next((c[:k] for k in range(len(c) - 1, 1, -1) if c[:k] in known), None)
+
+        head = as_known(content[-1]) or content[-1]
+        keep = []
+        for c in content[:-1]:
+            k = as_known(c)
+            if k and k not in keep and k != head and k != title:
+                keep.append(k)
+        return keep[:self.GIST_WORDS - 1] + [head]
+
+    def _recall_text(self, word):
+        """읽은 걸 떠올림: 기억이 또렷하면 읽은 그대로, 흐려졌으면 요지만(다시 읽으면 또렷해짐). 원문은 평생 기억에
+        그대로 있다 — 머릿속에서 떠오르는 게 요지뿐인 것."""
+        page = (getattr(self, "read_pages", {}) or {}).get(word) or {}
+        text = page.get("text") or ""
+        rp = self._recall()
+        r = rp.retention(word, self.lived) if word in rp.items else 1.0
+        if r >= self.GIST_BELOW or not text:
+            return text, False
+        gist = page.get("gist")
+        if gist is None:
+            gist = page["gist"] = self._make_gist(word, text)
+        return (" ".join(gist) if gist else text), bool(gist)
 
     def _known_word_count(self):
         """아는 낱말: 직접 읽은 것 + 사람에게 뜻을 들은 것('몰라' 빼고)."""
@@ -3296,7 +3394,7 @@ class Baby:
             if word in told or not page or not page.get("text"):
                 continue
             st["_informing"] = word
-            self._say(env, f"{word} {page['text']}", to="친구")
+            self._say(env, f"{word} {self._recall_text(word)[0]}", to="친구")
             self._clog(f"🗣 친구가 물었던 '{word}' — 이제 알아서 알려 줌")
             return
 
@@ -3308,7 +3406,9 @@ class Baby:
             out[who] = {"물어봄": a + b, "알았음": a, "몰랐음": b,
                         "그 사람의 물음": ("정말 몰라서 묻는 편" if row.get("genuine", 0) > row.get("verdicts", 0)
                                      else "알면서 떠보는 편" if row.get("verdicts", 0) else "아직 모름"),
-                        "잘 아는 무리": sorted((g for g, r in row["groups"].items() if r[0] > r[1]), key=str)[:6]}
+                        "잘 아는 무리": sorted((g for g, r in row["groups"].items() if r[0] > r[1]), key=str)[:6],
+                        "맞는 걸 보여 주면 반응까지 걸린 걸음(최근)": list(row.get("react") or []),
+                        "이만큼 조용하면 아닌 걸로 봄": self._quiet_wait(who)}
         return {"사람": out, "누구에게 물었나": dict(st["asked_to"]), "아는 사람에게 돌려 물음": st["redirected"],
                 "아무도 모를 것 같아 직접 찾음": st["self_search"], "나중에 알려 줌": st["informed"]}
 
@@ -3479,6 +3579,29 @@ class Baby:
         info["said"] = reply
         return reply, where, info
 
+    GAP_SEEK_PROB = 0.1      # 물었을 때 몰랐던 게 남아 있으면, 할 일이 없을 때 이 확률로 알아내러 감(정해 둔 값)
+
+    def _note_gap(self, word, source):
+        """물었는데 몰랐다: 모르는 걸 안 것 — 나중에 할 일이 없을 때 스스로 찾아 읽어 알아낸다. 누가 물어서 모르는 걸
+        알게 되면 그게 더 궁금해진다(모르는 틈이 눈에 띄면 궁금해짐 — Loewenstein 1994)."""
+        if not word or word in (getattr(self, "read_pages", {}) or {}):
+            return
+        st = self._knows()
+        gaps = st.setdefault("gaps", {})
+        gaps[word] = {"tick": self.lived, "who": source}
+        st["gap_seen"] = st.get("gap_seen", 0) + 1
+
+    def _close_gap(self, word):
+        """몰랐던 걸 읽었다: 이제 안다(다음에 물으면 읽은 것으로 대답)."""
+        st = self._knows()
+        rec = (st.get("gaps") or {}).pop(word, None)
+        if rec is None:
+            return
+        st["gap_learned"] = st.get("gap_learned", 0) + 1
+        st["gap_log"] = (st.get("gap_log", []) + [{"말": word, "몰랐던 때": rec.get("tick"), "알게 된 때": self.lived,
+                                                     "물은 사람": rec.get("who")}])[-20:]
+        self._clog(f"💡 몰랐던 '{word}' — 읽어서 알게 됨({self.lived - rec.get('tick', self.lived)}걸음 뒤)")
+
     def _know_log(self, word, kbin, p, what):
         st = self._knows()
         st["log"] = (st["log"] + [{"tick": self.lived, "말": word, "거리": kbin, "아는 느낌": round(p, 2),
@@ -3516,6 +3639,10 @@ class Baby:
     def _know_view(self):
         st = self._knows()
         return {"대답": st["answered"], "묻듯이 대답(잘 모름)": st["unsure"], "몰라(모른다고 함)": st["dunno"],
+                "흐려져서 요지만 말함": st.get("gist_said", 0),
+                "물었을 때 몰랐던 것": st.get("gap_seen", 0),
+                "몰랐다가 스스로 읽어서 알게 됨": st.get("gap_learned", 0),
+                "아직 못 알아낸 것": len(st.get("gaps") or {}),
                 "거리마다 맞았던 비율": {k: {"비율": round(a / (a + b), 2), "겪은 수": a + b - 4}
                                        for k, (a, b) in st["bins"].items()},
                 "최근": list(st["log"][-6:])}
@@ -3903,6 +4030,12 @@ class Baby:
             r = mp["seen"].get(here, {}).get(name)
             return not at_end or bool(r and visit[0] == here and r[1] == visit[1])
 
+        # 이번 일에서 끝까지 봤는데 없던 곳은 다시 가 보지 않는다(전에 거기서 봤더라도) — 전에는 처음 화면에서 본 적 있는
+        # 말을 찾으러 처음 화면을 끝까지 보고, 없으면 딴 데 갔다가 또 처음 화면으로 돌아오기를 되풀이했다
+        g = getattr(self, "current_goal", None) or {}
+        looked = g.setdefault("looked", []) if g.get("word") == target else []
+        if at_end and here not in looked and not any(is_target(n) and here_now(n) for n in mp["seen"].get(here, {})):
+            looked.append(here)
         dist, first, heap, best = {here: 0.0}, {here: None}, [(0.0, here)], None
         while heap:
             d, node = heapq.heappop(heap)
@@ -3911,7 +4044,8 @@ class Baby:
             for name in mp["seen"].get(node, {}):
                 if node == here and (env.screen.title in (target, name) or not here_now(name)):
                     continue
-                if is_target(name):
+                # 이번에 봤는데 없던 곳 · 눌러 보니 찾는 종류가 아니던 곳은 빼고
+                if is_target(name) and node not in looked and not self._leads_elsewhere(node, name):
                     total = d + 1.0 / max(chance(node, name), 0.05)
                     if best is None or total < best[0]:
                         best = (total, node, name)
@@ -4117,6 +4251,7 @@ class Baby:
         avg = lambda rows: round(sum(r[1] for r in rows) / len(rows), 2) if rows else None
         return {"들은 도움말": st.get("heard", 0), "찾다가 못 끝냄(찾기를 고른 건 맞음)": st.get("unfinished", 0),
                 "앞 말에 대한 덧말로 들음": st.get("again", 0),
+                "보여 줬는데 반응이 없어 다른 걸 보여 줌": st.get("quiet", 0),
                 "말투마다": best,
                 "부탁 하나에 들은 도움말(앞 절반 → 뒤 절반)": [avg(tasks[:half]), avg(tasks[half:])],
                 "최근": list(st["log"][-6:])}
@@ -4252,6 +4387,7 @@ class Baby:
             self._know_feedback(pend, good)
             env = getattr(self, "_env", None)
             if good and pend["option"] == "find" and env is not None:
+                self._note_react(pend, env)                       # 보여 주고 얼마 만에 좋아했나(그 사람 몫)
                 f.learn_target(pend["frame"], env.screen.kind)   # 이 화면을 보여 주니 좋아했다
                 src = env.screen.source or ""
                 tail = ""
@@ -4292,6 +4428,57 @@ class Baby:
             return False                 # 그걸 열어 보여 주고 있었는데 '아니' — 보여 준 게 아니었던 것
         g, b = self._language()[1].evidence(pend["frame"], "find")
         return g >= 3 and g >= 0.6 * (g + b)
+
+    # ───────────── 보여 줬는데 반응이 없으면(말 없는 '아니') ─────────────
+    QUIET_FIRST = 10         # 그 사람이 맞는 걸 보면 몇 걸음 만에 반응하는지 아직 모를 때 기다리는 걸음
+    QUIET_MIN = 2            # 아무리 바로 반응하는 사람이어도 이만큼은 기다린다
+    QUIET_KEEP = 10          # 사람마다 반응까지 걸린 걸음 수를 최근 이만큼 기억
+
+    def _shown_kind(self, env, g):
+        """지금 화면이 찾던 것(그 이름)을, 바란다고 생각하는 종류로 열어 보여 주는 화면이면 그 화면 종류(실행 결과를 바라는
+        줄 알 때 프로그램 파일을 연 것은 거쳐 가는 중이라 안 셈)."""
+        t, w = str(env.screen.title or ""), str(g.get("word") or "")
+        if (w and env.screen.kind in self.CONTENT_KINDS and env.screen.kind in self._goal_kinds()
+                and (t == w or t.rsplit(".", 1)[0] == w)):
+            return env.screen.kind
+        return None
+
+    def _quiet_wait(self, who):
+        """이 사람은 맞는 걸 보여 주면 몇 걸음 만에 반응하나(겪은 대로) — 가장 늦었던 것의 두 배 넘게 조용하면 아닌 걸로
+        본다. 아직 그 사람이 반응한 걸 못 겪었으면 넉넉히 기다린다(진짜 사람은 글을 치느라 늦을 수 있음)."""
+        d = self._people_row(who).get("react") or []
+        return max(self.QUIET_MIN, 2 * max(d) + 1) if d else self.QUIET_FIRST
+
+    def _quiet_check(self, env, ev, tick):
+        """사람이 시킨 걸 찾아서 그 이름의 화면을 열어 보여 주고 있는데, 그 사람이 곁에 있으면서도 아무 반응이 없다:
+        이 화면은 아니었나 보다 — 이번 일에서는 다른 종류를 보여 준다(말 없는 '아니'). 아기는 보여 준 게 통하지 않으면
+        다른 걸 보이거나 바꿔서 다시 알리고(Golinkoff 1986, Liszkowski 외 2008), 사람이 반응하는 때를 겪어서 안다
+        (Bigelow·Rochat 2006). 전에는 '페이지 열어줘'에 같은 이름의 파일을 열어 놓고 29걸음 동안 기다리기만 했다."""
+        g = self.current_goal or {}
+        pend = getattr(self, "pending_utterance", None) or {}
+        if not (g.get("word") and g.get("frame") and g.get("from") in self.PERSON_SOURCES
+                and pend.get("option") == "find" and pend.get("word") == g["word"]):
+            return
+        q = g.setdefault("quiet", {"kind": None, "since": None, "out": []})
+        kind = self._shown_kind(env, g)
+        if kind is None or ev or not self._mind().get("present", True):
+            q["kind"] = q["since"] = None          # 보여 주는 중이 아니거나, 사람이 무슨 말을 했거나, 자리에 없다
+            return
+        if q["kind"] != kind:
+            q["kind"], q["since"] = kind, tick
+            return
+        if kind not in q["out"] and tick - q["since"] >= self._quiet_wait(g["from"]):
+            q["out"].append(kind)
+            st = self._steps()
+            st["quiet"] = st.get("quiet", 0) + 1
+            self._clog(f"🤫 '{g['word']}' — {kind} 화면을 보여 줬는데 {tick - q['since']}걸음 동안 반응이 없음 → 다른 걸 보여 줘 봄")
+
+    def _note_react(self, pend, env):
+        """맞는 걸 보여 주자 좋아했다: 보여 주기 시작한 때부터 반응까지 걸린 걸음 수를 그 사람 몫으로 적는다."""
+        q = (self.current_goal or {}).get("quiet") or {}
+        since = q.get("since") if q.get("kind") == env.screen.kind else None
+        row = self._people_row(pend.get("source"))
+        row["react"] = (list(row.get("react") or []) + [self.lived - since if since is not None else 0])[-self.QUIET_KEEP:]
 
     def feedback(self, good, text=""):
         """사람이 누른 👍/👎: 방금 들은 말에 대해 해 본 것이 맞았는지(타고난 신호처럼).
@@ -4392,6 +4579,12 @@ class Baby:
                 planned_steps, plan_origin = [], "unplanned"
             elif computer and sg.get("word"):
                 goal_steps = self._goal_plan(avoid_)
+                if (goal_steps and not goal_steps[0].get("chunk")
+                        and self._no_progress(goal_steps[0]) and self._sees_what_it_seeks(w)):
+                    # 계획의 첫걸음이 지금 이 모습(화면 종류·찾던 것인지)으로 오는 걸음인데 이미 와 있고, 찾던 게 눈앞에 보인다:
+                    # 그 계획은 두고 눈앞의 것에 손을 뻗는다(아래) — 전에는 찾기 결과 화면에서 다시 찾기만 스물다섯 번
+                    # 되풀이하고 누르지 않았다
+                    goal_steps = None
                 if goal_steps and goal_steps[0].get("chunk"):
                     # 몸에 밴 덩어리를 한 걸음으로 골랐다: 덩어리째 한다(상상한 계획이 아니라서 계획으로 적거나 지켜보지 않음)
                     action, planned_steps, plan_origin = goal_steps[0]["action"], [], "unplanned"
@@ -4420,6 +4613,9 @@ class Baby:
             if computer and action == "ask" and not getattr(self, "_why_asking", None):
                 asked_ = self._ask_who(w, action)              # 누구에게 물을까(그 사람이 알 것 같나)
                 if asked_ != action:                           # 묻지 않고 직접 찾기로: 세운 계획은 버림
+                    if avoid_ and asked_ in avoid_ and not stepping:
+                        # 이번엔 늘 하던 길(찾기)을 안 쓰기로 했다: 직접 찾더라도 다른 길로(전에는 여기서 찾기로 바뀌었다)
+                        asked_ = random.choice([a for a in ACTIONS if a not in avoid_ and a not in ("wait", "ask")])
                     action, planned_steps, plan_origin = asked_, [], "unplanned"
             forecast = self.experience_forecasts()[action]
         finally:
