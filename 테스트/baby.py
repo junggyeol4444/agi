@@ -2898,6 +2898,7 @@ class Baby:
                             "사람 부탁": [{"말": r.get("word"), "해냄": bool(r.get("found")), "걸음": r.get("steps"),
                                          "어떻게": r.get("how"), "누가": r.get("from")} for r in reqs[::-1]]},
                 "questions": self.questions_for_person(),
+                "said": list(getattr(self, "said_log", None) or [])[-10:],     # 아기가 나에게 스스로 한 말
             }
 
     def _semantic_fresh(self):
@@ -3045,7 +3046,7 @@ class Baby:
         self._clog(f"🗣 '{text}' → {self._OPT_KO[option]}" + (f": {str(reply)[:30]}" if option == "answer" else ""))
         return {"say": reply, "source": where, "mind": mind}
 
-    def _say_answer(self, word, env, source):
+    def _say_answer(self, word, env, source, why="물어서 대답"):
         """물은 말에 대답한다(아는 느낌을 거쳐). 친구가 물었으면 친구에게. '몰라'라고 했으면 몰랐던 것으로 남겨
         나중에 스스로 알아낸다."""
         reply, where = self._answer_text(word)
@@ -3060,7 +3061,7 @@ class Baby:
                                 "frame": (getattr(self, "pending_utterance", None) or {}).get("frame")}
         self._spoke("answer", reply)
         if env is not None:
-            self._say(env, reply, to=source if source == "친구" else None)
+            self._say(env, reply, to=source if source == "친구" else None, who=source, why=why)
         return reply, where
 
     def _told_about(self, segs, text, source):
@@ -3214,7 +3215,7 @@ class Baby:
         before = getattr(self, "_spoke_tick", None)
         if before is not None and before == getattr(self, "_asked_tick", None):
             before = getattr(self, "_spoke_before_ask", None)
-        self._say(env, text)
+        self._say(env, text, who=sg.get("from"), why="하던 일에서 막혀 도와 달라고 물어봄")
         self._spoke_before_ask, self._asked_tick = before, self.lived
         sg["asked_help"] = sg.get("asked_help", 0) + 1
         sg["asked_tick"] = self.lived
@@ -3451,7 +3452,7 @@ class Baby:
             return False
         k = self._speak_cap("tell")
         text = rec["to"] if k == 1 else f"{rec['thing']} {rec['to']}"    # 한 낱말일 땐 새 자리만
-        self._say(env, text)
+        self._say(env, text, who=getattr(env.person, "kind", None), why="옮겨진 걸 알려 줌")
         self._spoke("tell", text)
         rec["told"] = tick
         st["pending"] = rec
@@ -3931,14 +3932,23 @@ class Baby:
                                     "ignored": 0, "log": []}
         return st
 
-    def _say(self, env, text, to=None):
-        """사람에게 말한다(한 걸음에 한 마디 — 같은 걸음에 또 말하면 앞의 말은 사람이 못 듣는다). to: 친구에게."""
+    def _say(self, env, text, to=None, who=None, why=None):
+        """사람에게 말한다(한 걸음에 한 마디 — 같은 걸음에 또 말하면 앞의 말은 사람이 못 듣는다). to: 친구에게.
+        who: 누구에게 하는 말인가 — 채팅하는 사람(human)에게 스스로 한 말(도와 달라고 묻기·찾아서 알려 주기 등)은
+        화면 채팅 칸에 보이게 적어 둔다(채팅에 바로 한 대답은 채팅 칸에 이미 보이니 빼고)."""
         if hasattr(env, "agent_say"):
             if to == "친구":
                 env.agent_say(text, to)
             else:
                 env.agent_say(text)
         self._spoke_tick = self.lived
+        if who == "human" and not getattr(self, "_in_chat", False):
+            log = getattr(self, "said_log", None)
+            if not isinstance(log, list):
+                log = self.said_log = []
+            n = (log[-1]["n"] + 1) if log else 1
+            log.append({"n": n, "tick": self.lived, "text": str(text), "why": why})
+            del log[:-30]
 
     @staticmethod
     def _one_off(a, b):
@@ -4009,7 +4019,7 @@ class Baby:
                 and not self._mind().get("pending")):
             place = self._where_seen(w["target"])
             text = self._fit_words([w["target"]] + ([place] if place and place != w["target"] else []), "help")
-            self._say(env, text)
+            self._say(env, text, who=getattr(env.person, "kind", None), why="찾는 걸 알려 줌")
             self._spoke("help", text)
             w["told"] = tick
             hs["told"] += 1
@@ -4799,7 +4809,7 @@ class Baby:
             return False
         g["told"] = self.lived
         pend["option"] = "answer"                              # 이제 그 사람 반응은 말로 대답한 것에 대한 것
-        reply, where = self._say_answer(word, env, pend.get("source"))
+        reply, where = self._say_answer(word, env, pend.get("source"), why=f"찾아서 보여 줬는데 반응이 없어 말로 알려 줌")
         st = self._steps()
         st["told"] = st.get("told", 0) + 1
         self._clog(f"💬 '{word}' — {kind} 화면을 보여 줬는데 {quiet}걸음 동안 반응이 없음 → 말로 알려 줌: {str(reply)[:30]}")
@@ -4847,7 +4857,11 @@ class Baby:
                         "mind": ("좋다는 말로 들음" if tone else "아니라는 말로 들음")}
         env = self._active_world() if SETTINGS.get('world') == 'computer' else None
         with self.lock:
-            got = self._hear_utterance(text, "human", env)
+            self._in_chat = True                       # 이 말에 바로 하는 대답은 채팅 칸에 이미 보임
+            try:
+                got = self._hear_utterance(text, "human", env)
+            finally:
+                self._in_chat = False
             self.save()
         return got
 

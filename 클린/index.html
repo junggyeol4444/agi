@@ -189,6 +189,7 @@ async function refresh(){
   drawNow(v.now || {});
   drawLearned(v.learned || {});
   drawQuestions(v.questions || []);
+  drawSaid(v.said || []);
   document.getElementById("browser_card").classList.toggle("hidden", !_internet);
   if(_internet) refreshBrowsing();
   screenAsk();
@@ -248,6 +249,20 @@ function drawQuestions(qs){
     const nu=document.createElement("button"); nu.textContent="못 알아듣겠어"; nu.className="small";
     nu.onclick=async()=>{ await post("/answer",{word:q.word,understood:false}); _qsig=""; refresh(); };
     d.append(lab,inp,ok,no,nu); o.appendChild(d);
+  });
+}
+
+// 아기가 나에게 스스로 한 말(하던 일에서 막혀 'OO?' 하고 묻기, 찾아서 말로 알려 주기 등)도 채팅 칸에 보인다
+let _saidN = 0;
+function drawSaid(list){
+  if(list.length && list[list.length-1].n < _saidN) _saidN = 0;      // 서버를 다시 켜서 번호가 처음부터
+  list.forEach(e=>{
+    if(e.n <= _saidN) return;
+    _saidN = e.n;
+    const ask = String(e.text||"").trim().endsWith("?");
+    const el = appendChat("아기", e.text, (e.why||"") + (ask ? " — 채팅으로 'OO 눌러 봐'·'OO 검색해 봐'처럼 알려 주면 해 봐요" : ""));
+    if(!ask) appendFeedback(el);
+    speak(e.text);
   });
 }
 
