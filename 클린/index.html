@@ -140,6 +140,11 @@
       <div id="l_gaps" class="hint" style="margin-top:8px"></div>
     </div>
     <div class="card">
+      <div class="label">사람에게 들어서 안 것 (최근)</div>
+      <div id="l_heard"></div>
+      <div class="hint" style="margin-top:6px">'몰라' 한 뒤 알려 주거나 틀렸을 때 고쳐 준 말. 다시 물으면 이걸로 대답하고, 나중에 스스로 읽어서 맞는지 확인해요.</div>
+    </div>
+    <div class="card">
       <div class="label">반응 말 — 겪어서 안 것</div>
       <div id="l_tones"></div>
     </div>
@@ -166,7 +171,7 @@ async function post(path, body){
 }
 const MEAN_COLOR = {"찾아보기":"#5b8cff", "대답하기":"#6fcf97", "그냥 듣기":"#9aa0b0"};
 const HOW_KO = {"사람 반응":"아니라고 함", "새 말로 바뀜":"다른 말이 와서 멈춤"};
-const WHO_KO = {"human":"나", "simulation":"시뮬 사람"};
+const WHO_KO = {"human":"나", "simulation":"시뮬 사람", "친구":"친구"};
 const WHO_GOAL = {"human":"내가 부탁한 일", "simulation":"시뮬 사람이 부탁한 일", "친구":"친구가 부탁한 일"};
 function frameText(f){ return esc(String(f||"").replace(/ ~/g, "")).replace(/_/g, "<b>○○</b>"); }
 function bar(p, color){ return `<span class="bar"><span style="width:${Math.round(Math.max(0,Math.min(1,p))*100)}%;background:${color}"></span></span>`; }
@@ -225,6 +230,11 @@ function drawLearned(l){
   document.getElementById("l_tones").innerHTML =
     `<div class="li"><span class="good">좋다는 말</span>: ${good.length ? esc(good.join(" · ")) : "<span class='hint'>아직 몰라요</span>"}</div>` +
     `<div class="li"><span class="bad">아니라는 말</span>: ${bad.length ? esc(bad.join(" · ")) : "<span class='hint'>아직 몰라요</span>"}</div>`;
+  const hd = l["들어서 안 것"] || [];
+  const CHECK = r => r === true ? "읽어 보니 맞음" : (r === false ? "읽어 보니 다름" : "아직 확인 안 함");
+  document.getElementById("l_heard").innerHTML = hd.length ? hd.map(h=>
+    `<div class="li"><b>${esc(h["말"])}</b> — ${esc(h["들은 말"])} <span class="dim">${esc(WHO_KO[h["누가"]] || h["누가"] || "")} · ${esc(CHECK(h["읽어서"]))}</span></div>`).join("")
+    : "<div class='hint'>아직 없어요 — 'X 뭐야?' 하고 물어서 '몰라' 하면 이어서 'X는 …야' 하고 알려 주세요.</div>";
   const rq = l["사람 부탁"] || [];
   document.getElementById("l_reqs").innerHTML = rq.length ? rq.map(r=>
     `<div class="li">${r["해냄"] ? "✅" : "❌"} <b>${esc(r["말"])}</b> <span class="dim">${esc(r["걸음"])}걸음 · ${esc(r["해냄"] ? "해냄" : (HOW_KO[r["어떻게"]] || r["어떻게"]))} · ${esc(WHO_KO[r["누가"]] || r["누가"])}</span></div>`).join("")

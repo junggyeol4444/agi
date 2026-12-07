@@ -2895,11 +2895,26 @@ class Baby:
                             "최근에 읽은 것": [{"말": t, "뜻": str((r or {}).get("text") or "")[:60], "읽은 수": (r or {}).get("times", 1)}
                                           for t, r in recent[:16]],
                             "물었을 때 몰랐던 것": kn.get("gap_seen", 0), "몰랐다가 스스로 알게 됨": kn.get("gap_learned", 0),
+                            "들어서 안 것": self._heard_view(),
                             "사람 부탁": [{"말": r.get("word"), "해냄": bool(r.get("found")), "걸음": r.get("steps"),
                                          "어떻게": r.get("how"), "누가": r.get("from")} for r in reqs[::-1]]},
                 "questions": self.questions_for_person(),
                 "said": list(getattr(self, "said_log", None) or [])[-10:],     # 아기가 나에게 스스로 한 말
             }
+
+    def _heard_view(self, k=10):
+        """화면용: 사람에게 들어서 안 것(최근 것부터) — 누가 알려 줬고, 읽어서 확인했나(맞음·다름·아직)."""
+        rows = []
+        for w, recs in (getattr(self, "heard_answers", {}) or {}).items():
+            for r in recs or []:
+                t = r.get("text")
+                if not t or str(t).strip(" ?") in ("몰라", "응", "…"):
+                    continue
+                rows.append((r.get("tick") or 0, w, r))
+        rows.sort(key=lambda x: -x[0])
+        return [{"말": w, "들은 말": str(r.get("text"))[:60], "누가": r.get("from"),
+                 "읽어서": (None if r.get("matches_reading") is None else bool(r.get("matches_reading")))}
+                for _, w, r in rows[:k]]
 
     def _semantic_fresh(self):
         """단어 나누기가 많이 늘었으면 읽은 글로 뜻을 다시 정리한다."""
