@@ -57,6 +57,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._refuse()
         if self.path in ("/","/index.html"):
             self._file(os.path.join(HERE,"index.html"),"text/html; charset=utf-8")
+        elif self.path=="/favicon.ico":
+            self.send_response(204); self.end_headers()      # 아이콘 없음(브라우저가 저절로 묻는 것)
+        elif self.path in ("/old","/old.html"):
+            # 옛 화면(단계별 탭·카메라·마이크·도구 버튼)
+            self._file(os.path.join(HERE,"index_old.html"),"text/html; charset=utf-8")
         elif self.path.startswith("/browsing"):
             # 아이의 브라우저가 지금 뭘 하는지 (오른쪽 패널 실황)
             try:
@@ -127,6 +132,11 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok":ok,"settings":dict(baby.SETTINGS)})
         elif self.path=="/settings":
             self._json({"ok":True,"settings":dict(baby.SETTINGS)})
+        elif self.path=="/view":
+            # 한 화면 사이트: 위 줄·지금 하는 것·배운 것·아기가 물어본 것 + 자동 상태·설정
+            b=baby.get_baby()
+            v=b.site_view() if baby.SETTINGS.get("world")=="computer" and hasattr(b,"site_view") else {}
+            self._json({"ok":True, **v, "auto":baby.auto.status(), "settings":dict(baby.SETTINGS)})
         elif self.path=="/explore":
             # 아기가 궁금한 것을 스스로 찾아 배운다(호기심)
             b=baby.get_baby()

@@ -2835,6 +2835,59 @@ class Baby:
                 "최근 한 일": list(self.computer_log[-15:]),
             }
 
+    def site_view(self):
+        """사이트 한 화면용(자주 부름 — 가벼운 것만): 위 줄(나이·단계·읽은 글·배운 말투·사람 부탁 해낸 수),
+        지금 하는 것(보는 화면·찾는 것·방금 한 일), 배운 것(말투마다 믿는 뜻·반응 말·최근에 읽은 것·몰랐다가 알게 된 것·
+        사람 부탁 기록), 아기가 사람에게 물어본 것."""
+        with self.lock:
+            m, f = self._language()
+            frames = []
+            for key, v in f.values.items():
+                if not isinstance(key, str):
+                    continue
+                n = sum(a + b - (3 if o == "ignore" else 2) for o, (a, b) in v.items())
+                if n <= 0:
+                    continue
+                bel = {o: a / (a + b) for o, (a, b) in v.items()}
+                best = max(bel, key=bel.get)
+                frames.append({"말투": key, "뜻": self._OPT_KO[best], "믿음": round(bel[best], 2), "겪은 수": int(n)})
+            frames.sort(key=lambda r: -r["겪은 수"])
+            tones = sorted(((g - b, w) for w, (g, b) in f.tone_words.items() if g + b >= 2 and not w.startswith("~")),
+                           reverse=True)
+            pages = getattr(self, "read_pages", {}) or {}
+            recent = sorted(pages.items(), key=lambda kv: -((kv[1] or {}).get("last_tick") or (kv[1] or {}).get("first_tick") or 0))
+            reqs = [g for g in self.goal_history if g.get("from") in self.PERSON_SOURCES][-10:]
+            kn = self._knows()
+            env = getattr(self, "_env", None)
+            scr = getattr(env, "screen", None) if env is not None else None
+            screen = None
+            if scr is not None:
+                words = list(scr.visible()) if hasattr(scr, "visible") else []
+                screen = {"kind": scr.kind, "title": scr.title,
+                          "text": str(getattr(scr, "text", "") or " ".join(words[:40]))[:300],
+                          "links": [n for n in (scr.resolve(t) for t in words) if n][:12]}
+            g = self.current_goal or {}
+            now = self._growth_stage()
+            return {
+                "top": {"나이": self.stats().get("age_label") if hasattr(self, "stats") else None, "걸음": self.lived,
+                        "단계": f"{now['id']}. {now['name']}", "다음 이정표": now.get("next"),
+                        "읽은 글": len(pages), "배운 말투": len(frames),
+                        "사람 부탁": [sum(1 for r in reqs if r.get("found")), len(reqs)]},
+                "now": {"화면": screen,
+                        "찾는 것": ({"말": g.get("word"), "걸음": self.lived - (g.get("since") or self.lived),
+                                   "누가": g.get("from")} if g.get("word") else None),
+                        "방금 한 일": list(self.computer_log[-20:])[::-1]},
+                "learned": {"말투": frames[:12],
+                            "좋다는 말": [w for d, w in tones if d > 0][:8],
+                            "아니라는 말": [w for d, w in tones[::-1] if d < 0][:8],
+                            "최근에 읽은 것": [{"말": t, "뜻": str((r or {}).get("text") or "")[:60], "읽은 수": (r or {}).get("times", 1)}
+                                          for t, r in recent[:16]],
+                            "물었을 때 몰랐던 것": kn.get("gap_seen", 0), "몰랐다가 스스로 알게 됨": kn.get("gap_learned", 0),
+                            "사람 부탁": [{"말": r.get("word"), "해냄": bool(r.get("found")), "걸음": r.get("steps"),
+                                         "어떻게": r.get("how"), "누가": r.get("from")} for r in reqs[::-1]]},
+                "questions": self.questions_for_person(),
+            }
+
     def _semantic_fresh(self):
         """단어 나누기가 많이 늘었으면 읽은 글로 뜻을 다시 정리한다."""
         m, _ = self._language()
