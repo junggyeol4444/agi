@@ -135,6 +135,7 @@ def main():
         chat(q4)                                               # 몰라
         chat("아니야")                                          # 반응만(다음 말 아님)
         bb._answered_about["tick"] -= 100                       # 오래 지남
+        fl.tell_endings.clear()                                 # (묻지 않고 알려 주는 말로 듣기(89)와 섞이지 않게 — 그건 따로 시험)
         _, src10 = chat(f"{w4}는 노란 꽃이야")
         heard4c = list(bb.heard_answers.get(w4, []))
         results.append(check(f"이어서 한 말이 묻는 말 → {src8!r}, 찾아 달라는 말투 → {src9!r}(찾는 것 {goal4}), "

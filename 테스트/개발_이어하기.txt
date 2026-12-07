@@ -631,6 +631,10 @@
      한 번씩 안 된 말투는 그냥 두기만 고르게 되던 것('_ 켜줘'에 실행 부탁을 계속 놓침) → 그냥 둔 뒤 '아니야'·'좋아'(👍/👎)를
      들으면 그걸로 배움, 반응이 없거나 새 말이 온 건 지금처럼 모름. 코드: language_learning.py learn_ignore, baby.py _hear_tone.
      시험 round132_tests/run_round132_ignoreno.py)
+  (10. 묻지 않았는데 알려 주는 말도 기억하기 — 함, 진행기록 89(7의 남은 것). '몰라'·틀린 대답 뒤에 알려 준 말(7)의 말끝 소리
+     (마지막 글자 '야')를 쌓아 두고, 같은 말끝을 두 번 넘게 겪은 뒤엔 묻지 않고 그 말끝으로 하는 말(처음 듣는 말투, '?' 아님,
+     그것 말고 다른 말이 있음)도 알려 주는 말로 듣고 기억. 코드: language_learning.py tell_endings·learn_telling·sounds_like_telling, baby.py
+     _hear_utterance. 시험 round132_tests/run_round132_toldunasked.py)
 
 ■ 남은 개발 (위에서부터) — 사람처럼 자라는 데 필요한 것(사용자가 전부 하라고 함, 2026-12-01 14:45)
   (1. 단계가 실제로 자란 만큼 오르기 — 132차에 함, 위 '한 것'에 적음)

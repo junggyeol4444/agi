@@ -2968,6 +2968,7 @@ class Baby:
         self._speech.observe_sounds(segs)
         told = self._told_about(segs, text, source)
         if told is not None:
+            f.learn_telling(text)                      # 이렇게 알려 주는구나(말끝을 겪음)
             # 방금 그 사람에게 이것에 대해 대답했는데(모른다고 했거나 틀렸거나) 그 사람이 이어서 이것을 넣어 말한다:
             # 알려 주는(고쳐 주는) 말로 듣고 기억한다 — 아이는 모른다고 하면 어른이 해 주는 설명으로, 틀리면 어른이
             # 고쳐 말해 준 것으로 배운다(Harris·Koenig 2006, Chouinard·Clark 2003). 전에는 사람이 채팅으로 '몰라' 뒤에
@@ -3025,6 +3026,20 @@ class Baby:
         elif waiting and word == pend_["word"] and frame != pend_.get("frame"):
             # 그냥 뒀거나 하던 일이 끊겼는데 그 사람이 같은 것을 다른 말로 또 했다: 앞 말에 대한 덧말
             return self._hear_again(text, word, frame, source, env)
+        if (source in self.PERSON_SOURCES and not str(text or "").rstrip().endswith("?")
+                and f.sounds_like_telling(text, frame)
+                and any(s_ != word and not s_.startswith("~") and not f.reaction_word(s_) for s_ in segs)):
+            # 묻지 않았는데 무엇에 대해 말한다: 처음 듣는 말투지만 말끝이 알려 줄 때 늘 듣던 것('X는 …이야')이다 —
+            # 알려 주는 말로 듣고 기억한다. 아이는 어른이 해 주는 말로 직접 못 본 것도 배운다(Harris·Koenig 2006);
+            # 어떤 말이 알려 주는 말인지는 어른이 설명해 줄 때 듣던 말끝으로 안다(모른다고 한 뒤 알려 준 말에서 겪음).
+            # 전에는 묻지 않고 'X는 …야'라고 알려 주면 새 부탁·물음으로 듣고 찾으러 가거나 '몰라'라고 했다.
+            said = self._without_reaction(text)
+            self._hear_teaching({"word": word, "text": said}, source)
+            self._person_here(self.lived, [word])
+            st_ = self._steps()
+            st_["told_unasked"] = st_.get("told_unasked", 0) + 1
+            return {"say": "…", "source": "👂 알려 준 걸 들음(기억함)",
+                    "mind": f"묻지 않았는데 '{word}'에 대해 알려 주는 말로 들림(말끝) → 들은 말로 기억: {said[:40]}"}
         old = getattr(self, "pending_utterance", None) or {}
         if old:
             f.update(old["frame"], old["option"], False, self.lived)   # 새 말이 오면 앞의 건 끝
@@ -4544,6 +4559,7 @@ class Baby:
                 "보여 줬는데 반응이 없어 말로 알려 줌": st.get("told", 0),
                 "그냥 뒀는데 '아니'라고 함(그냥 두기가 틀림)": st.get("ignore_told", 0),
                 "그냥 뒀는데 좋다고 함": st.get("ignore_ok", 0),
+                "묻지 않았는데 알려 준 말을 기억함": st.get("told_unasked", 0),
                 "보여 주는데 다른 걸 해 보라고 해서 그 화면은 뺌": st.get("redirected", 0),
                 "말투마다": best,
                 "부탁 하나에 들은 도움말(앞 절반 → 뒤 절반)": [avg(tasks[:half]), avg(tasks[half:])],

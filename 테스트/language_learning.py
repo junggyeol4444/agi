@@ -126,6 +126,7 @@ class FrameLearner:
         self.sounds = {}                    # 들은 소리(나눈 자리 없이) -> 지금 그 소리를 알아듣는 말투
         self.carries = []                   # 같은 소리를 새로 나눠 듣고 겪은 걸 옮긴 것(최근) [옛 말투, 새 말투]
         self.carried = 0
+        self.tell_endings = Counter()       # 사람이 무엇을 알려 줄 때(모른다고 한 뒤 등) 말끝 소리('야') -> 횟수
 
     # 내용어: 사람 말에서 드물게 나오는 조각(자주 나오는 건 '찾아줘' 같은 기능 조각)
     def content_word(self, segs, known, things=None):
@@ -286,6 +287,24 @@ class FrameLearner:
             v["ignore"][1] += 0.5
         self.history.append((tick, frame, option, bool(success)))
 
+    @staticmethod
+    def ending_of(text):
+        """말끝: 말의 마지막 소리(글자 하나 — 문장부호 빼고). 아이는 말끝 소리를 잘 듣는다. 끝부분을 아직 못 나눈 말
+        ('이룸이야')이어도, 받침에 따라 끝부분이 달라도('…이야'·'…야') 마지막 소리는 같다."""
+        t = _SPLIT.sub(" ", str(text or "")).strip()
+        return t[-1] if t else None
+
+    def learn_telling(self, text):
+        """사람이 무엇을 알려 준 말의 말끝을 겪음 — 이런 말끝은 알려 주는 말에 붙는다는 걸 쌓아 간다."""
+        e = self.ending_of(text)
+        if e:
+            self.tell_endings[e] += 1
+
+    def sounds_like_telling(self, text, frame):
+        """처음 듣는 말투인데 말끝이 알려 줄 때 늘 듣던 소리면(두 번 넘게 겪음) 알려 주는 말로 들린다."""
+        e = self.ending_of(text)
+        return bool(e) and self.tell_endings.get(e, 0) >= 2 and not self.experienced(frame)
+
     def learn_ignore(self, frame, success, tick=None):
         """그냥 두었는데 그 사람이 반응했다('아니야'·'좋아'·👍/👎): 그냥 둔 게 맞았는지 그 반응으로 배운다. 반응이 없거나
         새 말이 온 건 여전히 모르는 것으로 둔다(update는 그냥 두기를 셈하지 않음)."""
@@ -438,7 +457,8 @@ class FrameLearner:
                 "forms": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.forms.items()},
                 "not_targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.not_targets.items()},
                 "last": {k: list(v) for k, v in self.last.items() if isinstance(k, str)},
-                "sounds": dict(self.sounds), "carries": [list(c) for c in self.carries], "carried": self.carried}
+                "sounds": dict(self.sounds), "carries": [list(c) for c in self.carries], "carried": self.carried,
+                "tell_endings": dict(self.tell_endings)}
 
     def restore(self, d):
         if not isinstance(d, dict):
@@ -447,6 +467,7 @@ class FrameLearner:
             key = tuple(k.split("\x00")) if "\x00" in k else k
             self.values[key] = {o: list(v.get(o, [1.0, 2.0] if o == "ignore" else [1.0, 1.0])) for o in OPTIONS}
         self.heard = Counter(d.get("heard", {}))
+        self.tell_endings = Counter(d.get("tell_endings", {}))
         for k, v in d.get("tone_words", {}).items():
             self.tone_words[k] = list(v)
         self.history = [tuple(h) for h in d.get("history", [])]
