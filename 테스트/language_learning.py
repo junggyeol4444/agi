@@ -252,6 +252,12 @@ class FrameLearner:
         samples = {o: self.rng.betavariate(max(1e-3, c[o][0]), max(1e-3, c[o][1])) for o in allowed}
         return max(samples, key=samples.get)
 
+    def experienced(self, frame):
+        """이 말투(빈자리에 무엇이 들어가든 같은 말)에 무언가 해 보고(찾기·대답) 사람 반응을 겪은 적이 있나 — 겪어 온
+        말투면 부탁·물음 같은 늘 듣는 말이고, 처음 듣는 말이면 무엇에 대해 새로 알려 주는 말일 수 있다."""
+        v = self.values.get(self.current(frame))
+        return v is not None and any(v[o][0] + v[o][1] > sum(_PRIOR[o]) for o in ("find", "answer"))
+
     def belief(self, frame):
         frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         c = self._counts(frame)
@@ -389,12 +395,21 @@ class FrameLearner:
         for s in set(segs):
             self.tone_words[s][0 if good else 1] += 1
 
+    def reaction_word(self, s):
+        """반응 말: 좋음이나 아님 한쪽과 늘(열에 여덟 넘게, 두 번 넘게) 같이 들은 말('아니', '맞아', '고마워').
+        양쪽과 다 들은 말('그거')이나 아무 말에나 붙는 끝부분('~야')은 반응 말이 아니다."""
+        if not s or s.startswith("~"):
+            return False
+        g, b = self.tone_words.get(s, (0, 0))
+        return g + b >= 2 and max(g, b) >= 0.8 * (g + b)
+
     def tone_of(self, segs):
-        """사람 글만 보고 좋음/아님을 짐작(배운 단어로). 근거 없으면 None."""
+        """사람 글만 보고 좋음/아님을 짐작(배운 반응 말로). 근거 없으면 None. 전에는 끝부분('~야')과 양쪽과 다 들은
+        말까지 셌서, 사람이 채팅으로 'X 뭐야?' 하고 연달아 물으면 두 번째 물음부터 반응으로 듣고 넘어갔다."""
         good = bad = 0.0
         for s in segs:
-            g, b = self.tone_words.get(s, (0, 0))
-            if g + b >= 2:
+            if self.reaction_word(s):
+                g, b = self.tone_words[s]
                 good += g / (g + b)
                 bad += b / (g + b)
         if good + bad == 0:

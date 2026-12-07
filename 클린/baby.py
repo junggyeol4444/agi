@@ -2965,6 +2965,16 @@ class Baby:
         # 부탁·질문 말투는 말 틀로 배운다. 무엇을 설명하는 말(문장 짓기)은 읽은 글·들은 설명에서만.
         # 받침 소리 뒤 끝부분은 어디서 들었든 같은 소리 규칙이라 사람 말에서도 배운다.
         self._speech.observe_sounds(segs)
+        told = self._told_about(segs, text, source)
+        if told is not None:
+            # 방금 그 사람에게 이것에 대해 대답했는데(모른다고 했거나 틀렸거나) 그 사람이 이어서 이것을 넣어 말한다:
+            # 알려 주는(고쳐 주는) 말로 듣고 기억한다 — 아이는 모른다고 하면 어른이 해 주는 설명으로, 틀리면 어른이
+            # 고쳐 말해 준 것으로 배운다(Harris·Koenig 2006, Chouinard·Clark 2003). 전에는 사람이 채팅으로 '몰라' 뒤에
+            # '고양이는 귀여운 동물이야' 하고 알려 주면 새 부탁으로 듣고 찾으러 가서, 들은 말은 남지 않았다.
+            said = self._without_reaction(text)
+            self._hear_teaching({"word": told, "text": said}, source)
+            return {"say": "…", "source": "👂 알려 준 걸 들음(기억함)",
+                    "mind": f"'{told}'에 대해 이어서 한 말 → 알려 주는 말로 듣고 기억: {said[:40]}"}
         env_ = env if env is not None else getattr(self, "_env", None)
         things = set(getattr(self, "read_pages", {}) or {}) | set(getattr(getattr(env_, "source", None), "vocab", ()) or ())
         g = self.current_goal or {}
@@ -3003,9 +3013,13 @@ class Baby:
         if on_task and (word, frame) != (g["word"], g["frame"]):
             good, bad = f.evidence(frame, "find")
             asks_for = good >= 3 and good >= 0.6 * (good + bad)     # 이 말투는 '찾아 달라'는 말로 겪어 왔다
-            if word == g["word"] or (word in self._in_view(env_) and not asks_for):
+            ga, ba = f.evidence(frame, "answer")
+            asks_answer = ga >= 2 and ga >= 0.6 * (ga + ba)         # 이 말투는 묻는 말로 겪어 왔다(대답한 게 맞았음)
+            if not asks_answer and (word == g["word"] or (word in self._in_view(env_) and not asks_for)):
                 # 사람이 부탁한 걸 하는 중에 그 사람이 그 일이나 같이 보고 있는 것을 말했다:
-                # 하던 일을 돕는 말로 듣는다(하던 일은 그대로 — 같이 하는 일 중의 말은 그 일에 대한 말)
+                # 하던 일을 돕는 말로 듣는다(하던 일은 그대로 — 같이 하는 일 중의 말은 그 일에 대한 말).
+                # 묻는 말로 겪어 온 말투('_ 뭐야')면 하던 일 중이라도 물음으로 듣고 아래에서 대답한다 — 전에는 사람이
+                # 채팅으로 '고양이 뭐야?' 하고 물어도 고양이를 찾던 중이면 찾기를 돕는 말로만 들었다.
                 return self._hear_step(text, word, frame)
         elif waiting and word == pend_["word"] and frame != pend_.get("frame"):
             # 그냥 뒀거나 하던 일이 끊겼는데 그 사람이 같은 것을 다른 말로 또 했다: 앞 말에 대한 덧말
@@ -3041,10 +3055,52 @@ class Baby:
             self.pending_utterance["know"] = know
         if str(reply).strip(" ?") == "몰라":
             self._note_gap(word, source)
+        # 누구에게 무엇에 대해 방금 대답했나: 그 사람이 이어서 그것에 대해 하는 말은 알려 주는 말로 듣는다(_told_about)
+        self._answered_about = {"word": word, "source": source, "tick": self.lived,
+                                "frame": (getattr(self, "pending_utterance", None) or {}).get("frame")}
         self._spoke("answer", reply)
         if env is not None:
             self._say(env, reply, to=source if source == "친구" else None)
         return reply, where
+
+    def _told_about(self, segs, text, source):
+        """방금 그 사람에게 무엇에 대해 대답했다(모른다고 했거나 대답했다): 그 사람의 다음 말 한 번만 보고(대화는 주고받기),
+        그 말에 그것이 들어 있고, 묻는 말(올라가는 말끝 '?')이 아니고, 같은 걸 또 묻는 말투도, 해 보고 반응을 겪어 온
+        말투(부탁·물음)도 아니면 그것을 알려 주는 말이다. 그것을 돌려주고, 아니면 None."""
+        a = getattr(self, "_answered_about", None)
+        if not a or a.get("source") != source or source not in self.PERSON_SOURCES:
+            return None
+        self._answered_about = None
+        w = a.get("word")
+        if not w or self.lived - a.get("tick", self.lived) > self.UTTERANCE_PATIENCE:
+            return None
+        if w not in segs:
+            # 아직 끝부분을 못 나눠 '고양이는'을 한 덩어리로 들었어도, 앞이 방금 말한 그것이면 그것에 끝부분이 붙은 것
+            at = next((i for i, s in enumerate(segs) if s.startswith(w) and 0 < len(s) - len(w) <= 3), None)
+            if at is None:
+                return None
+            segs = segs[:at] + [w, "~" + segs[at][len(w):]] + segs[at + 1:]
+        if str(text or "").rstrip().endswith("?"):
+            return None
+        f = self._language()[1]
+        frame = f.frame_of(segs, a["word"])
+        if frame == f.current(a.get("frame")) or f.experienced(frame):
+            # 같은 걸 또 묻거나, 해 보고 반응을 겪어 온 말투(부탁·물음처럼 늘 듣는 말 — 먼저 해 본 판은 시뮬 사람이 '주사위
+            # 켜줘'에 대답한 바로 뒤 '주사위 실행해줘'를 알려 주는 말로 들어서 부탁을 놓쳤다)
+            return None
+        return a["word"]
+
+    def _without_reaction(self, text):
+        """말 앞의 반응 말('아니야,' '맞아,' — 좋음·아님과 늘 같이 들은 말)을 뺀 나머지: 알려 준 말만 기억하려고."""
+        m, f = self._language()
+        toks = str(text or "").split()
+        while len(toks) > 1:
+            parts = [s for s in m.segments(toks[0]) if not s.startswith("~")]
+            if parts and all(f.reaction_word(p) for p in parts):
+                toks = toks[1:]
+            else:
+                break
+        return " ".join(toks).strip(" ,")
 
     def _hear_again(self, text, word, frame, source, env):
         """내 반응을 기다리는 사람이 같은 것을 다른 말로 또 했다(그냥 뒀거나 하던 일이 끊긴 뒤): 앞 말에 대한 덧말로 듣고,
@@ -4475,6 +4531,7 @@ class Baby:
         return {"들은 도움말": st.get("heard", 0), "찾다가 못 끝냄(찾기를 고른 건 맞음)": st.get("unfinished", 0),
                 "앞 말에 대한 덧말로 들음": st.get("again", 0),
                 "보여 줬는데 반응이 없어 다른 걸 보여 줌": st.get("quiet", 0),
+                "보여 줬는데 반응이 없어 말로 알려 줌": st.get("told", 0),
                 "보여 주는데 다른 걸 해 보라고 해서 그 화면은 뺌": st.get("redirected", 0),
                 "말투마다": best,
                 "부탁 하나에 들은 도움말(앞 절반 → 뒤 절반)": [avg(tasks[:half]), avg(tasks[half:])],
@@ -4628,7 +4685,9 @@ class Baby:
                 c = self._growth()["counts"]
                 c["answer_right"] = c.get("answer_right", 0) + 1
             g = self.current_goal or {}
-            if pend["option"] == "find" and g.get("frame") == pend["frame"] and g.get("word") == pend["word"]:
+            # 찾으러 갔던 그 말에 대한 반응이면 하던 일도 끝(찾다가 말로 알려 줬거나 다시 듣고 대답한 것 포함)
+            if (pend["option"] in ("find", "answer") and g.get("frame") == pend["frame"]
+                    and g.get("word") == pend["word"]):
                 self._finish_goal(good, "사람 반응")
             self.pending_utterance = {}
 
@@ -4712,9 +4771,39 @@ class Baby:
         steps[kind] = steps.get(kind, 0) + 1
         if kind not in q["out"] and steps[kind] >= self._quiet_wait(g["from"]):
             q["out"].append(kind)
+            if self._tell_instead(env, g, pend, kind, steps[kind]):
+                return
             st = self._steps()
             st["quiet"] = st.get("quiet", 0) + 1
             self._clog(f"🤫 '{g['word']}' — {kind} 화면을 보여 줬는데 모두 {steps[kind]}걸음 동안 반응이 없음 → 다른 걸 보여 줘 봄")
+
+    def _tell_instead(self, env, g, pend, kind, quiet):
+        """찾아서 보여 줬는데 그 사람이 곁에 있으면서 반응이 없다: 보여 달라는 게 아니라 말해 달라는 것이었을 수도 있다.
+        그 말투에 겪은 대로 다시 골라 보고(보여 주기·말하기), 말하기로 하면 그것에 대해 아는 걸 말로 알려 준다(이번 일에서
+        한 번) — 아이는 보여 준 게 통하지 않으면 다른 신호로 바꿔 다시 알린다(Golinkoff 1986, Grosse·Behne·Carpenter·
+        Tomasello 2010). 그 사람이 그 말에 반응하면 그 말투엔 말로 대답하는 게 맞는지 배운다. 전에는 '사자가 뭐야?'에
+        찾으러 가서 사자 글을 열어 놓고 아무 말 없이 기다리다 '아니야'를 들었다(따라가 보니 찾으러 간 물음 21번 중 11번)."""
+        word = g["word"]
+        if g.get("told") or not isinstance(pend.get("frame"), str):
+            return False
+        if not ((getattr(self, "read_pages", {}) or {}).get(word)
+                or any(a.get("text") not in (None, "몰라") for a in self.heard_answers.get(word, []))):
+            return False                                       # 말해 줄 게 없다(읽은 적도 들은 적도 없음)
+        f = self._language()[1]
+        if f.evidence(pend["frame"], "answer")[0] < 1:
+            # 이런 말(비슷한 말투 포함)에 말로 대답해서 통한 적이 없다: 말로 바꿔 볼 거리가 없음 — 아이도 통했던 걸로 바꿔
+            # 본다. 전에는(먼저 해 본 판) 파일을 보여 달라는 말에 같은 이름의 글을 보여 주고 말로 알려 줘서 부탁이 끝나 버리고,
+            # 그냥 말한 것('X 봤어')에도 말로 알려 줬다
+            return False
+        if f.choose(pend["frame"], allowed=("find", "answer")) != "answer":
+            return False
+        g["told"] = self.lived
+        pend["option"] = "answer"                              # 이제 그 사람 반응은 말로 대답한 것에 대한 것
+        reply, where = self._say_answer(word, env, pend.get("source"))
+        st = self._steps()
+        st["told"] = st.get("told", 0) + 1
+        self._clog(f"💬 '{word}' — {kind} 화면을 보여 줬는데 {quiet}걸음 동안 반응이 없음 → 말로 알려 줌: {str(reply)[:30]}")
+        return True
 
     def _note_react(self, pend, env):
         """맞는 걸 보여 주자 좋아했다: 보여 주기 시작한 때부터 반응까지 걸린 걸음 수를 그 사람 몫으로 적는다."""
@@ -4746,9 +4835,14 @@ class Baby:
         pend = getattr(self, "pending_utterance", None) or {}
         tone = f.tone_of(segs)
         if pend and pend.get("source") == "human" and tone is not None:
-            self._hear_tone(text, tone)
-            content = [s for s in segs if not s.startswith("~") and s not in f.tone_words]
-            if not content:
+            # 반응 말이 들어 있다: 방금 한 것에 대한 반응으로 듣는다. 반응 말만 반응 말로 배우고(글로 짐작한 반응이라 같이
+            # 쓴 다른 말까지 반응 말로 배우지 않음), 다른 말이 더 있으면 그 말도 아래에서 듣는다('아니야, 고양이는 …' —
+            # 고쳐 주는 말, '맞아, 이제 사과 찾아줘' — 새 부탁). 전에는 반응을 배운 뒤에 남은 말을 골라서 같이 쓴 말이
+            # 모두 반응 말로 들어가 남는 말이 없었다(고쳐 준 말·새 부탁을 못 들음).
+            words = [s for s in segs if not s.startswith("~")]
+            react = [s for s in words if f.reaction_word(s)]
+            self._hear_tone(" ".join(react) or text, tone)
+            if len(react) == len(words):
                 return {"say": "…", "source": "반응으로 알아들음",
                         "mind": ("좋다는 말로 들음" if tone else "아니라는 말로 들음")}
         env = self._active_world() if SETTINGS.get('world') == 'computer' else None
