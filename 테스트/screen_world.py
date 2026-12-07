@@ -57,6 +57,9 @@ class ScreenIO:
             self.missing.append("Pillow(pip install pillow)")
         try:
             import pytesseract  # noqa: F401
+            import local_programs
+            if not local_programs.tesseract():       # 컴퓨터에 깔린 tesseract 본체를 찾아 씀(PATH에 없어도)
+                self.missing.append("Tesseract-OCR 프로그램(한국어 kor 데이터 포함)")
         except Exception:
             self.missing.append("pytesseract(pip install pytesseract) + Tesseract-OCR 프로그램(한국어 kor 데이터 포함)")
         try:

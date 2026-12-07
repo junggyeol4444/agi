@@ -1,7 +1,7 @@
 #!/bin/bash
 echo "============================================"
 echo "  AGI - 한 번에 설치 (맥/리눅스)"
-echo "  파이썬부터 브라우저까지 알아서 설치합니다."
+echo "  컴퓨터에 있는 파이썬·패키지·크롬을 그대로 쓰고, 없는 것만 설치합니다(판 고정 없음)."
 echo "============================================"
 echo
 
@@ -41,25 +41,45 @@ fi
 echo "[1/4] 파이썬 확인됨: $(python3 --version)"
 
 # ── 2) pip ──
-echo "[2/4] pip 준비 중..."
-python3 -m pip install --upgrade pip >/dev/null 2>&1
+echo "[2/4] pip 확인..."
+python3 -m pip --version >/dev/null 2>&1 || python3 -m ensurepip --upgrade >/dev/null 2>&1
 
-# ── 3) 패키지 ──
-echo "[3/4] 패키지 설치 중 (Pillow numpy kollocate playwright pytesseract)..."
-python3 -m pip install Pillow numpy kollocate playwright pytesseract || {
-  echo "[!] 패키지 설치 실패. 인터넷 확인 후 다시 실행하세요."; exit 1; }
+# ── 3) 패키지: 있는 건 그대로 두고, 없는 것만 설치(이 파이썬에 맞는 판을 pip가 고름) ──
+echo "[3/4] 패키지 확인..."
+need() {
+  if python3 -c "import $1" >/dev/null 2>&1; then
+    echo "    $2: 이미 있음 — 그대로 씀"
+  else
+    echo "    $2: 없음 — 설치"
+    python3 -m pip install "$2" || echo "    [!] $2 설치 못 함 — 그 기능 없이 돌아갑니다"
+  fi
+}
+need PIL Pillow
+need numpy numpy
+need playwright playwright
+need pytesseract pytesseract
+need kollocate kollocate
+need pyautogui pyautogui
+need pyperclip pyperclip
+need pynput pynput
 
-# ── 4) 브라우저 ──
-echo "[4/4] 브라우저(chromium) 설치 중... (조금 큽니다)"
-export PLAYWRIGHT_BROWSERS_PATH="$INSTALL_DIR/browsers"
-mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
-python3 -m playwright install chromium
+# ── 4) 브라우저: 컴퓨터에 깔린 크롬·엣지를 쓴다(없을 때만 playwright 크로미움을 받음) ──
+echo "[4/4] 브라우저 확인..."
+if [ -d "/Applications/Google Chrome.app" ] || [ -d "/Applications/Microsoft Edge.app" ] \
+   || command -v google-chrome >/dev/null 2>&1 || command -v google-chrome-stable >/dev/null 2>&1 \
+   || command -v microsoft-edge >/dev/null 2>&1 || command -v microsoft-edge-stable >/dev/null 2>&1; then
+  echo "    컴퓨터에 크롬/엣지가 있음 — 그걸 씀(받을 것 없음)"
+else
+  echo "    크롬·엣지가 없음 — playwright 크로미움을 한 번 받음(조금 큽니다)"
+  export PLAYWRIGHT_BROWSERS_PATH="$INSTALL_DIR/browsers"
+  mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
+  python3 -m playwright install chromium
+fi
 
 echo
-echo "[+] (선택) 화면을 사람처럼 보기(OCR): Tesseract 설치"
+echo "[+] (선택) 화면을 사람처럼 보기(OCR): Tesseract가 깔려 있으면 알아서 찾아 씀. 없으면:"
 echo "    맥:    brew install tesseract tesseract-lang"
 echo "    우분투: sudo apt install tesseract-ocr tesseract-ocr-kor"
-echo "    설치 후 config.py 의 SEE_LIKE_HUMAN 을 True 로."
 echo
 echo "============================================"
 echo "  설치 끝!  실행:  python3 server.py"

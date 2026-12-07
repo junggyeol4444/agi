@@ -229,6 +229,13 @@ try:
 except Exception:
     _PLAYWRIGHT_OK = False
 
+# 글자 읽기(tesseract) 본체: PATH에 없어도 컴퓨터에 깔린 자리(Program Files 등)에서 찾아 쓴다
+try:
+    import local_programs
+    local_programs.tesseract()
+except Exception:
+    pass
+
 # ── 브라우저 실황: 아이가 '지금 뭘 보고 있는지'를 화면(오른쪽 패널)에 보여주기 위한 상태 ──
 import os as _os
 try:
@@ -260,10 +267,11 @@ def now():
     return d
 
 def _make_browser():
-    # 설치 스크립트가 크로미움을 프로그램 폴더(programs/browsers)에 넣는다.
-    # 실행 때 그 경로를 playwright에 알려줘야 브라우저를 찾는다(안 하면 조용히 실패).
-    _bdir = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "programs", "browsers")
-    if _os.path.isdir(_bdir):
+    # 컴퓨터에 깔린 브라우저를 쓴다(크롬 → 엣지). 둘 다 없어서 설치 파일이 크로미움을 프로그램 폴더
+    # (programs/browsers)에 받아 뒀을 때만 그 경로를 playwright에 알려 준다 — 판·브라우저를 강제하지 않음.
+    import local_programs
+    _bdir = local_programs.browsers_dir(_os.path.dirname(_os.path.abspath(__file__)))
+    if _bdir:
         _os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", _bdir)
     from playwright.sync_api import sync_playwright
     pw = sync_playwright().start()
@@ -271,11 +279,11 @@ def _make_browser():
     # 화면(스크린샷)만이라도 나오게 headless로 자동 전환한다.
     # 보안: 크롬 보호막(샌드박스)은 켜 둔다(--no-sandbox 안 씀) — 나쁜 사이트가 PC에 손대지 못하게.
     # 자동 프로그램이 아닌 척하는 설정(AutomationControlled 끄기, 가짜 브라우저 이름)은 쓰지 않는다(봇 탐지 우회 금지).
-    _args = ["--start-maximized"]
     try:
-        browser = pw.chromium.launch(headless=not SHOW_BROWSER, args=_args)
+        browser = local_programs.launch_browser(pw, headless=not SHOW_BROWSER, args=["--start-maximized"])
     except Exception:
-        browser = pw.chromium.launch(headless=True)
+        pw.stop()
+        raise
     ctx = browser.new_context(
         viewport={"width": 1280, "height": 900},
         locale="ko-KR",

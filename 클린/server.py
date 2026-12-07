@@ -1,7 +1,9 @@
 import os as _os
 try:
+    # 크롬·엣지가 없어서 설치 파일이 크로미움을 따로 받아 둔 폴더가 있을 때만 알려 준다(없으면 컴퓨터에 깔린 브라우저를 씀)
     import config as _cfg
-    _os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", _cfg.BROWSER_DIR)
+    if _os.path.isdir(_cfg.BROWSER_DIR):
+        _os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", _cfg.BROWSER_DIR)
 except Exception:
     pass
 import json, os

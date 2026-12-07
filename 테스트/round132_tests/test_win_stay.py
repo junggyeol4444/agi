@@ -91,8 +91,10 @@ def main():
         scr = bb._env.screen                          # 그걸 열어 보여 주고 있던 중
         keep = (scr.kind, scr.title, getattr(scr, "source", None))
         scr.kind, scr.title, scr.source = "file", "동물.txt", "file:내파일/동물.txt"
+        # 앞서 산 30걸음 동안 같은 말투로 '아님'을 겪었을 수 있어서(파이썬 판마다 걸음이 달라짐) 늘어난 수로 본다
+        nt_before = dict(fl.not_targets.get(fr) or {})
         b5, a5, _ = try_once(20, counts=base)
-        nt = dict(fl.not_targets.get(fr) or {})
+        nt = {k: v - nt_before.get(k, 0) for k, v in (fl.not_targets.get(fr) or {}).items() if v != nt_before.get(k, 0)}
         scr.kind, scr.title, scr.source = keep
         view = bb._step_view()
         results.append(check(f"엔진: 그걸 열어 보여 주던 중의 '아니'는 못 끝낸 게 아님 {b5}→{a5}, 그 화면이 아니라고 배움 {nt}",

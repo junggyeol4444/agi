@@ -789,7 +789,7 @@ async function refreshBrowsing(){
     else{
       img.style.display='none'; ns.style.display='block';
       ns.textContent = (b.playwright===false)
-        ? '브라우저 화면 없음 — playwright 미설치. 명령창에: pip install playwright 그리고 python -m playwright install chromium'
+        ? '브라우저 화면 없음 — playwright 패키지가 없어요. 실행 파일(실행_윈도우.bat)을 다시 켜면 없는 것만 깔고, 브라우저는 컴퓨터에 있는 크롬·엣지를 써요.'
         : '아직 브라우저 화면이 없어요 — 아이가 검색을 시작하면 여기 실제 화면이 떠요.';
     }
   }catch(e){}
