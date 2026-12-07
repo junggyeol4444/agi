@@ -4542,6 +4542,8 @@ class Baby:
                 "앞 말에 대한 덧말로 들음": st.get("again", 0),
                 "보여 줬는데 반응이 없어 다른 걸 보여 줌": st.get("quiet", 0),
                 "보여 줬는데 반응이 없어 말로 알려 줌": st.get("told", 0),
+                "그냥 뒀는데 '아니'라고 함(그냥 두기가 틀림)": st.get("ignore_told", 0),
+                "그냥 뒀는데 좋다고 함": st.get("ignore_ok", 0),
                 "보여 주는데 다른 걸 해 보라고 해서 그 화면은 뺌": st.get("redirected", 0),
                 "말투마다": best,
                 "부탁 하나에 들은 도움말(앞 절반 → 뒤 절반)": [avg(tasks[:half]), avg(tasks[half:])],
@@ -4673,6 +4675,14 @@ class Baby:
                 self._clog(f"⏳ '{pend.get('word')}' — 찾다가 못 끝냄(찾기를 고른 게 틀린 건 아님)")
                 st_ = self._steps()
                 st_["unfinished"] = st_.get("unfinished", 0) + 1
+            elif pend["option"] == "ignore":
+                # 그냥 두었는데 그 사람이 반응했다: 아무것도 안 했는데 '아니야' 하면 뭔가 해야 했던 것이다 — 어린아이는
+                # 어른 말에 행동으로 응하는 쪽으로 자란다(Shatz 1978). 반응이 없거나 새 말이 온 건 지금처럼 모름으로 둔다.
+                # 전에는 그냥 두기는 반응을 받아도 늘 모름으로 셈해서, 찾기·대답이 한 번씩 안 된 말투('_ 켜줘')는
+                # 그 뒤로 그냥 두기만 고르게 되어 실행 부탁을 계속 놓쳤다.
+                f.learn_ignore(pend["frame"], good, self.lived)
+                st_ = self._steps()
+                st_["ignore_told" if not good else "ignore_ok"] = st_.get("ignore_told" if not good else "ignore_ok", 0) + 1
             else:
                 f.update(pend["frame"], pend["option"], good, self.lived)
             self._know_feedback(pend, good)

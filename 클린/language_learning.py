@@ -286,6 +286,18 @@ class FrameLearner:
             v["ignore"][1] += 0.5
         self.history.append((tick, frame, option, bool(success)))
 
+    def learn_ignore(self, frame, success, tick=None):
+        """그냥 두었는데 그 사람이 반응했다('아니야'·'좋아'·👍/👎): 그냥 둔 게 맞았는지 그 반응으로 배운다. 반응이 없거나
+        새 말이 온 건 여전히 모르는 것으로 둔다(update는 그냥 두기를 셈하지 않음)."""
+        frame = self.current(frame)
+        v = self.values[frame]
+        v["ignore"][0 if success else 1] += 1.0
+        self.last[frame] = ["ignore", bool(success)]
+        b = self._backoff(frame)
+        if b is not None:
+            self.values[b]["ignore"][0 if success else 1] += 1.0
+        self.history.append((tick, frame, "ignore", bool(success)))
+
     def question_frames(self):
         """대답해 줬을 때 사람이 좋아했던 틀 = 남이 나에게 묻던 말투(배운 것)."""
         out = []
