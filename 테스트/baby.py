@@ -718,6 +718,7 @@ class Baby:
         self.know_state={}        # 아는 느낌: 대답할 거리(어디서 알았나·또렷한가)마다 대답이 맞았던 비율(겪은 것)
         self.speech_state={}      # 말하기: 한 번에 말하는 낱말 수(써 보며 늚), 못 알아들었던 일엔 더 말하기
         self.run_state={}         # 해 보니 실행되는 것: 파일 이름 끝(.exe·.txt 등)마다 [실행됨, 안 됨]
+        self.ask_help_state={}    # 도움 청하기: 막혔을 때 부탁한 사람에게 물어본 일, 그때 도와줬나(겪은 것)
         self.people_state={}      # 사람마다 아는 것: 누가 무엇을(어느 무리를) 알고 몰랐나, 누가 무엇을 물었나, 누구에게 알려 줬나
         self.computer_log=[]      # 화면에 보일 최근 일
         self.computer_env_state={}
@@ -1909,6 +1910,8 @@ class Baby:
         if g.get("from") in self.PERSON_SOURCES:
             st = self._steps()
             st["tasks"] = (st["tasks"] + [[self.lived, g.get("helped", 0), bool(found)]])[-400:]
+        if g.get("asked_help"):
+            self._asks()["done_after" if found else "not_after"] += 1
         if found:
             c = self._growth()["counts"]
             if g.get("from") in self.PERSON_SOURCES:
@@ -2433,6 +2436,7 @@ class Baby:
     def _after_computer_step(self, env, action):
         """한 걸음 뒤: 본 단어, 읽은 페이지, 들은 말, 사람의 부탁을 기억에 넣는다."""
         tick = self.lived
+        self._ask_tick()
         if not isinstance(getattr(self, "grounding", None), dict):
             self.grounding = {}
         if not isinstance(getattr(self, "curiosity", None), dict):
@@ -2602,6 +2606,11 @@ class Baby:
             m[action] = m.get(action, 0) + 1            # 이 목표에 어떤 방법을 써 봤나
             # 몇 걸음째 화면이 하나도 안 바뀌었나(새 화면도, 더 내려 본 것도 없음)
             g["still"] = g.get("still", 0) + 1 if env.last_effect in ("same", "end") else 0
+            if env.last_effect == "new":
+                # 이번 일에서 같은 화면에 몇 번째 왔나(같은 길을 맴도는지 알려고)
+                vis = g.setdefault("visits", {})
+                here_ = self._node_of(env.screen)
+                vis[here_] = vis.get(here_, 0) + 1
             acts = g.setdefault("acts", [])
             kb = (getattr(self, "_node_before", None) or "?:").split(":", 1)[0]
             acts.append([action, kb, env.screen.kind, env.last_effect == "new"])   # 무엇을, 어느 화면에서, 어디로 갔나
@@ -2829,6 +2838,7 @@ class Baby:
                 "말하기": self._speech_view(),
                 "사람마다 아는 것": self._people_view(),
                 "해 보니 실행되는 것": self._run_view(),
+                "도움 청하기": self._ask_view(),
                 "잠": {"잔 횟수": (getattr(self, "sleep_state", None) or {}).get("count", 0),
                        "한 번에 깨어 있는 걸음(단계에 따라)": self._awake_span(),
                        "최근 잠": list((getattr(self, "sleep_state", None) or {}).get("log", [])[-5:])},
@@ -3102,6 +3112,83 @@ class Baby:
 
     _WAY_KO = {"search": "찾기", "home": "처음 화면", "links": "이어진 글 누르기"}
     STUCK_AFTER = 4          # 부탁받은 걸 찾다가 이만큼 걸음째 화면이 하나도 안 바뀌면 늘 하던 길로 다시 시작(정해 둔 값)
+    ASK_HELP_MAX = 2         # 부탁받은 일 하나에 도와 달라고 하는 건 이만큼까지(정해 둔 값)
+    ASK_HELP_GAP = 5         # 도와 달라고 한 뒤 이만큼 걸음은 다시 안 함(정해 둔 값)
+    ASK_HELP_WAIT = 3        # 도와 달라고 하고 이만큼 걸음 안에 하던 일을 돕는 말이 없으면 대답 없던 것으로
+    LOOP_AFTER = 2           # 이번 일에서 같은 고르는 자리에 이만큼째 와 있으면 전에 고른 게 아니었던 것(정해 둔 값)
+
+    def _looping(self, env, sg):
+        """이번 일에서 지금 화면에 두 번째(넘게) 와 있다 — 찾던 걸 아직 못 해내고 같은 길로 되돌아옴."""
+        return (sg.get("visits") or {}).get(self._node_of(env.screen), 0) >= self.LOOP_AFTER
+
+    @staticmethod
+    def _at_choice(env, sg):
+        """찾던 이름이 지금 화면(찾기 결과·폴더·처음 화면)에 누를 수 있게 보인다 — 어느 것을 누를지 고르는 자리."""
+        word = (sg or {}).get("word")
+        if not word or env.screen.kind not in ("results", "folder", "home"):
+            return False
+        names = [n for n in (env.screen.resolve(x) for x in env.screen.visible()) if n]
+        return any(n == word or n.rsplit(".", 1)[0] == word for n in names)
+
+    def _asks(self):
+        st = getattr(self, "ask_help_state", None)
+        if not isinstance(st, dict) or "asked" not in st:
+            st = self.ask_help_state = {"asked": 0, "helped": 0, "unanswered": 0, "done_after": 0, "not_after": 0,
+                                        "pending": None, "log": []}
+        return st
+
+    def _may_ask_help(self, sg, habit_ok):
+        """막혔다(계획도·눈앞에도·머릿속 지도에도 없고 몇 걸음째 그대로): 부탁한 사람에게 도와 달라고 할까.
+        늘 하던 길이 있으면 그걸로 먼저 다시 해 보고, 그래도 또 막혔을 때. 그 사람이 곁에 있을 때만, 한 일에 두 번까지.
+        도와 달라고 했을 때 도와준 적이 있는 만큼 한다(처음엔 한다 — 대답이 없던 일이 쌓이면 덜 함)."""
+        if sg.get("from") not in self.PERSON_SOURCES or not self._mind().get("present", True):
+            return False
+        if habit_ok and not sg.get("restarts"):
+            return False
+        if sg.get("asked_help", 0) >= self.ASK_HELP_MAX or self.lived - sg.get("asked_tick", -99) < self.ASK_HELP_GAP:
+            return False
+        st = self._asks()
+        return random.random() < (1 + st["helped"]) / (1 + st["helped"] + st["unanswered"])
+
+    def _ask_help(self, env, sg):
+        """부탁받은 그것을 되묻는다('시계?') — 한 낱말 시기의 아이가 올려 말하며 묻듯이."""
+        text = f"{sg['word']}?"
+        before = getattr(self, "_spoke_tick", None)
+        if before is not None and before == getattr(self, "_asked_tick", None):
+            before = getattr(self, "_spoke_before_ask", None)
+        self._say(env, text)
+        self._spoke_before_ask, self._asked_tick = before, self.lived
+        sg["asked_help"] = sg.get("asked_help", 0) + 1
+        sg["asked_tick"] = self.lived
+        st = self._asks()
+        st["asked"] += 1
+        st["pending"] = {"tick": self.lived, "word": sg["word"]}
+        self._clog(f"🙋 '{sg['word']}': 어디로 가야 할지 모르겠어서 부탁한 사람에게 물어봄 — '{text}'")
+
+    def _ask_answered(self):
+        """도와 달라고 한 뒤 하던 일을 돕는 말을 들었다: 물어보니 도와줬다."""
+        st = self._asks()
+        pend = st.get("pending")
+        if pend and self.lived - pend["tick"] <= self.ASK_HELP_WAIT:
+            st["pending"] = None
+            st["helped"] += 1
+            st["log"] = (st["log"] + [{"걸음": self.lived, "물은 것": pend["word"], "도와줌": True}])[-20:]
+
+    def _ask_tick(self):
+        """도와 달라고 했는데 기다려도 돕는 말이 없다: 다음엔 덜 물어본다."""
+        st = self._asks()
+        pend = st.get("pending")
+        if pend and self.lived - pend["tick"] > self.ASK_HELP_WAIT:
+            st["pending"] = None
+            st["unanswered"] += 1
+            st["log"] = (st["log"] + [{"걸음": self.lived, "물은 것": pend["word"], "도와줌": False}])[-20:]
+            self._clog(f"🙋 '{pend['word']}' 물어봤는데 돕는 말이 없었음 → 다음엔 덜 물어봄")
+
+    def _ask_view(self):
+        st = self._asks()
+        return {"도와 달라고 한 수": st["asked"], "도와준 수": st["helped"], "대답 없던 수": st["unanswered"],
+                "물어본 일 중 해낸 것": st["done_after"], "물어본 일 중 못 한 것": st["not_after"],
+                "최근": list(st["log"][-6:])}
 
     def _note_way(self, g, found):
         st = self._practice()
@@ -4351,6 +4438,7 @@ class Baby:
         st["heard"] = st.get("heard", 0) + 1
         g = self.current_goal
         g["helped"] = g.get("helped", 0) + 1
+        self._ask_answered()
         cur = getattr(self, "_step", None)
         exclude = ()
         if cur and cur.get("frame") == frame and cur.get("word") == word and not cur.get("judged"):
@@ -4549,7 +4637,10 @@ class Baby:
             return False
         if self.lived - pend["tick"] < self.FIND_SLOW:
             return False
-        if (getattr(self, "_spoke_tick", None) or -1) >= pend["tick"]:
+        spoke = getattr(self, "_spoke_tick", None)
+        if spoke is not None and spoke == getattr(self, "_asked_tick", None):
+            spoke = getattr(self, "_spoke_before_ask", None)     # 도와 달라고 한 건 할 일을 말로 대신한 게 아님
+        if spoke is not None and spoke >= pend["tick"]:
             return False
         scr = getattr(getattr(self, "_env", None), "screen", None)
         title = str(getattr(scr, "title", None) or "")
@@ -4723,6 +4814,13 @@ class Baby:
                 action = "search" if tried.get("search", 0) < 3 else random.choice(
                     [a for a in ACTIONS if a not in ("ask", "wait")])
                 planned_steps, plan_origin = [], "unplanned"
+            elif (computer and sg.get("word") and self._looping(w, sg) and self._at_choice(w, sg)
+                  and self._may_ask_help(sg, False)):
+                # 이번 일에서 같은 고르는 자리(찾기 결과·폴더)에 또 와 있다 — 전에 고른 게 아니었다(찾기 → 같은 걸 열기 → 또
+                # 찾기로 맴돎): 또 같은 걸 고르지 말고, 고르는 그 자리에서 부탁한 사람에게 그걸 되물어 어느 것인지 묻는다
+                # (모르는 걸 알 때 묻기 — Goupil 외 2016. 아이는 고를 때 어른을 쳐다보며 묻는다)
+                self._ask_help(w, sg)
+                action, planned_steps, plan_origin = "wait", [], "unplanned"
             elif computer and sg.get("word"):
                 # 이번에 실행해 봤는데 안 된 파일을 열어 놓았으면 또 실행하는 계획은 세우지 않는다
                 goal_steps = self._goal_plan(tuple(avoid_) + (("run",) if self._at_no_run_file(w) else ()))
@@ -4747,6 +4845,13 @@ class Baby:
                 elif (nav := self._map_route(w, sg["word"])):
                     # 가는 길(계획)이 안 떠오르고 눈앞에도 없다: 그걸 어디서 봤는지 떠올려 그쪽으로 간다(머릿속 지도)
                     action, planned_steps, plan_origin = nav, [], "unplanned"
+                elif (sg.get("still", 0) >= self.STUCK_AFTER
+                      and self._may_ask_help(sg, (habit_ := self._habit()) in self.WAY_KEYS and habit_ not in avoid_)):
+                    # 계획도 안 떠오르고 눈앞에도 머릿속 지도에도 없는데, 늘 하던 길로 다시 해 봐도 또 막혔다(또는 그런 길이
+                    # 없다): 부탁한 사람에게 그걸 되물어 도와 달라고 한다 — 아이는 모르는 걸 알 때 곁의 어른에게 도움을
+                    # 청한다(Goupil·Romand-Monnier·Kouider 2016). 물어 놓고 대답을 기다린다.
+                    self._ask_help(w, sg)
+                    action, planned_steps, plan_origin = "wait", [], "unplanned"
                 elif (sg.get("still", 0) >= self.STUCK_AFTER and (habit_ := self._habit()) in self.WAY_KEYS
                       and habit_ not in avoid_):
                     # 계획도 안 떠오르고, 눈앞에도 머릿속 지도에도 없는데 몇 걸음째 아무것도 안 바뀐다: 늘 해내던 길로
@@ -6885,7 +6990,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "milestone_state", "plan_state", "chunk_state", "help_state", "mind_state", "know_state", "speech_state", "people_state", "run_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "milestone_state", "plan_state", "chunk_state", "help_state", "mind_state", "know_state", "speech_state", "people_state", "run_state", "ask_help_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):

@@ -104,6 +104,15 @@ if _tp:                                                   # 켰을 때만 엿봄
                     "title": getattr(scr, "title", None)})
         return r
     cw.ComputerWorld.step = _cs
+    if hasattr(baby.Baby, "_ask_help"):                    # 도와 달라고 한 때: 어느 화면에서, 그때 사람이 기다리던 부탁
+        _orig_ah = baby.Baby._ask_help
+        def _ah(self, env, sg):
+            pp = getattr(env.person, "pending", None) or {}
+            _TR.append({"k": "askhelp", "t": self.lived, "word": sg.get("word"), "from": sg.get("from"),
+                        "screen": self._node_of(env.screen), "pending": pp.get("intent"), "pword": pp.get("word"),
+                        "away": getattr(env.person, "away", 0) > 0})
+            return _orig_ah(self, env, sg)
+        baby.Baby._ask_help = _ah
 
     # MEASURE_PROBE=시작-끝 (MEASURE_TRACE와 같이) → 그 걸음들에서 부탁받은 걸 찾을 때 어느 길로 행동을 골랐나(계획·덩어리·
     # 눈앞에 보임·머릿속 지도·덜 해 본 방법)를 흔적에 'why'로 남김. 계획이 안 떠오르면 '찾기'로 시작하는 상상한 길도 남김.
@@ -165,6 +174,7 @@ print(json.dumps({"seed": seed, "got": got, "done": done, "run_how": how, "quest
                   "seconds": _secs,
                   "seek": [r[2] for r in getattr(person, "seek_log", [])],
                   "help": (b._help_view() if hasattr(b, "_help_view") else None),
+                  "askhelp": (b._ask_view() if hasattr(b, "_ask_view") else None),
                   "mind": (b._mind_view() if hasattr(b, "_mind_view") else None),
                   "know": (b._know_view() if hasattr(b, "_know_view") else None),
                   "speech": (b._speech_view() if hasattr(b, "_speech_view") else None),
@@ -178,7 +188,9 @@ print(json.dumps({"seed": seed, "got": got, "done": done, "run_how": how, "quest
                   "off_set": [_os.environ.get("MEASURE_OFF"), _os.environ.get("MEASURE_SET")],
                   "milestones": dict((getattr(b, "milestone_state", None) or {}).get("reached", {})),
                   "hints": {"앞 절반": _part(hl[:half]), "뒤 절반": _part(hl[half:]),
-                            "도울 마음": dict(getattr(person, "help", None) or {})}}, ensure_ascii=False))
+                            "도울 마음": dict(getattr(person, "help", None) or {}),
+                            "아기가 물어본 부탁": [sum(1 for r in hl if len(r) > 3 and r[3]),
+                                                 sum(1 for r in hl if len(r) > 3 and r[3] and r[2])]}}, ensure_ascii=False))
 '''
 
 

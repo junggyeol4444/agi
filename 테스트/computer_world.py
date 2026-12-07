@@ -415,11 +415,14 @@ class SimPerson:
         self.waiting_for = None       # 채팅으로 진짜 사람이 부탁한 것(호환)
         self._heard = None
         self.help = {}                # 부탁 종류 -> 도울 마음(0~1, 처음엔 1)
-        self.hint_log = []            # [부탁 종류, 귀띔 수, 해냄] — 재는 데만 씀(아기는 못 봄)
+        self.hint_log = []            # [부탁 종류, 귀띔 수, 해냄, 아기가 도와 달라고 한 수] — 재는 데만 씀(아기는 못 봄)
         self.seeking = None           # 사람이 스스로 찾고 있는 것 {"word", "tries", "typos"}
         self.seek_log = []            # [찾던 것, 해 본 수, 어떻게 끝났나] — 재는 데만 씀
-        self._seek_rng = random.Random(hash(rng.getstate()))   # 이 일만 쓰는 주사위(세상 주사위를 안 건드림)
-        self._away_rng = random.Random(hash(rng.getstate()) ^ 0x2F2F)   # 자리 비우기만 쓰는 주사위
+        # 이 일만 쓰는 주사위(세상 주사위를 안 건드림). 씨앗은 주사위 상태의 숫자들로만 만든다 — 상태 끝의 None은
+        # hash가 파이썬 판마다 달라서(3.12부터 바뀜) 같은 씨앗이라도 판마다 세상이 다르게 움직였다
+        _st = rng.getstate()[1]
+        self._seek_rng = random.Random(hash(_st))
+        self._away_rng = random.Random(hash(_st) ^ 0x2F2F)   # 자리 비우기만 쓰는 주사위
         self.away = 0                 # 자리를 비운 동안 남은 걸음
         self.beliefs = None           # 사람이 아는 파일 자리 {이름(확장자 뺌): 폴더} — 사람이 본 대로(틀릴 수 있음)
 
@@ -654,6 +657,12 @@ class SimPerson:
                         return ("follow", want[len(have)], "folder")
         return ("search", word, "results")
 
+    @staticmethod
+    def _asks_help(said, p):
+        """아기가 한 말이 부탁한 그것을 묻는 말투로 되묻는 것인가(그 말이 들어 있고 '?'로 끝남). 사람 쪽 사정 —
+        아기는 이 규칙을 모르고, 그렇게 말하면 도와주는지를 겪어서 안다."""
+        return bool(said) and p.get("word") in said and said.strip().endswith("?")
+
     def _end_help(self, p, ok):
         """부탁이 끝났다: 귀띔 없이 해냈으면 다음엔 덜 돕고, 못 했으면 더 돕는다."""
         it, n = p["intent"], p.get("hints", 0)
@@ -663,7 +672,7 @@ class SimPerson:
         else:
             h = min(1.0, h + self.HELP_MORE)
         self.help[it] = round(h, 3)
-        self.hint_log = (self.hint_log + [[it, n, bool(ok)]])[-1000:]
+        self.hint_log = (self.hint_log + [[it, n, bool(ok), p.get("asked", 0)]])[-1000:]
 
     def _tone(self, good):
         return {"type": "tone", "good": good,
@@ -748,6 +757,11 @@ class SimPerson:
                     self.pending = None
                     self._end_help(p, True)
                     return self._tone(True)
+                if said is not None and self._asks_help(said, p):
+                    # 부탁한 그것을 묻는 말투로 되묻는다('시계?') — 어떻게 하는지 묻는 것으로 알아듣고, 지금 화면에서
+                    # 다음에 할 것 하나를 알려 준다(아이가 도와 달라고 하면 어른은 돕는다). 부탁은 그대로 기다린다.
+                    p["asked"] = p.get("asked", 0) + 1
+                    return self._give_hint(p, self._next_step(screen, p))
                 if said is not None:          # 찾아 달랬는데 말만 했다
                     self.pending = None
                     self._end_help(p, False)
