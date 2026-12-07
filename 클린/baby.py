@@ -1708,7 +1708,9 @@ class Baby:
             if keep:
                 cands = keep                # 눌러 보니 폴더였던 것은 빼고(다 그렇다면 그대로)
             kinds = self._goal_kinds()
-            wrong = [c for c in cands if self._leads_to(here, c) not in (None,) + tuple(kinds)]
+            # 실행해야 하는 부탁이면 파일로 가는 것은 거쳐 가는 길(프로그램 파일을 열어야 실행한다) — 바라는 종류가 아니어도 빼지 않음
+            passing = ("file",) if self._wants_output() else ()
+            wrong = [c for c in cands if self._leads_to(here, c) not in (None,) + tuple(kinds) + passing]
             if wrong and len(wrong) < len(cands):
                 # 눌러 보니 지금 바라는 종류가 아니던 것은 빼고(이번에 반응 없던 종류 등) — 아직 안 눌러 본 건 해 볼 만하다
                 # (전에는 눌러 봐서 아는 것만 골라서, 같은 이름의 프로그램처럼 안 눌러 본 걸 끝내 안 해 봤다)
@@ -4208,8 +4210,12 @@ class Baby:
             before = getattr(self, "_node_before", None)
             if action == "follow" and before and before != node:
                 title = scr.title or ""
-                label = next((n for n in (getattr(self, "_names_before", None) or [])
-                              if n == title or n.split(".")[0] == title), None)
+                pressed = getattr(self, "_pressed_before", None)
+                if pressed and (pressed == title or pressed.split(".")[0] == title):
+                    label = pressed                    # 내가 누른 그것(이름이 겹쳐도 헷갈리지 않음)
+                else:
+                    label = next((n for n in (getattr(self, "_names_before", None) or [])
+                                  if n == title or n.split(".")[0] == title), None)
                 if label:
                     mp["edges"].setdefault(before, {})[label] = node     # 거기서 이걸 누르면 여기로 온다
         row = mp["seen"].setdefault(node, {})
@@ -4894,6 +4900,10 @@ class Baby:
             self._source_before = getattr(w.screen, "source", None)
             self._node_before = self._node_of(w.screen)
             self._names_before = [n for n in (w.screen.resolve(t) for t in w.screen.visible()) if n]
+            # 누른 것: 마음에 둔 것이 화면에 있으면 그것, 없으면 맨 앞 것(누르기가 그렇게 고른다) — 지도에 '이걸 누르니 저리
+            # 갔다'를 적을 때 쓴다(도착한 화면 제목만 보고 짐작하면 '귀국'·'귀국.txt'처럼 이름이 겹칠 때 엉뚱한 걸 적는다)
+            self._pressed_before = (w.focus if w.focus in self._names_before
+                                    else (self._names_before[0] if self._names_before else None))
         if computer and action == "ask":
             # 묻기는 말로 한다: 배운 질문 틀로 묻는 말을 만든다(모르면 단어만)
             why = getattr(self, "_why_asking", None)
