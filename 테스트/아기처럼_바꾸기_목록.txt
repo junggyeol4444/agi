@@ -48,7 +48,7 @@
     - 오래 걸려 '아니야'면 못 끝낸 것으로 보기(_find_unfinished).
     - 일을 끝내는 조건과 내려놓는 시간(_finish_goal을 부르는 조건, GOAL_PATIENCE 300).
     - _hear_tone 안의 '부탁 끝내기 · 그냥 들은 게 틀렸다고 배우기(learn_ignore)' 부분.
-  다. 막힐 때 — 뺌(2026-12-08, 진행기록 98. '남겨 둠'은 사용자가 남기기로 함 15:35)
+  다. 막힐 때 — 뺌(2026-12-08, 진행기록 98. '남겨 둠'은 사용자가 남기기로 함 15:30 무렵)
     - (뺌) 도와 달라고 되묻기(_may_ask_help · _ask_help · _looping · _at_choice).
     - (뺌) 몇 걸음째 그대로면 늘 하던 길로 다시(_habit · STUCK_AFTER 4), 스스로 정한 일은 가끔 다른 길로(_vary_way · VARY_PROB 0.3),
       다시 할 땐 덜 해 본 방법 먼저(_try_new_method · TRY_NEW_PROB), 물어도 소용없으면 더 묻지 않고 직접 찾기,
