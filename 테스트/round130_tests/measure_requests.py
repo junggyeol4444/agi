@@ -43,16 +43,19 @@ baby.MEMORY_FILE = str(pathlib.Path("memory.json").resolve())
 baby.set_setting("world", "computer")
 random.seed(seed)
 got, done, how, qhow = Counter(), Counter(), Counter(), Counter()
+_GROW, _START = [], [None]                                 # 자람 보기: [부탁 받은 걸음, 부탁 종류, 해냄]
 orig = cw.SimPerson.maybe_talk
 def maybe_talk(self, screen):
     before = dict(self.pending) if self.pending else None
     r = orig(self, screen)
     if before is None and self.pending is not None:
         got[self.pending["intent"]] += 1
+        _START[0] = globals().get("_now", lambda: None)()
         globals().get("_TR", []).append({"k": "ask", "t": globals().get("_now", lambda: None)(), "intent": self.pending["intent"], "word": self.pending.get("word")})
     elif before is not None and self.pending is None:
         it = before["intent"]
         good = bool(r) and r.get("type") == "tone" and r.get("good")
+        _GROW.append([_START[0], it, bool(good)])
         if good:
             done[it] += 1
         globals().get("_TR", []).append({"k": "end", "t": globals().get("_now", lambda: None)(), "intent": it, "word": before.get("word"), "good": bool(good), "age": before.get("age"), "r": (r or {}).get("type")})
@@ -160,12 +163,25 @@ for g in b.goal_history:                                  # 목표가 어디서 
     row[0] += bool(g.get("found"))
     row[1] += 1
 items = b._recall().items.values()
+# 자람(2026-12-08 사용자가 정한 재는 법): 같은 아기가 겪을수록 나아지나 — '언급' 뺀 부탁을 받은 걸음으로 나눠
+# 앞 절반·뒤 절반, 구간마다 [해냄, 받음]. 끝날 때 아직 기다리던 부탁은 안 셈.
+_W = int(_os.environ.get("MEASURE_WINDOW") or 250)
+_rows = [r for r in _GROW if r[1] != "mention" and r[0] is not None]
+def _rate(rs):
+    return [sum(1 for r in rs if r[2]), len(rs)]
+_kinds = sorted({r[1] for r in _rows})
+grow = {"구간 걸음": _W,
+        "구간마다 [해냄, 받음]": [_rate([r for r in _rows if i * _W <= r[0] < (i + 1) * _W]) for i in range((steps + _W - 1) // _W)],
+        "앞 절반": _rate([r for r in _rows if r[0] < steps / 2]),
+        "뒤 절반": _rate([r for r in _rows if r[0] >= steps / 2]),
+        "말투마다 [앞 절반, 뒤 절반]": {k: [_rate([r for r in _rows if r[1] == k and r[0] < steps / 2]),
+                                       _rate([r for r in _rows if r[1] == k and r[0] >= steps / 2])] for k in _kinds}}
 if _tp:
     m_, f_ = b._language()
     open(_tp, "w", encoding="utf-8").write(json.dumps({"trace": _TR, "values": {str(k): v for k, v in f_.values.items()},
         "targets": {str(k): dict(v) for k, v in f_.targets.items()}, "not_targets": {str(k): dict(v) for k, v in f_.not_targets.items()},
         "forms": {str(k): dict(v) for k, v in f_.forms.items()}}, ensure_ascii=False, default=str))
-print(json.dumps({"seed": seed, "got": got, "done": done, "run_how": how, "question_how": qhow,
+print(json.dumps({"seed": seed, "steps": steps, "grow": grow, "got": got, "done": done, "run_how": how, "question_how": qhow,
                   "read_pages": len(b.read_pages), "goals": goals,
                   "recall_ok_fail": [sum(i["ok"] for i in items), sum(i["fail"] for i in items)],
                   "stage": baby.stage_for_learning(b),
@@ -200,7 +216,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="baby-measure-") as td:
         d = pathlib.Path(td)
         for name in FILES:
-            shutil.copy(ROOT / name, d / name)
+            if (ROOT / name).exists():                  # 뺀 파일(예: 12-08에 뺀 method_learning.py)은 건너뜀
+                shutil.copy(ROOT / name, d / name)
         if os.environ.get("MEASURE_DICT"):
             # 사전 세상(국립국어원 기초사전 3000개)에서 잼: 사전 읽는 코드와 받아 둔 사전(dict_cache)을 같이 둠.
             # 없으면 내장 글 24개짜리 세상(전과 같음)
