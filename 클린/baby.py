@@ -509,39 +509,6 @@ class Baby:
     def _key(self):
         if len(self.hist)<self.mem_len: return None
         return tuple(self.hist[-self.mem_len:])
-    def predict(self, action=None):
-        """Predict the next observation from experienced transitions.
-
-        Prefer previously experienced (observation, action) transitions.
-        A partial sensory match is permitted only when at least half of
-        the previous observation's features recur. Never use the current
-        outcome to make the prediction.
-        """
-        before=self.last_signal
-        if before is not None and action is not None:
-            before_set=set(before)
-            votes=defaultdict(float)
-            for episode in self.episodes:
-                if episode.get("source") == "injected":
-                    continue
-                if episode.get("action") != action or episode.get("before") is None:
-                    continue
-                old=set(episode["before"])
-                if not old or not before_set:
-                    continue
-                overlap=len(before_set & old)/len(before_set | old)
-                if overlap < 0.5:
-                    continue
-                after=episode.get("after")
-                if after:
-                    votes[tuple(after)] += overlap
-            if votes:
-                return max(votes, key=votes.get)
-        # Preserve the existing sequence-memory prediction as a fallback.
-        k=self._key()
-        if k is None or k not in self.memory or not self.memory[k]:
-            return None
-        return max(self.memory[k],key=self.memory[k].get)
 
     def action_effect_prediction(self, action, before):
         """Empirical intervention outcomes, not proof of causality."""

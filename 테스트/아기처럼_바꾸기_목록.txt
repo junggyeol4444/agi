@@ -14,8 +14,9 @@
 
 ■ 2. 남길 것 — 배우는 방법
   - 겪은 것을 하나도 안 지우고 쌓기(long_memory.py).
-  - 해 보고 결과로 다음을 내다보기: predict · experience_forecasts · imagine_action_sequences · select_experiential_plan,
-    겪은 전이로 찾는 길 상상하기(_goal_plan).
+  - 해 보고 결과로 다음을 내다보기: experience_forecasts · imagine_action_sequences · select_experiential_plan,
+    겪은 전이로 찾는 길 상상하기(_goal_plan). (predict는 예전 빛·소리 세상에서만 부르던 것이라 그 세상과 함께 뺌 — 2026-12-09,
+    진행기록 104. 컴퓨터 세상은 experience_forecasts로 내다봄)
   - 규칙성 세기: 글자 덩어리가 혼자·여러 끝부분과 붙어 나온 횟수로 낱말과 끝부분 떼기(language_learning.py Morphology),
     같이 나온 말·비슷한 말(SemanticMemory), 들은 말의 조각 순서(SpeechLearner),
     말과 좋다·아니다 신호가 같이 나온 횟수(learn_tone · tone_of · reaction_word의 세기 부분),
