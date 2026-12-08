@@ -31,7 +31,8 @@ def main(paths):
     print("씨앗마다: 앞 절반 → 뒤 절반")
     for d in rows:
         g = d["grow"]
-        print(f"  씨앗 {d['seed']:>3} ({d.get('steps')}걸음): {pct(g['앞 절반'])} → {pct(g['뒤 절반'])}")
+        n_ = g.get("걸음") or g["구간 걸음"] * len(g["구간마다 [해냄, 받음]"])
+        print(f"  씨앗 {d['seed']:>3} ({n_}걸음): {pct(g['앞 절반'])} → {pct(g['뒤 절반'])}")
     tot = lambda key: [sum(d["grow"][key][0] for d in rows), sum(d["grow"][key][1] for d in rows)]
     a, b = tot("앞 절반"), tot("뒤 절반")
     print(f"모두 합쳐: {pct(a)} → {pct(b)}")

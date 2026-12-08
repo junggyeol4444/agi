@@ -1,11 +1,8 @@
-"""엔진에 붙인 '예시를 보고 방법 배우기' 시험 — 시뮬 세상, 임시 기억, 인터넷 없음.
+"""엔진에 붙인 '묶어서 생각하기·가설' 시험 — 시뮬 세상, 임시 기억, 인터넷 없음.
+(예시를 보고 방법 배우기·수수께끼 부분은 2026-12-08에 method_learning.py를 빼면서 뺌 — 사람 아기에겐 없는 능력)
 
-  1. 아기가 컴퓨터 세상에서 찾아 읽은 페이지의 예시(A → B)로 방법을 배운다.
-  2. 읽은 페이지 속 이상한 글을 수수께끼로 남긴다.
-  3. 살면서(걸음마다 조금씩) 수수께끼를 풀고, 기록에 남긴다.
-  4. 저장하고 다시 켜도 배운 방법·푼 것이 그대로, 성장 보기에도 보인다.
-  5. 읽은 것들을 스스로 묶고(묶어서 생각하기), 안 읽은 말을 무리에 짐작해 가설로 세운다.
-  6. 할 일이 없을 때 가설을 확인하러 스스로 찾아가 읽고, 맞았는지 기록한다. 저장 후에도 그대로.
+  1. 읽은 것들을 스스로 묶고(묶어서 생각하기), 안 읽은 말을 무리에 짐작해 가설로 세운다.
+  2. 할 일이 없을 때 가설을 확인하러 스스로 찾아가 읽고, 맞았는지 기록한다. 저장 후에도 그대로.
 """
 import pathlib
 import random
@@ -13,12 +10,6 @@ import tempfile
 
 import baby
 import computer_world as cw
-
-ENG = ("the cat sat on the mat and the dog ran to the park. the sun is hot and the sky is blue. "
-       "a cat and a dog like to play in the garden. we read books and learn new words every day. "
-       "the bird can fly over the tree and sing a song. someone wrote a letter to a friend today. "
-       "hello my friend, how are you. the children walk to school in the morning. ")
-
 
 def add_page(src, title, text):
     src.entries[title] = {"definition": text, "category": None}
@@ -36,51 +27,6 @@ def search_and_read(b, env, title):
     b._after_computer_step(env, "follow")
     return env.screen.kind == "page" and env.screen.title == title
 
-
-with tempfile.TemporaryDirectory() as td:
-    baby.MEMORY_FILE = str(pathlib.Path(td) / "memory.json")
-    baby.set_setting("world", "computer")
-    random.seed(3)
-    b = baby.Baby()
-    b.live(3)
-    env = b._active_world()
-    env.person.talk_rate = 0.0
-    env.person.pending = None
-    src = env.source
-    add_page(src, "영어 글", ENG * 3)
-    add_page(src, "카이사르 암호", "카이사르 암호는 글자를 밀어서 쓴다. 예: abc → def, hello → khoor")
-    add_page(src, "게시판", "누군가 이렇게 적었다: wkh grj udq wr wkh sdun today")
-
-    assert search_and_read(b, env, "영어 글")
-    assert search_and_read(b, env, "카이사르 암호")
-    tools = b._methods().tools
-    assert any(t["steps"] == "shift:latin:3" and t["name"] == "카이사르 암호" for t in tools.values()), tools
-    assert any("방법 배움" in line for line in b.computer_log), b.computer_log[-5:]
-    print("learned from example:", [t["steps"] for t in tools.values()], flush=True)
-
-    assert search_and_read(b, env, "게시판")
-    puzzles = list(b._methods().puzzles)
-    assert any("wkh" in p for p in puzzles), puzzles
-    print("kept puzzle:", puzzles, flush=True)
-
-    b.PUZZLE_WORK_PROB = 1.0
-    for _ in range(30):
-        b.live(1)
-        if not any("wkh" in p for p in b._methods().puzzles):
-            break
-    solved = [r for r in b._methods().solved if "wkh" in r["text"]]
-    assert solved and solved[-1]["answer"].startswith("the dog ran to the"), (solved, b._methods().puzzles)
-    assert any("수수께끼 풂" in line for line in b.computer_log)
-    print("solved while living:", solved[-1]["answer"], "—", solved[-1]["how"], solved[-1]["tries"], flush=True)
-
-    b.save()
-    b._close_long_memory()
-    c = baby.Baby()
-    assert c.load_recovering()
-    assert c._methods().tools == b._methods().tools and len(c._methods().solved) == len(b._methods().solved)
-    gv = c.growth_view()
-    assert "예시를 보고 배운 방법" in gv and gv["예시를 보고 배운 방법"]["푼 수수께끼"], gv.get("예시를 보고 배운 방법")
-    print("kept across restart; growth view shows", len(gv["예시를 보고 배운 방법"]["배운 방법"]), "methods", flush=True)
 
 DESC = {
     "개": "개는 집에서 기르는 동물이다. 새끼를 낳고 젖을 먹인다. 고기를 먹는다.",

@@ -982,3 +982,12 @@ ROUND127 진행기록 (2026-11-30)
  - 시험: round130 recall(새로 씀 9/9 — 아주 오래 지나도 읽은 그대로 대답, 아는 느낌 '읽음'), sleep 9/9, round132 know 9/9·
    sleep 5/5·site 3/3·heard 3/3, round131 emotion 11/11·map·scaffold·social·vary, round132 chunk·chunkplan·mind·help·people,
    round119 통과. round132 gist 시험(요지)은 뺌. 시험에 있던 'RECALL_PROB = 0' 줄도 뺌.
+■ 한 것(92): 글자 조작으로 예시 풀기(method_learning.py) 빼기 (133차, 2026-12-08 — 사용자 "빼")
+ - 까닭: 사람 아기에겐 없는 능력(아기처럼_바꾸기_목록.txt 사).
+ - 뺀 것: method_learning.py, 읽은 글에서 예시(A → B)로 방법 배우기, 이상한 글을 수수께끼로 남겨 걸음마다·잘 때 풀기,
+   수수께끼가 풀린 '아하'(이것만 쓰던 마음 값), 자라는 모습의 '예시를 보고 배운 방법', 저장하던 method_state.
+ - 91에서 빠뜨린 것: 잠 기록 글의 '(약했던 것일수록 더 굳힘)' → '(그날 읽은 것 굳힘)'.
+ - 시험: round129 methods 시험 뺌, engine 시험은 방법·수수께끼 부분만 빼고 묶기·가설 부분은 그대로(통과),
+   round130 sleep에서 수수께끼 확인 뺌(8/8). 시험 돌리개 50개·재는 도구의 복사 목록에서 method_learning.py를 뺌.
+   (뺄 때 함수 뒤에 있던 상수 셋(CONCEPT_REBUILD·HYPO_TEST_PROB·HYPO_PER_REBUILD)까지 같이 지워졌던 것을 시험에서 찾아
+   되살림 — 앞뒤 판의 함수·값 이름을 견줘서 뺀 것만 없어졌는지 확인함)

@@ -2,7 +2,7 @@
 
   1. 잠은 깨어 있는 동안 겪은 것만 굳힌다(기억이 흐려지지 않으니 그날 겪은 건 같이 굳음 — 2026-12-08부터).
   2. 오래 깨어 있으면 스스로 잔다. 사람이 부탁한 걸 하는 중이면 미룬다.
-  3. 자는 동안 다시 묶어 보고(무리), 남겨 둔 수수께끼를 길게 생각해 본다.
+  3. 자는 동안 다시 묶어 본다(무리). (수수께끼 풀기는 2026-12-08에 method_learning을 빼면서 뺌)
   4. 저장 후에도 잠 기록이 그대로, 성장 보기에 '잠'.
 """
 import pathlib
@@ -45,8 +45,6 @@ def main():
             "개": "개는 집에서 기르는 동물이다. 새끼를 낳고 젖을 먹인다.",
             "고양이": "고양이는 집에서 기르는 동물이다. 새끼를 낳고 젖을 먹인다.",
             "소": "소는 풀을 먹는 동물이다. 새끼를 낳고 젖을 먹인다.",
-            "게시판": "누군가 적었다 wkh grj udq wr wkh sdun",
-            "영어": "the dog ran to the park and the cat sat on the mat. " * 30,
         }
         for t, text in pages.items():
             src.entries[t] = {"definition": text, "category": None}
@@ -54,14 +52,13 @@ def main():
             src._pages[t] = (cw.split_words(text), set())
             src._index.setdefault(t, set()).add(t)
         b.CONCEPT_REBUILD = 100                      # 깨어 있는 동안에는 다시 묶지 않게(잠에서 묶는지 보려고)
-        b.PUZZLE_WORK_PROB = 0.0                     # 깨어 있는 동안에는 수수께끼를 안 풀게
-        for t in ["영어", "개", "고양이", "소", "게시판"]:
+        for t in ["개", "고양이", "소"]:
             env.step("search", query=t)
             b._after_computer_step(env, "search")
             env.focus = t
             env.step("follow")
             b._after_computer_step(env, "follow")
-        results.append(check("(준비) 수수께끼를 남김, 아직 무리 없음", b._methods().puzzles and not b._concepts().groups))
+        results.append(check("(준비) 아직 무리 없음", not b._concepts().groups))
         b.sleep_state = {"last": b.lived, "count": 0, "log": []}
         b.SLEEP_AFTER = 30
         b.current_goal = {"word": "고래", "since": b.lived, "from": "human"}
@@ -75,8 +72,6 @@ def main():
                              and any("😴 잠" in line for line in b.computer_log)))
         results.append(check("자면서 그날 읽은 것을 굳힘", all(b._recall().items[w]["S"] > before[w] for w in before)))
         results.append(check("자면서 다시 묶어 봄", rec["무리"] >= 1 and rec["새 무리"] >= 1))
-        results.append(check("자면서 수수께끼를 길게 생각해 풂", rec["자다가 푼 수수께끼"] >= 1
-                             and any("자다가 풂" in line for line in b.computer_log)))
         b.save()
         b._close_long_memory()
         c = baby.Baby()

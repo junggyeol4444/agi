@@ -696,7 +696,6 @@ class Baby:
         self.goal_history=[]      # 부탁 기록 [{word, since, done, steps, found}]
         self.open_problems={}     # 풀지 못한 것(포기하지 않고 남김) {단어: {from, since, tries, methods, last, why}}
         self.solved_problems=[]   # 푼 것 [{word, how, tries, methods, at}]
-        self.method_state={}      # 예시를 보고 배운 방법·수수께끼(method_learning.MethodLearner)
         self.concept_state={}     # 묶어서 생각한 무리(concepts.ConceptMemory)
         self.hypothesis_state={}  # 세운 가설과 확인한 것(hypotheses.HypothesisBook)
         self.imitation_state={}   # 사람이 하는 걸 보고 배운 것(person_watch.Imitation)
@@ -2012,42 +2011,6 @@ class Baby:
         options = [a for a in ACTIONS if tried.get(a, 0) == least]
         return random.choice(options)
 
-    PUZZLE_WORK_PROB = 0.2   # 걸음마다 이 확률로 남겨 둔 수수께끼를 조금씩 풀어 본다(잊지 않고 끈질기게)
-    PUZZLE_BUDGET = 8        # 한 번에 써 보는 방법 수
-
-    def _methods(self):
-        ml_ = getattr(self, "_mlearner", None)
-        if ml_ is None:
-            import method_learning
-            ml_ = method_learning.MethodLearner()
-            ml_.restore(getattr(self, "method_state", None) or {})
-            self._mlearner = ml_
-        return ml_
-
-    def _learn_methods_from(self, text, where, tick):
-        """읽은 글: 예시(A → B)에서 방법을 배우고, 말 같지 않은 글은 수수께끼로 남긴다."""
-        try:
-            events = self._methods().observe(text, where, tick)
-        except Exception as e:
-            self._clog(f"⚠ 방법 배우기 중 오류: {type(e).__name__}")
-            return
-        for kind, what in events:
-            if kind == "learned":
-                t = self._mlearner.tools.get(what) or {}
-                self._clog(f"🧩 방법 배움: {what} ({t.get('steps')}) — '{where}'의 예시를 보고")
-            elif kind == "puzzle":
-                self._clog(f"❔ 이상한 글을 봄: '{what[:30]}' — 수수께끼로 남김")
-
-    def _work_on_puzzles(self, tick):
-        ml_ = self._methods()
-        if not ml_.puzzles or random.random() >= self.PUZZLE_WORK_PROB:
-            return None
-        r = ml_.work(self.PUZZLE_BUDGET, tick)
-        if r and r.get("solved"):
-            self._clog(f"💡 수수께끼 풂: '{r['text'][:24]}' → '{r['answer'][:30]}' ({r['how']}, {r['tries']}번째 시도)")
-            self._feel(self.EMO_AHA, "아하(수수께끼 풂)")
-        return r
-
     CONCEPT_REBUILD = 5      # 새로 읽은 페이지가 이만큼 쌓이면 다시 묶어 본다
     HYPO_TEST_PROB = 0.05    # 할 일이 없을 때 이 확률로 가설을 확인하러 간다
     HYPO_PER_REBUILD = 5     # 다시 묶을 때 새로 세우는 구성원 가설 수
@@ -2217,8 +2180,7 @@ class Baby:
         """잠: 깨어 있는 동안 겪은 것을 다시 돌려 본다.
         - 깨어 있는 동안 읽은 것을 굳힌다(흐려지지는 않고 세기만 붙음).
         - 단어 나누기가 늘었으면 예전에 읽은 글도 다시 나눠 뜻을 정리한다.
-        - 다시 묶어 보고(묶어서 생각하기) 새 가설을 세운다.
-        - 남겨 둔 수수께끼를 평소보다 길게 생각해 본다."""
+        - 다시 묶어 보고(묶어서 생각하기) 새 가설을 세운다."""
         st = getattr(self, "sleep_state", None)
         if not isinstance(st, dict) or not st:
             st = self.sleep_state = {"last": tick, "count": 0, "log": []}
@@ -2234,22 +2196,14 @@ class Baby:
             self._regroup(tick)
         except Exception as e:
             self._clog(f"⚠ 잠 중 묶기 오류: {type(e).__name__}")
-        solved = 0
-        ml_ = self._methods()
-        for _ in range(min(5, len(ml_.puzzles))):
-            r = ml_.work(60, tick)
-            if r and r.get("solved"):
-                solved += 1
-                self._clog(f"💡 자다가 풂: '{r['text'][:24]}' → '{r['answer'][:30]}' ({r['how']})")
         rec = {"tick": tick, "깨어 있던 걸음": tick - since, "단계": int((getattr(self, "milestone_state", None) or {}).get("stage") or 0),
                "굳힌 것": len(firmed),
-               "무리": len(self._concepts().groups), "새 무리": max(0, len(self._concepts().groups) - groups_before),
-               "자다가 푼 수수께끼": solved}
+               "무리": len(self._concepts().groups), "새 무리": max(0, len(self._concepts().groups) - groups_before)}
         st["log"] = (st.get("log", []) + [rec])[-30:]
         st["count"] = st.get("count", 0) + 1
         st["last"] = tick
         self._clog(f"😴 잠: 깨어 있던 {rec['깨어 있던 걸음']}걸음 동안 겪은 것 {len(firmed)}개를 다시 돌려 봄"
-                   f"(약했던 것일수록 더 굳힘), 다시 묶기, 수수께끼 생각")
+                   f"(그날 읽은 것 굳힘), 다시 묶기")
         return rec
 
     SURPRISE_AT = 0.5        # 이만큼 자신 있던 예측이 틀리면 '놀람'
@@ -2387,7 +2341,6 @@ class Baby:
         self._clog(f"🙋 까닭을 물어봄: '{word}' → {str(text)[:40]}")
 
     EMO_TONE = 0.8           # 칭찬·꾸중(사람 목소리의 좋음/아님)에 마음이 움직이는 정도
-    EMO_AHA = 0.7            # 수수께끼가 풀린 '아하'
     EMO_TEACH = 0.4          # 사람이 알려 줌
     EMO_LOG_AT = 0.6         # 이만큼 넘게 움직이면 기록에 적는다
 
@@ -2457,7 +2410,6 @@ class Baby:
                 # 뜻은 패턴으로 뽑지 않고, 읽은 말들이 어떻게 함께 나오는지로 배운다
                 self._semantic.remember_text(title, text)
                 self._semantic.observe_page(title, morph.segments(text))
-                self._learn_methods_from(text, title, tick)
                 self._think_in_groups(title, text, tick)
                 self.curiosity.pop(title, None)
                 self._close_gap(title)
@@ -2565,7 +2517,6 @@ class Baby:
             self._chunk_finish(False, "사람이 말을 걸어 멈춤", count=False)
         if tick % 20 == 0:
             self._growth_stage()
-        self._work_on_puzzles(tick)
         self._surprise_retest(env, action)
         stp = getattr(self, "_step", None)
         if stp and stp.get("did") and not stp.get("judged") and tick - stp.get("did_tick", -10) <= 1 and not env.last_event:
@@ -2783,7 +2734,6 @@ class Baby:
                                               "처음": p.get("from")} for w, p in (getattr(self, "open_problems", None) or {}).items()),
                                              key=lambda r: -(r["해 본 횟수"] or 0))[:10],
                 "푼 것": list((getattr(self, "solved_problems", None) or [])[-10:]),
-                "예시를 보고 배운 방법": self._methods().view(),
                 "묶어 생각한 것": self._concepts().view(),
                 "가설": self._hypotheses().view(),
                 "사람을 보고 배운 것": self._imitation().view(),
@@ -7067,7 +7017,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "method_state", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "milestone_state", "plan_state", "chunk_state", "help_state", "mind_state", "know_state", "speech_state", "people_state", "run_state", "ask_help_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "step_state", "social_state", "practice_state", "map_state", "milestone_state", "plan_state", "chunk_state", "help_state", "mind_state", "know_state", "speech_state", "people_state", "run_state", "ask_help_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
@@ -7114,9 +7064,6 @@ class Baby:
         env = getattr(self, "_env", None)
         if env is not None:
             self.computer_env_state = {"kind": getattr(env.source, "kind", None), "state": env.snapshot()}
-        ml_ = getattr(self, "_mlearner", None)
-        if ml_ is not None:
-            self.method_state = ml_.snapshot()
         if getattr(self, "_concept_mem", None) is not None:
             self.concept_state = self._concept_mem.snapshot()
             self.concept_state["pages_since"] = getattr(self, "_concept_pages", 0)
@@ -7521,7 +7468,6 @@ class Baby:
             if not isinstance(getattr(self,_nm,None), list): setattr(self,_nm,[])
         self._env = None    # 컴퓨터 세상은 저장된 상태(computer_env_state)로 다음 걸음에 다시 만든다
         self._lang = None   # 말 배운 것은 language_state에서 다시 만든다
-        self._mlearner = None   # 배운 방법·수수께끼는 method_state에서 다시 만든다
         self._concept_mem = None
         self._hypo_book = None
         self._imit = None

@@ -15,7 +15,7 @@ from collections import Counter
 
 ROOT = pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 else pathlib.Path(__file__).resolve().parents[1]   # 셋째 값: 잴 코드 폴더
 FILES = ("baby.py", "computer_world.py", "long_memory.py", "language_learning.py", "memory_vault.py",
-         "method_learning.py", "concepts.py", "hypotheses.py", "person_watch.py", "recall_practice.py",
+         "concepts.py", "hypotheses.py", "person_watch.py", "recall_practice.py",
          "learning_progress.py", "screen_world.py", "web_source.py")
 
 INNER = r'''
@@ -170,7 +170,7 @@ _rows = [r for r in _GROW if r[1] != "mention" and r[0] is not None]
 def _rate(rs):
     return [sum(1 for r in rs if r[2]), len(rs)]
 _kinds = sorted({r[1] for r in _rows})
-grow = {"구간 걸음": _W,
+grow = {"걸음": steps, "구간 걸음": _W,
         "구간마다 [해냄, 받음]": [_rate([r for r in _rows if i * _W <= r[0] < (i + 1) * _W]) for i in range((steps + _W - 1) // _W)],
         "앞 절반": _rate([r for r in _rows if r[0] < steps / 2]),
         "뒤 절반": _rate([r for r in _rows if r[0] >= steps / 2]),
@@ -181,7 +181,7 @@ if _tp:
     open(_tp, "w", encoding="utf-8").write(json.dumps({"trace": _TR, "values": {str(k): v for k, v in f_.values.items()},
         "targets": {str(k): dict(v) for k, v in f_.targets.items()}, "not_targets": {str(k): dict(v) for k, v in f_.not_targets.items()},
         "forms": {str(k): dict(v) for k, v in f_.forms.items()}}, ensure_ascii=False, default=str))
-print(json.dumps({"seed": seed, "steps": steps, "grow": grow, "got": got, "done": done, "run_how": how, "question_how": qhow,
+print(json.dumps({"seed": seed, "grow": grow, "got": got, "done": done, "run_how": how, "question_how": qhow,
                   "read_pages": len(b.read_pages), "goals": goals,
                   "recall_ok_fail": [sum(i.get("ok", 0) for i in items), sum(i.get("fail", 0) for i in items)],
                   "stage": baby.stage_for_learning(b),
