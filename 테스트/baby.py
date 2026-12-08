@@ -3042,13 +3042,17 @@ class Baby:
     def _take_turn(self, env, word):
         """주고받는 중에 이야기하던 그것을 새로 알게 됐다(읽음·물어서 들음): 한 번 더 할 차례. 사람은 들은 순간에 한 번
         말하고 마는 게 아니라, 알게 된 걸 이어서 말한다(2026-12-08 사용자: "니들같은 ai나 한번 말하는거지 얘는 인간
-        처럼"). 무엇을 할지는 그 말투에서 겪은 대로 고른다('그냥'도 있음). 사람이 반응하면 그동안 한 것 모두가 결과를 받는다."""
+        처럼"). 이 차례는 말할 차례라 말하거나 가만히 있는다 — 몸 동작도 고르게 했더니 하던 걸 두고 떠나서 못 한 부탁이 늘었다
+        (3000걸음 씨앗 7: 첫 반응 뒤에 몸 동작이 낀 채 못 한 부탁 27 → 45번). 무엇을 말할지는 그 말투에서 겪은 대로 고른다.
+        사람이 반응하면 그동안 한 것 모두가 결과를 받는다."""
+        import language_learning as ll
         pend = getattr(self, "pending_utterance", None) or {}
         frame, source = pend.get("frame"), pend.get("source")
         if not frame or source not in self.PERSON_SOURCES:
             return None
         f = self._language()[1]
-        option = f.choose(frame, allowed=self._responses_for(word, frame))
+        allowed = [ll.JUST] + [o for o in self._responses_for(word, frame) if o.startswith("말:")]
+        option = f.choose(frame, allowed=allowed)
         pend.setdefault("did", []).append([frame, option])
         pend["option"] = option
         reply = self._do_response(option, word, frame, source, env, pend.get("text"))
