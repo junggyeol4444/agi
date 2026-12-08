@@ -1,8 +1,8 @@
 """사이트 한 화면 시험(2026-12-07 사용자가 '사이트 화면이 이상하잖아, 저렇게 되어 있는데 내가 어떻게 학습시키고 알 수 있을까'
 — 시안을 보여 주고 시안대로 함).
 
-  1. 첫 화면에 세 칸(아기에게 말하기·가르치기 / 아기가 지금 하는 것 / 아기가 배운 것)과 옛 화면으로 가는 길이 있음.
-     옛 화면(/old)도 그대로 열림(단계별 탭·카메라·마이크·도구 버튼).
+  1. 첫 화면에 세 칸(아기에게 말하기·가르치기 / 아기가 지금 하는 것 / 아기가 배운 것)이 있음. 옛 화면(/old)은 없음
+     (2026-12-08 사용자가 통째로 빼기로 함 — 아기처럼_바꾸기_목록.txt 바).
   2. /view: 살게 한 뒤 위 줄(나이·단계·읽은 글·배운 말투·사람 부탁), 지금 하는 것(보는 화면·찾는 것·방금 한 일),
      배운 것(말투·반응 말·최근에 읽은 것·사람 부탁), 아기가 물어본 것, 자동 상태·설정이 옴.
   3. 말하기 → 아기가 대답 → 👍 누르면 그 말투에 한 것이 맞았다고 배움(배운 말투에 나타남).
@@ -42,11 +42,11 @@ def main():
 
     st, page = call("GET", "/")
     html = page.decode("utf-8")
-    st_old, old = call("GET", "/old")
+    st_old, _ = call("GET", "/old")
     st_ico, _ = call("GET", "/favicon.ico")
-    results.append(check(f"첫 화면 세 칸·옛 화면 길({st}), 옛 화면({st_old}), 아이콘 물음은 빈 대답({st_ico})",
-                         st == 200 and all(k in html for k in ("아기에게 말하기", "아기가 지금 하는 것", "아기가 배운 것", 'href="/old"'))
-                         and st_old == 200 and "옛 화면" in old.decode("utf-8") and st_ico == 204))
+    results.append(check(f"첫 화면 세 칸({st}), 옛 화면은 없음({st_old}), 아이콘 물음은 빈 대답({st_ico})",
+                         st == 200 and all(k in html for k in ("아기에게 말하기", "아기가 지금 하는 것", "아기가 배운 것"))
+                         and "/old" not in html and st_old == 404 and st_ico == 204))
 
     baby.set_setting("world", "computer")
     call("POST", "/live", {"steps": 30})

@@ -2593,7 +2593,6 @@ class Baby:
 
     # ───────────── 말 (겪어서 배우기) ─────────────
     UTTERANCE_PATIENCE = 40
-    _OPT_KO = {"find": "찾아보기", "answer": "말:읽은 것", "ignore": "그냥"}   # 예전 기억의 이름(지금은 반응 이름 그대로)
 
     def _language(self):
         lang = getattr(self, "_lang", None)
@@ -3212,15 +3211,6 @@ class Baby:
         return {"단계": f"{now['id']}. {now['name']}", "다음 이정표": now.get("next"),
                 "이정표(처음 해낸 걸음)": dict(st["reached"])}
 
-    def _group_id(self, word):
-        try:
-            gid, _g = self._concepts().group_of(word)
-            return gid
-        except Exception:
-            return None
-
-    def _main_kind(self, env):
-        return getattr(getattr(env, "person", None), "kind", None)
 
     def _friend_heard(self, ev, env, tick):
         """친구가 한 일: 오고 감, 물음(친구와 주고받는 것은 엄마와 주고받던 것과 따로 기억), 알게 됨·몰라서 그만둠."""
@@ -3248,9 +3238,6 @@ class Baby:
 
     # ───────────── 말하기가 자라기(써 보며 늘기) ─────────────
 
-    def _fit_words(self, words, kind=None):
-        """말할 낱말들을 한 마디로(말 길이 제한 없음 — 2026-12-08 사용자가 정함)."""
-        return " ".join(x for x in words if x)
 
     def _hear_expansion(self, word, text, who=None):
         """짧게 한 말을 사람이 길게 늘려 다시 말해 줌('맞아, 고래는 …'): 그 말을 듣고 배운다 — 어른이 아이의 짧은 말을
@@ -3302,9 +3289,6 @@ class Baby:
                                                      "물은 사람": rec.get("who")}])[-20:]
         self._clog(f"💡 몰랐던 '{word}' — 읽어서 알게 됨({self.lived - rec.get('tick', self.lived)}걸음 뒤)")
 
-    @staticmethod
-    def _words_of(text):
-        return set(re.findall(r"[^\s.,!?…·:;\"'()\[\]]+", text or ""))
 
     def _know_view(self):
         st = self._knows()
@@ -4183,26 +4167,6 @@ class Baby:
             wl=self.word_link[obj][lang]
             return max(wl, key=wl.get), True
         return random.choice(BABBLE), False
-    def attr_of(self, obj):
-        """아기가 이 사물에 대해 경험한 속성(가장 자주 함께 온 것)."""
-        if obj in self.obj_attr and self.obj_attr[obj]:
-            return max(self.obj_attr[obj], key=self.obj_attr[obj].get)
-        return None
-    def speak_object(self, obj):
-        """아기가 사물을 '소리내어' 말한다. 들었던 청각 특징으로 wav를 만든다.
-           안 배운 사물/시각청각 없으면 옹알이. 반환: wav bytes 또는 None."""
-        if not HAS_AUDIO:
-            return None
-        # 이 사물을 들었던 청각 특징(환경 캐시)
-        feat = None
-        try:
-            feat = self.world.audio_cache.get(obj)
-        except Exception:
-            feat = None
-        try:
-            return audio.speak(list(feat) if feat else None)
-        except Exception:
-            return None
     def hear_sentence_3(self, lang, seq):
         """세 단어 문장을 듣고 역할 순서를 배운다. seq=[(단어,역할),...]"""
         seq = tuple(seq)
@@ -4215,12 +4179,6 @@ class Baby:
             self.role_words[lang][role][word] += 1
         self.sentences_heard += 1
 
-    def make_sentence_3_learned(self, lang="ko"):
-        """Recall a whole reported utterance, not an invented semantic relation."""
-        episodes = self.sentence_experiences.get(lang, [])
-        if not episodes:
-            return None
-        return tuple(word for word, role in self.world.rng.choice(episodes))
 
     def _utterance_context(self):
         # Only the immediately preceding executed observation is eligible.
@@ -4248,41 +4206,7 @@ class Baby:
     def hear_sentence(self, lang, w1, w2):
         self._record_pair(lang, w1, w2, "reported_utterance")
 
-    def pair_candidates(self, start_word, lang="ko"):
-        # Legacy aggregate counts remain stored, but lack event provenance.
-        candidates = {}
-        for event in self.pair_experiences:
-            if event["lang"] == lang and event["words"][0] == start_word:
-                candidates.setdefault(event["words"][1], []).append(dict(event, words=list(event["words"])))
-        return candidates
 
-    def make_sentence(self, start_word, lang="ko"):
-        return self._make_sentence_raw(start_word, lang)
-
-    def make_sentence_3(self, lang="ko"):
-        return self.make_sentence_3_learned(lang)
-
-    def _make_sentence_raw(self, start_word, lang="ko"):
-        candidates = self.pair_candidates(start_word, lang)
-        if not candidates:
-            return (start_word,)
-        context = self._utterance_context()
-        if context:
-            # Contextual recall, not a claim that speech caused the outcome.
-            scores = {}
-            for word, events in candidates.items():
-                matches = [self.sensory_similarity(context["signal"], c["signal"])
-                           for e in events if (c := e.get("context"))
-                           and c.get("source") == context["source"]
-                           and c.get("action") == context["action"]]
-                scores[word] = max(matches, default=0.0)
-            if any(scores.values()):
-                return (start_word, self.world.rng.choices(sorted(scores),
-                    weights=[scores[w] for w in sorted(scores)], k=1)[0])
-        return (start_word, self.world.rng.choice(sorted(candidates)))
-
-    def correct_sentence(self, w1, w2, lang="ko"):
-        return self._record_pair(lang, w1, w2, "explicit_human_correction")
     def teach(self, obj, word, lang="ko", times=1):
         """Record one explicit teaching event, not fabricated repetitions.
 
@@ -4874,12 +4798,6 @@ class Baby:
         c = getattr(self, "curiosity", {})
         return sorted(c.items(), key=lambda x: -x[1])[:top]
 
-    def respond(self, word):
-        self.lock.acquire()
-        try:
-            return self._respond(word)
-        finally:
-            self.lock.release()
     def chat(self, text):
         """대화: 아는 건 아기가 배운 걸로 답하고, 모르는 건 인터넷을 검색해서
            알려준다. LLM처럼 통째로 아는 척이 아니라 — 알거나/찾아보거나(사람처럼).
@@ -5066,86 +4984,6 @@ class Baby:
             c["추상"] = None;  c["모습"] = "아직 모름"
         return c
 
-    def find_analogy(self, word):
-        """34번(비유의 씨앗): 관계 구조가 닮은 개념을 찾는다.
-           진짜 은유 이해는 아니고, '같은 상위로 분류되거나 같은 관계를 가진 것'을
-           찾아 'A는 B와 비슷하다'의 재료를 만든다.
-           예) 공룡·악어가 둘 다 (부분-전체)→파충류 이면 '공룡은 악어와 비슷하다'.
-        """
-        isa = getattr(self, "isa", {})
-        web = getattr(self, "concept_web", {})
-        similar = []
-        my_up = isa.get(word)
-        my_rels = set(self._web_pairs(word))
-        for other in set(list(isa.keys()) + list(web.keys())):
-            if other == word:
-                continue
-            reasons = []
-            if my_up and isa.get(other) == my_up:
-                reasons.append(f"둘 다 {my_up}")
-            common = my_rels & set(self._web_pairs(other))
-            for kind, tgt in common:
-                reasons.append(f"둘 다 {tgt}{'의 일부' if kind=='부분-전체' else '와 관계'}")
-            if reasons:
-                similar.append({"other": other, "why": ", ".join(reasons[:2])})
-        return similar[:8]
-
-    def invent_metaphor(self, word=None, top=5):
-        """(34 심화) 아무도 안 알려줘도 아기가 스스로 은유를 '만든다'.
-           learn_isa는 '누가 시간은 돈이다라고 말해줬을 때' 알아듣는 수동 방식.
-           이건 반대로 — 아는 개념들을 스스로 훑어 '분류는 다른데 하는 일이
-           겹치는 짝'을 먼저 발견해 은유 후보로 내놓는다.
-           예) 시간과 돈은 분류(isa)가 다른데 둘 다 '쓰다·아끼다'와 같이 쓰임
-               → 아기가 스스로 "시간은 돈 같은 거네"라고 만들어봄.
-           규칙 딱지가 아니라 '겪은 연어(_shared_verbs)'에서만 나온다."""
-        isa = getattr(self, "isa", {}) or {}
-        # 후보 단어: 분류를 아는 것들(비교의 기준이 있어야 함)
-        pool = [w for w in isa.keys() if isa.get(w)]
-        made = []
-        seen_pairs = set()
-        targets = [word] if word else pool
-        for a in targets:
-            if a not in isa or not isa.get(a):
-                continue
-            for b in pool:
-                if b == a:
-                    continue
-                pair = tuple(sorted((a, b)))
-                if pair in seen_pairs:
-                    continue
-                # 이미 (말해줘서든 스스로든) 아는 은유면 건너뜀
-                _m = getattr(self, "metaphors", {}) or {}
-                if a in _m and _m[a].get("처럼") == b:
-                    continue
-                # 조건 1: 분류가 서로 다르고, 같은 갈래도 아니어야(진짜 이질적)
-                if isa.get(a) == isa.get(b):
-                    continue
-                if self._same_branch(a, b):
-                    continue
-                # 조건 2: 그런데 '같이 쓰는 동사'가 2개+ 겹친다 → 은유의 씨앗
-                shared = self._shared_verbs(a, b)
-                if len(shared) >= 2:
-                    seen_pairs.add(pair)
-                    made.append({
-                        "말": a, "처럼": b,
-                        "왜": f"{a}과(와) {b}은(는) 서로 다른 것({isa.get(a)}·{isa.get(b)})"
-                              f"인데 둘 다 {'·'.join(shared[:3])}와(과) 같이 쓰여서",
-                        "같이쓰는말": shared[:4],
-                    })
-                    if len(made) >= top:
-                        break
-            if len(made) >= top:
-                break
-        # 발견한 은유를 metaphors에 저장(말해준 것과 구분: 스스로 발견 표시)
-        if not isinstance(getattr(self, "metaphors", None), dict):
-            self.metaphors = {}
-        for mm in made:
-            if mm["말"] not in self.metaphors:
-                self.metaphors[mm["말"]] = {
-                    "처럼": mm["처럼"], "같이쓰는말": mm["같이쓰는말"],
-                    "스스로발견": True,
-                }
-        return made[:top]
 
     def understand(self, obj):
         """개념을 '안다'고 말할 수 있는지 — 갈래가 몇 개나 묶였나.
@@ -5333,28 +5171,6 @@ class Baby:
                     return True
         return False
 
-    def infer(self, start, max_depth=3):
-        """추론 1단계: 연결을 타고 추측(관련의 관련). 확신 아님."""
-        rel = getattr(self, "relations", {})
-        if start not in rel:
-            return []
-        direct = set(rel.get(start, []))
-        guesses = []
-        seen = {start} | direct
-        frontier = [(b, [start, b]) for b in direct]
-        depth = 1
-        while frontier and depth < max_depth:
-            nxt = []
-            for node, path in frontier:
-                for c in rel.get(node, []):
-                    if c in seen:
-                        continue
-                    seen.add(c)
-                    guesses.append((c, path + [c]))
-                    nxt.append((c, path + [c]))
-            frontier = nxt
-            depth += 1
-        return guesses
 
     def _extract_isa(self, word, summary):
         """설명 문장에서 'word는 ... B이다'(분류, IS-A)를 뽑는다.
@@ -5388,22 +5204,6 @@ class Baby:
                 out.append((e[0], e[1]))   # 옛 형식(튜플)도 호환
         return out
 
-    def _web_confidence(self, word, kind, to):
-        """이 관계를 지금 '얼마나 확실히 여기는가' — 볼 때마다 증거로 다시 계산.
-           고정 임계값 없음. 저장된 숫자도 아님. 언제든 흔들리고 뒤집힐 수 있다.
-           많이 볼수록↑, 반대로 본 게 있으면↓. '몇 곳=사실'이 아니라
-           '지금까지 겪은 증거로 이 정도 확실해 보인다'일 뿐(가짜뉴스 다수도 여기선 그냥 증거량)."""
-        for e in (getattr(self, "concept_web", {}) or {}).get(word, []):
-            if isinstance(e, dict) and e.get("kind") == kind and e.get("to") == to:
-                f = e.get("for", 0); a = e.get("against", 0)
-                if f + a == 0:
-                    return 0.0
-                ratio = f / (f + a)              # 본 것 vs 반대 본 것
-                # 증거가 적으면 확신도 낮게(1곳만 봤으면 확신 못 함). 상한 없음.
-                import math
-                evidence = 1 - 1 / (1 + math.log1p(f + a))
-                return round(ratio * evidence, 3)
-        return 0.0
 
     def _web_add_evidence(self, word, kind, to, source=None, against=False):
         """관계에 증거를 '한 번 봤다'로 누적한다(덮어쓰지 않음 — 다 쌓아둔다).
@@ -5574,76 +5374,6 @@ class Baby:
                 break
         return out
 
-    def guess_partner_mind(self, word=None):
-        """(43 심화) 상대의 '마음 상태'를 추측한다(확신 아님).
-           지금까지는 partner_said로 '몇 번 물었나'만 셌다(단순 카운트).
-           심화 — 그 빈도에서 상대의 상태를 미루어 짐작한다:
-             · 내가 아는 건데 상대가 자꾸 물으면 → "상대는 이걸 아직 모르나 봐"
-             · 상대가 자주 꺼내는 말 → "상대가 이걸 궁금해하는(관심 있는) 것 같아"
-           내 마음이 아니라 '상대'를 추측하는 것. 그래서 다 '~인 듯/봐'로 말한다."""
-        said = getattr(self, "partner_said", {}) or {}
-        if not said:
-            return []
-        words = [word] if word else list(said.keys())
-        out = []
-        for w in words:
-            n = said.get(w, 0)
-            if n <= 0:
-                continue
-            i_know = self._already_know(w)
-            if n >= 3 and i_know:
-                guess = f"'{w}'을(를) 자꾸 묻는 걸 보니 상대는 아직 이걸 잘 모르나 봐"
-                mind = "상대: 모름(추측)"
-            elif n >= 3 and not i_know:
-                guess = f"'{w}'을(를) 자주 꺼내는 걸 보니 상대가 이걸 궁금해하는 것 같아"
-                mind = "상대: 관심(추측)"
-            elif n == 2:
-                guess = f"'{w}'을(를) 또 물어봤네 — 이게 상대한테 중요한가 봐"
-                mind = "상대: 신경 씀(추측)"
-            else:
-                continue   # 한 번뿐이면 아직 판단 보류(넘겨짚지 않음)
-            out.append({"말": w, "추측": guess, "상대마음": mind, "물은횟수": n})
-        # 자주 물은 것부터
-        out.sort(key=lambda x: -x["물은횟수"])
-        return out
-
-    def empathize(self, obj, partner_feeling=None):
-        """(44 심화) 공감 — 상대가 어떤 것에 대해 감정을 말하면,
-           내가 그걸 겪은 기분(my_feeling)에 비추어 상대 마음을 함께 느껴본다.
-           로드맵 원칙: '감정이라고 배운 것'에 한해서만, 겪은 기분에서 나온다.
-           내가 안 겪어본 것엔 지어내지 않고 정직하게 '나는 그건 잘 몰라'.
-           partner_feeling: 상대가 밝힌 감정('좋아'/'싫어' 등, 없으면 추측만)."""
-        mine = self.my_feeling(obj)   # "좋아"/"별로"/"그냥"/"모름"
-        # 내가 그걸 겪어본 적이 있나(감각경험 장부)
-        g = (getattr(self, "grounding", {}) or {}).get(obj) or {}
-        felt_n = g.get("기분n", 0)
-        if felt_n < 3 or mine == "모름":
-            # 안 겪어봤으면 공감 흉내 내지 않고 정직히
-            return {
-                "대상": obj, "공감": False,
-                "말": f"나는 {obj}을(를) 겪어본 적이 별로 없어서, 그 기분은 잘 몰라.",
-                "내기분": mine,
-            }
-        # 상대가 밝힌 감정이 있으면 내 기분과 견줘본다
-        if partner_feeling:
-            same = (partner_feeling in ("좋아", "좋음") and mine == "좋아") or \
-                   (partner_feeling in ("싫어", "별로", "싫음") and mine == "별로")
-            if same:
-                msg = f"나도 {obj} 그래 — 겪어보니 나도 {mine}였거든. 그 기분 알아."
-            elif mine == "그냥":
-                msg = f"너는 {obj}에 대해 {partner_feeling}구나. 나는 그냥 그랬는데, 사람마다 다른가 봐."
-            else:
-                msg = f"너는 {partner_feeling}구나. 나는 {obj} 겪을 땐 {mine}였어 — 우린 좀 다르네."
-        else:
-            # 상대 감정 모르면 내 경험을 근거로 조심스레
-            if mine == "좋아":
-                msg = f"{obj} 얘기구나. 나는 그거 겪을 때 기분이 좋았어 — 너도 그랬을까?"
-            elif mine == "별로":
-                msg = f"{obj} 얘기구나. 나는 그거 좀 별로였는데 — 너는 어땠어?"
-            else:
-                msg = f"{obj}은(는) 나한텐 그냥 그랬어. 너는 어떤 기분이야?"
-        return {"대상": obj, "공감": True, "말": msg,
-                "내기분": mine, "상대기분": partner_feeling, "겪은횟수": felt_n}
 
     def make_plan(self, n=3):
         """(39·41) 계획: 무엇을 어떤 순서로 알아볼지 스스로 정한다.
@@ -5809,67 +5539,6 @@ class Baby:
                             "note": f"'{word}'이(가) {' / '.join(conflicting)} 중 무엇인지 안 맞음"})
         return out
 
-    def what_to_recheck(self):
-        """모순 때문에 다시 확인해야 할 것들 → 호기심에 올려 재조사하게."""
-        rechecks = []
-        for c in self.detect_contradictions():
-            self._wonder(c["about"])   # 다시 궁금해함(확인하려고)
-            rechecks.append(c["about"])
-        return rechecks
-
-    def make_hypothesis(self, word):
-        """가설 세우기: 모순난 후보 중 어느 게 더 그럴듯한지 추측한다.
-           근거 — 그 후보가 자기가 아는 다른 것들과 얼마나 일관되나(연결).
-           반환: {가설, 후보별 점수, 근거}."""
-        candidates = getattr(self, "doubts", {}).get(word)
-        if not candidates:
-            return None
-        rel = getattr(self, "relations", {})
-        isa = getattr(self, "isa", {})
-        # word와 연결된(관련된) 것들
-        neighbors = set(rel.get(word, []))
-        # 이웃들이 어떤 분류에 속하는지 — 가장 많은 분류가 그럴듯
-        score = {c: 0 for c in candidates}
-        reasons = {c: [] for c in candidates}
-        for nb in neighbors:
-            nb_class = isa.get(nb)
-            for c in candidates:
-                # 이웃의 분류가 후보와 같거나, 이웃 자체가 후보면 점수
-                if nb_class == c or nb == c:
-                    score[c] += 2
-                    reasons[c].append(f"{nb}이(가) {c}와 통함")
-                # 후보가 이웃의 상위 분류면 점수
-                cur = isa.get(nb); hops = 0
-                while cur and hops < 3:
-                    if cur == c:
-                        score[c] += 1
-                        reasons[c].append(f"{nb}→…→{c}")
-                        break
-                    cur = isa.get(cur); hops += 1
-        best = max(score, key=score.get)
-        if score[best] == 0:
-            # 근거 없으면 가설 못 세움(그냥 더 찾아봐야)
-            return {"word": word, "hypothesis": None, "scores": score,
-                    "note": "어느 쪽이 맞을지 근거가 부족 — 더 조사 필요"}
-        return {"word": word, "hypothesis": best, "scores": score,
-                "because": reasons[best][:3],
-                "note": f"아마 '{word}'은(는) '{best}'일 것 같다"}
-
-    def verify_hypothesis(self, word):
-        """가설을 검증한다: 가설을 세우고, 재조사 결과가 지지하면 채택해 모순 해소.
-           ※ 진짜 검증은 재조사(크롤링)가 필요 — 네 컴퓨터. 여기선 아는 것으로 판단."""
-        h = self.make_hypothesis(word)
-        if not h or not h.get("hypothesis"):
-            return {"word": word, "resolved": False,
-                    "note": (h or {}).get("note", "가설 못 세움")}
-        best = h["hypothesis"]
-        # 가설 채택: 모순 해소 — 믿는 분류를 가설로 정하고 의심에서 내림
-        self.isa[word] = best
-        if hasattr(self, "doubts") and word in self.doubts:
-            self.doubts.pop(word, None)
-        return {"word": word, "resolved": True, "conclusion": best,
-                "because": h.get("because", []),
-                "note": f"검증 결과 '{word}'은(는) '{best}'로 결론(모순 해소)"}
 
     def learn_cause(self, word, summary):
         """설명 문장에서 인과(원인→결과)를 배운다. 'A 때문에 B', 'A면 B'.
@@ -5928,17 +5597,6 @@ class Baby:
         return [{"is_a": c, "because": f"{start}" + "".join(f"→{x}" for x in chain[:chain.index(c)+1])}
                 for c in chain]
 
-    def what_i_inferred(self, start, top=8):
-        """추론 결과: 분류 기반(정확) 우선, 그 다음 관련 기반(추측)."""
-        out = []
-        for r in self.infer_isa(start):
-            out.append({"guess": r["is_a"], "kind": "분류(~이다)", "because": r["because"]})
-        for thing, path in self.infer(start):
-            if thing not in [o["guess"] for o in out]:
-                out.append({"guess": thing, "kind": "관련(추측)", "because": " → ".join(path)})
-            if len(out) >= top:
-                break
-        return out[:top]
 
     def say_thought(self, start, lang="ko"):
         """통합: 추론한 것을 '말로' 표현한다 (생각 → 언어).

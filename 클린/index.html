@@ -160,7 +160,6 @@
     <summary>더 보기 — 자라는 모습 전체(겪어서 생긴 것 모두)</summary>
     <div id="o_growth" class="card" style="white-space:pre-wrap">불러오는 중…</div>
   </details>
-  <div class="hint" style="margin-top:6px"><a href="/old">옛 화면</a> — 단계별 탭(유아기~마음·사회), 카메라·마이크로 보여주기, 도구 버튼</div>
 </div>
 
 <script>
@@ -186,7 +185,7 @@ async function refresh(){
   const b = document.getElementById("btn_auto");
   b.textContent = _auto ? "⏸ 멈추기" : "▶ 알아서 살기"; b.classList.toggle("go", !_auto);
   _internet = !!(v.settings && v.settings.internet);
-  if(!v.top){ document.getElementById("t_age").innerHTML = "컴퓨터 세상이 꺼져 있어요 — ⚙ 설정에서 '💻 컴퓨터 세상'을 켜거나 <a href='/old'>옛 화면</a>을 쓰세요."; schedule(); return; }
+  if(!v.top){ document.getElementById("t_age").innerHTML = "컴퓨터 세상이 꺼져 있어요 — ⚙ 설정에서 '💻 컴퓨터 세상'을 켜세요."; schedule(); return; }
   document.getElementById("t_age").innerHTML = `나이 <b>${esc(t["나이"])}</b> (${esc(t["걸음"])}걸음)`;
   document.getElementById("t_stage").innerHTML = `단계 <b>${esc(t["단계"])}</b>` + (t["다음 이정표"] ? ` · 다음: ${esc(t["다음 이정표"])}` : "");
   const pr = t["사람 부탁"] || [0,0];

@@ -104,7 +104,6 @@
   concepts.py          묶어서 생각하기: 설명·쓰임이 닮은 것끼리 스스로 무리로, 같이 가진 것, 안 읽은 말 짐작
   hypotheses.py        가설 세우고 확인하기: 짐작을 가설로 적고, 찾아가 읽거나 물어서 확인, 반례면 '모두'는 깨짐
   server.py / index.html / 실행_윈도우.bat  (index.html = 한 화면: 가르치기·지금 하는 것·배운 것, 자료는 /view)
-  index_old.html       옛 화면(/old): 단계별 탭·카메라·마이크·도구 버튼
   round118~120, 127~133_tests 시험(python round1xx_tests/run_round1xx*.py, round133은 respond(들은 말에 반응하기), round129는 web·concepts·engine 3개(methods는 12-08에 뺌),
                        round130은 browser·watch·recall·sleep·surprise·lp·why·run 8개)
   round130_tests/measure_requests.py  부탁 해내기 재기(씨앗·걸음 수·잴 코드 폴더): 부탁 종류마다 해냄/받음.

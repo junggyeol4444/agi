@@ -1,7 +1,7 @@
 """Round 127: the local server only accepts requests from its own page.
 
   1. the page itself (same Host, same Origin, JSON) works
-  2. another website's request (foreign Origin) is refused — e.g. /reset, /talk
+  2. another website's request (foreign Origin) is refused — e.g. /live, /chat
   3. a form-like POST (text/plain) is refused (cannot be sent silently by other sites)
   4. a different Host (DNS rebinding) is refused, also for GET
   5. the page cannot be put inside another site (clickjacking); outside text is escaped
@@ -32,15 +32,15 @@ def call(method, path, body=None, headers=None, want_headers=False):
 
 
 own = {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json"}
-st, _ = call("POST", "/stats", b"{}", own)
-st_get, _ = call("GET", "/stats")
-assert st == 200 or st_get == 200, (st, st_get)
+st, _ = call("POST", "/settings", b"{}", own)
+st_get, _ = call("GET", "/")
+assert st == 200 and st_get == 200, (st, st_get)
 st, body = call("POST", "/growth", b"{}", own)
 assert st == 200 and json.loads(body)["ok"], st
 print("own page ok", flush=True)
 
 lived = baby.get_baby().lived
-for path, payload in (("/reset", b"{}"), ("/talk", json.dumps({"word": "메모장 실행해줘"}).encode())):
+for path, payload in (("/live", json.dumps({"steps": 5}).encode()), ("/chat", json.dumps({"text": "메모장 실행해줘"}).encode())):
     st, _ = call("POST", path, payload, {"Origin": "https://evil.example", "Content-Type": "application/json"})
     assert st == 403, (path, st)
     st, _ = call("POST", path, payload, {"Content-Type": "text/plain"})
@@ -48,7 +48,7 @@ for path, payload in (("/reset", b"{}"), ("/talk", json.dumps({"word": "메모�
 assert baby.get_baby().lived == lived and not (baby.get_baby().current_goal or {}).get("word")
 print("other sites refused ok", flush=True)
 
-st, _ = call("GET", "/stats", headers={"Host": f"evil.example:{port}"})
+st, _ = call("GET", "/", headers={"Host": f"evil.example:{port}"})
 assert st == 403, st
 st, _ = call("POST", "/growth", b"{}", {"Host": f"evil.example:{port}", "Content-Type": "application/json"})
 assert st == 403, st

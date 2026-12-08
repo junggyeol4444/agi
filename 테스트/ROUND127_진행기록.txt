@@ -1079,3 +1079,14 @@ ROUND127 진행기록 (2026-11-30)
      250걸음 구간마다 8.9 → 45.6 → 45.6 → 50.0 → 36.1 → 55.6 → 59.3 → 72.6 → 72.5 → 66.1 → 72.2 → 79.7%.
      할 일 부탁(찾기·파일·실행)은 뒤 절반 89~94%, 물음은 0.0 → 1.2%(1/83) — 물음엔 대답 안 함·몰라·틀린 대답.
    · 다·라 뺀 뒤: 재는 중.
+■ 한 것(99): 바 첫 부분 — 옛 화면(/old)과 그 화면만 쓰던 것 빼기 (133차, 2026-12-08 — 사용자 "예전 세상·옛 화면까지 통째로")
+ - 뺀 것: index_old.html(단계별 탭·카메라·마이크·도구 버튼), 서버의 /old와 옛 화면만 부르던 경로 25개(/stats·/reset·/explore·
+   /pursue·/concept·/hypothesis·/doubts·/why·/sense(카메라·마이크)·/questions·/respond·/think·/infer·/self·/social·/web·/mind·
+   /curious·/speak·/sentence·/sentence3·/correct·/teach·/talk 등). 남은 경로는 지금 화면이 쓰는 것뿐(/live·/auto·/toggle·
+   /settings·/view·/feedback·/growth·/screen_status·/screen_permission·/answer·/meaning·/chat, 브라우저 화면 보기).
+   그 경로만 부르던 baby.py 함수 23개(은유 만들기·공감·마음 짐작·비유 찾기·가설 만들기/확인(옛 것)·추론·문장 만들기·고치기 등,
+   332줄)와 안 쓰게 된 이름표(_OPT_KO). 첫 화면의 '옛 화면' 길과 읽어보세요.txt의 안내도 뺌.
+ - 남은 것(여쭤봄): 예전 빛·소리 세상 자체 — 세상 고르기(💻 컴퓨터 세상 켜고 끄기), 그 세상의 행동·보상, 그 세상만 쓰는 영어·일본어
+   사전·번역 잇기·어울리는 짝(연어)·사물 그림·소리(vision·audio) 등. 범위가 커서 무엇까지 뺄지 여쭤봄.
+ - 시험: round127 security(옛 경로 대신 /settings·/live·/chat으로 다른 사이트 막기 확인), round132 site(옛 화면이 없음 확인).
+   전체 41개 통과(인터넷 없이).
