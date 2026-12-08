@@ -2218,15 +2218,17 @@ class Baby:
         return rc
 
     SLEEP_AFTER = 1500       # 다 자라면 이만큼 깨어 있다가 잔다(걸음, 가장 긴 것). 사람이 부탁한 걸 하는 중이면 미룬다.
-    # 단계마다 한 번에 깨어 있는 걸음(어릴수록 자주 잔다). 자랄수록 잠이 줄고 낮잠도 사라진다는 방향은
-    # 연구(NSF 2015: 신생아 하루 14~17시간 → 어른 7~9시간)에서 왔고, 숫자 자체는 정해 둔 값.
-    SLEEP_BY_STAGE = (250, 350, 500, 700, 900, 1100, 1300, 1500)
+    # 나이(살아온 걸음)에 따라 한 번에 깨어 있는 걸음(어릴수록 자주 잔다 — 2026-12-08 사용자: 이정표 단계 대신 나이로).
+    # 자랄수록 잠이 줄고 낮잠도 사라진다는 방향은 연구(NSF 2015: 신생아 하루 14~17시간 → 어른 7~9시간)에서 왔고,
+    # 숫자 자체는 정해 둔 값(예전에 단계마다 쓰던 값을, 단계가 오르던 빠르기에 맞춰 살아온 걸음 200마다 하나씩).
+    SLEEP_BY_AGE = (250, 350, 500, 700, 900, 1100, 1300, 1500)
+    AWAKE_AGE_STEP = 200
 
     def _awake_span(self):
-        """지금 단계에서 한 번에 깨어 있는 걸음(단계는 20걸음마다 잰 값을 씀). SLEEP_AFTER보다 길지는 않음."""
-        stage = int((getattr(self, "milestone_state", None) or {}).get("stage") or 0)
-        spans = self.SLEEP_BY_STAGE
-        return min(self.SLEEP_AFTER, spans[max(0, min(stage, len(spans) - 1))])
+        """지금 나이(살아온 걸음)에 한 번에 깨어 있는 걸음. SLEEP_AFTER보다 길지는 않음."""
+        spans = self.SLEEP_BY_AGE
+        i = int((self.lived or 0) // self.AWAKE_AGE_STEP)
+        return min(self.SLEEP_AFTER, spans[max(0, min(i, len(spans) - 1))])
 
     def _maybe_sleep(self, tick):
         st = getattr(self, "sleep_state", None)
@@ -2807,7 +2809,7 @@ class Baby:
                 "해 보니 실행되는 것": self._run_view(),
                 "도움 청하기": self._ask_view(),
                 "잠": {"잔 횟수": (getattr(self, "sleep_state", None) or {}).get("count", 0),
-                       "한 번에 깨어 있는 걸음(단계에 따라)": self._awake_span(),
+                       "한 번에 깨어 있는 걸음(나이에 따라)": self._awake_span(),
                        "최근 잠": list((getattr(self, "sleep_state", None) or {}).get("log", [])[-5:])},
                 "최근 한 일": list(self.computer_log[-15:]),
             }
