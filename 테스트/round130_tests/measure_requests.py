@@ -40,7 +40,6 @@ for _kv in filter(None, (_os.environ.get("MEASURE_SET") or "").split(";")):
     _cls, _attr = _k.strip().split(".")
     setattr(getattr(baby if _cls == "Baby" else (ll_ if hasattr(ll_, _cls) else cw), _cls), _attr, float(_v))
 baby.MEMORY_FILE = str(pathlib.Path("memory.json").resolve())
-baby.set_setting("world", "computer")
 random.seed(seed)
 got, done, how, qhow = Counter(), Counter(), Counter(), Counter()
 _GROW, _START = [], [None]                                 # 자람 보기: [부탁 받은 걸음, 부탁 종류, 해냄]

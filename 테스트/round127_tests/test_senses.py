@@ -22,7 +22,6 @@ print("pictures follow descriptions ok", flush=True)
 
 with tempfile.TemporaryDirectory() as td:
     baby.MEMORY_FILE = str(pathlib.Path(td) / "memory.json")
-    baby.set_setting("world", "computer")
     baby.set_setting("internet", False)
     random.seed(3)
     b = baby.Baby()

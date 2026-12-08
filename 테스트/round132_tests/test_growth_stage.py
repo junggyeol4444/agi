@@ -27,7 +27,6 @@ def main():
     import baby
     with tempfile.TemporaryDirectory() as td:
         baby.MEMORY_FILE = str(pathlib.Path(td) / "memory.json")
-        baby.set_setting("world", "computer")
         random.seed(4)
         bb = baby.Baby()
         results.append(check("처음엔 0단계 '보고 듣기'", baby.stage_for_learning(bb)["id"] == 0

@@ -189,7 +189,6 @@ def main():
     import baby
     with tempfile.TemporaryDirectory() as td:
         baby.MEMORY_FILE = str(pathlib.Path(td) / "memory.json")
-        baby.set_setting("world", "computer")
         baby.set_setting("internet", True)
         sw.make_io = FakeBrowserPC
         # 시작 주소는 가짜 사이트

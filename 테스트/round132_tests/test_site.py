@@ -48,7 +48,6 @@ def main():
                          st == 200 and all(k in html for k in ("아기에게 말하기", "아기가 지금 하는 것", "아기가 배운 것"))
                          and "/old" not in html and st_old == 404 and st_ico == 204))
 
-    baby.set_setting("world", "computer")
     call("POST", "/live", {"steps": 30})
     st, body = call("POST", "/view", {})
     v = json.loads(body)

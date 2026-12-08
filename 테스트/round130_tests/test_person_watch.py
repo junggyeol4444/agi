@@ -172,7 +172,6 @@ def main():
     events = FakeEvents()
     with tempfile.TemporaryDirectory() as td:
         baby.MEMORY_FILE = str(pathlib.Path(td) / "memory.json")
-        baby.set_setting("world", "computer")
         baby.set_setting("screen", True)
         sw.make_io = DeskPC
         pw.make_events = lambda io=None: events

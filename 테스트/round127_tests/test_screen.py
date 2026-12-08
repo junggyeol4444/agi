@@ -169,7 +169,6 @@ print("downloaded files checked ok", flush=True)
 import baby
 with tempfile.TemporaryDirectory() as td:
     baby.MEMORY_FILE = str(pathlib.Path(td) / "memory.json")
-    baby.set_setting("world", "computer")
     sw.make_io = FakePC
     baby.set_setting("screen", True)
     random.seed(4)

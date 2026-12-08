@@ -28,7 +28,6 @@ ROOT = pathlib.Path(sys.argv[1])
 with tempfile.TemporaryDirectory() as td:
     td = pathlib.Path(td)
     baby.MEMORY_FILE = str(td / "memory.json")
-    baby.set_setting("world", "computer")
     random.seed(2)
     b = baby.Baby()
     b.live(20); b.save()

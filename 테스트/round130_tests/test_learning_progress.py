@@ -40,7 +40,6 @@ def main():
     import baby
     with tempfile.TemporaryDirectory() as td:
         baby.MEMORY_FILE = str(pathlib.Path(td) / "memory.json")
-        baby.set_setting("world", "computer")
         random.seed(19)
         b = baby.Baby()
         b.live(30)

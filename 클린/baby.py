@@ -477,28 +477,12 @@ class Baby:
         self.hits=0; self.chances=0; self.lived=0
         self.world=World()
         self.mood=0.0; self.mood_sum=0.0; self.last_feeling=None
-        # 2단계: 행동 가치 (상황->행동->평균보상) + 학습 진척용
-        self.q=defaultdict(lambda:{a:0.0 for a in ACTIONS})
-        self.qn=defaultdict(lambda:{a:0 for a in ACTIONS})
-        self.explore=0.15
-        self.trace=deque(maxlen=4)   # 3단계: 최근 (상황,행동)
+        # (예전 세상의 숨은 보상으로 배우던 칸 — 행동 가치·흔적·보상 합·성장 곡선 —, 예전 채팅의 '그거' 떠올리기 칸,
+        #  들은 문장으로 어순 배우던 칸은 2026-12-09에 그 세상과 함께 뺌. 예전 기억 파일의 그 칸은 불러올 때 안 씀)
         self.explored=set()
-        self.working_memory=deque(maxlen=5)
         self.word_link=defaultdict(lambda: defaultdict(lambda: defaultdict(int)))  # 사물->언어->단어
         self.obj_attr=defaultdict(lambda: defaultdict(int))  # 사물->속성->경험횟수 (의미)
-        self.syntax=defaultdict(lambda: defaultdict(lambda: defaultdict(int)))   # 5단계: 언어->단어->다음단어 빈도
-        self.sentences_heard=0
-        # B-2: 세 단어 역할 순서 학습. 언어->역할순서튜플 빈도 (예: ('S','O','V'))
-        self.sentence_experiences = {}
-        self.pair_experiences = []
-        self.syntax3=defaultdict(lambda: defaultdict(int))
-        # 역할별로 어떤 단어가 오는지(주어자리엔 사람 등) 언어->역할->단어빈도
-        self.role_words=defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
         self.words_known=0       # 연결이 잡힌 경험 수
-        self.reward_sum=0.0; self.reward_n=0
-        self.recent_reward=deque(maxlen=2000)  # 최근 보상(성장곡선용)
-        self.growth_curve=[]   # (나이, 그 구간 평균행동성공) 점들
-        self._bin_sum=0.0; self._bin_n=0; self._bin_size=200
         self.last_signal=None
         self.last_action=None
         # 최근 경험(작업 기억). 평생 기억은 전부 장부(long_memory)에 남는다.
@@ -974,10 +958,8 @@ class Baby:
                 for action, forecast in cache[key].items():
                     if not path["steps"] and first_action is not None and action != first_action:
                         continue
-                    alternatives = forecast["alternatives"]
-                    if OBS_SCHEMA == 4:
-                        # 컴퓨터 세상: 사람처럼 가능성 높은 몇 가지만 떠올린다(상상 폭 제한).
-                        alternatives = sorted(alternatives, key=lambda x: -x["weight"])[:IMAGINE_TOP]
+                    # 사람처럼 가능성 높은 몇 가지만 떠올린다(상상 폭 제한).
+                    alternatives = sorted(forecast["alternatives"], key=lambda x: -x["weight"])[:IMAGINE_TOP]
                     for alternative in alternatives:
                         outcome = list(alternative["signal"])
                         expanded.append({"signal": outcome,
@@ -1026,41 +1008,6 @@ class Baby:
                 if f["alternatives"] else f["exploration_weight"]
                 for action, f in forecasts.items()}
 
-    def utterance_reobservation_weights(self, signal=None):
-        """Reported speech can motivate observation, never supply an outcome.
-
-        Conflicting continuations in comparable observed contexts contribute
-        a bounded drive. Later executed observations reduce that drive, without
-        pretending that observation alone resolves the linguistic conflict.
-        """
-        current = self.last_signal if signal is None else signal
-        result = {a: 0.0 for a in ACTIONS}
-        if current is None:
-            return result
-        groups = defaultdict(dict)
-        for event in self.pair_experiences:
-            c = event.get("context")
-            if not c or c.get("source") != "simulated_environment":
-                continue
-            action = c.get("action")
-            if action not in result:
-                continue
-            similarity = self.sensory_similarity(current, c["signal"])
-            if not similarity:
-                continue
-            key = (action, event["lang"], event["words"][0])
-            word = event["words"][1]
-            previous = groups[key].get(word, (0.0, -1))
-            groups[key][word] = (max(previous[0], similarity), max(previous[1], event["tick"]))
-        for (action, _, _), words in groups.items():
-            if len(words) < 2:
-                continue
-            strengths = sorted((v[0] for v in words.values()), reverse=True)
-            last = max(v[1] for v in words.values())
-            observations = sum(count * self.sensory_similarity(current, list(after))
-                for after, count in self._ltm()[1].reobservations_after(OBS_SCHEMA, action, last).items())
-            result[action] = max(result[action], strengths[1] / (1.0 + observations))
-        return result
 
     def prospective_exploration_weights(self, forecasts):
         """Use imagined next observations to expose gaps in future experience.
@@ -1073,8 +1020,8 @@ class Baby:
         for action, forecast in forecasts.items():
             alternatives = forecast["alternatives"]
             scale = 1.0
-            if OBS_SCHEMA == 4 and alternatives:
-                # 컴퓨터 세상: 가능성 대부분(PROSPECT_MASS)을 차지하는 결과만 떠올린다(아주 드문 것은 안 떠올림)
+            if alternatives:
+                # 가능성 대부분(PROSPECT_MASS)을 차지하는 결과만 떠올린다(아주 드문 것은 안 떠올림)
                 picked, mass = [], 0.0
                 for alt in sorted(alternatives, key=lambda x: -x["weight"]):
                     picked.append(alt)
@@ -1094,18 +1041,17 @@ class Baby:
         forecasts = self.experience_forecasts()
         # Explore by gaps in actual contextual experience, not external task reward.
         weights = self.experiential_action_weights(forecasts)
-        speech_drive = self.utterance_reobservation_weights()
         prospective = self.prospective_exploration_weights(forecasts)
         # Future coverage is relative to the current context: a common
         # baseline must not dilute differences between imagined outcomes.
         baseline = sum(f["exploration_weight"] for f in forecasts.values()) / len(ACTIONS)
-        weights = {a: w * (1.0 + speech_drive[a]) * (1.0 + prospective[a] / baseline)
+        weights = {a: w * (1.0 + prospective[a] / baseline)
                    for a, w in weights.items()}
-        if OBS_SCHEMA == 4:
-            # 컴퓨터 세상: '내가 하면 뭔가 바뀌는' 행동에 끌린다(타고난 끌림, 보상 아님).
-            # 겪어 보니 아무것도 안 바뀌는 행동은 덜 하게 된다. 조금은 계속 해 본다.
-            effect = self.expected_change(forecasts)
-            weights = {a: w * (0.2 + effect[a]) for a, w in weights.items()}
+        # (예전 세상에서 들은 두 단어 문장이 '다시 보러 가기'로 끌던 몫은 2026-12-09에 그 문장 듣기와 함께 뺌)
+        # '내가 하면 뭔가 바뀌는' 행동에 끌린다(타고난 끌림, 보상 아님).
+        # 겪어 보니 아무것도 안 바뀌는 행동은 덜 하게 된다. 조금은 계속 해 본다.
+        effect = self.expected_change(forecasts)
+        weights = {a: w * (0.2 + effect[a]) for a, w in weights.items()}
         return random.choices(ACTIONS, weights=[weights[a] for a in ACTIONS], k=1)[0]
 
     def expected_change(self, forecasts):
@@ -4474,8 +4420,6 @@ class Baby:
         avg_mood=(self.mood_sum/self.lived) if self.lived else None
         days=self.lived; years=days/TICKS_PER_YEAR
         st=stage_for_learning(self)   # 나이가 아니라 학습으로 단계 판정
-        avg_reward=(self.reward_sum/self.reward_n*100) if self.reward_n else None
-        recent=(sum(self.recent_reward)/len(self.recent_reward)*100) if self.recent_reward else None
         return {
             "lived":self.lived,"rate":rate,"patterns":len(self.memory),
             "mem_len":self.mem_len,"saved":os.path.exists(MEMORY_FILE),
@@ -4485,14 +4429,7 @@ class Baby:
             "age_days":days,"age_years":round(years,2),
             "age_label":f"{int(years)}살 {int(days % TICKS_PER_YEAR)}일",
             "stage_id":st["id"],"stage_name":st["name"],"stage_built":st.get("built",True),
-            # 2단계: 진짜 학습 지표
-            "skill_lifetime":round(avg_reward,1) if avg_reward is not None else None,
-            "skill_recent":round(recent,1) if recent is not None else None,
-            "situations_learned":len(self.q),
             "words_known":self._known_word_count(),
-            "sentences_heard":self.sentences_heard,
-            "syntax_pairs":sum(len(words) for lang in self.syntax.values() for words in [lang] for t in words),
-            "growth_curve":self.growth_curve[-120:],
             "development_policy":"experience_coverage",
         }
 
@@ -4512,35 +4449,17 @@ class Baby:
         for key,nx in list(self.memory.items()):
             ks="|".join(sig2s(t) for t in key)
             mem[ks]={sig2s(t):c for t,c in list(nx.items())}
-        q={}; qn={}
-        for sig,av in list(self.q.items()):
-            sk=sig2s(sig)
-            q[sk]={k:v for k,v in av.items()} if isinstance(av,dict) else {a:0.0 for a in ACTIONS}
-            _nv=self.qn.get(sig)
-            # 항상 모든 행동을 담아 저장한다(빈 dict/일부만 저장 금지 → 불러올 때 KeyError 방지)
-            qn[sk]={a:int((_nv or {}).get(a,0)) for a in ACTIONS}
         data={"mem_len":self.mem_len,"hits":self.hits,"chances":self.chances,
               "lived":self.lived,"mood":self.mood,"mood_sum":self.mood_sum,
-              "reward_sum":self.reward_sum,"reward_n":self.reward_n,
               "hist_tail":self.hist[-self.mem_len:] if self.hist else [],
               "explored":sorted(self.explored),
-              "working_memory":list(self.working_memory),
               "episodes":list(self.episodes),
               "world_state":self._world_snapshot(),
-              "memory":mem,"q":q,"qn":qn,
+              "memory":mem,
               "last_signal":list(self.last_signal) if self.last_signal is not None else None,
-              "growth_curve":self.growth_curve,
-              "last_action":self.last_action, "trace":list(self.trace),
-              "recent_reward":list(self.recent_reward),
-              "reward_bin_sum":self._bin_sum, "reward_bin_n":self._bin_n,
+              "last_action":self.last_action,
               "word_link":{o:{l:dict(w) for l,w in langs.items()} for o,langs in list(self.word_link.items())},
-              "obj_attr":{o:dict(a) for o,a in list(self.obj_attr.items())},
-              "syntax":{lg:{t:dict(n) for t,n in words.items()} for lg,words in list(self.syntax.items())},
-              "sentence_experiences": self.sentence_experiences,
-              "pair_experiences": self.pair_experiences,
-              "syntax3":{lg:{",".join(roles):cnt for roles,cnt in d.items()} for lg,d in list(self.syntax3.items())},
-              "role_words":{lg:{r:dict(w) for r,w in roles.items()} for lg,roles in list(self.role_words.items())},
-              "sentences_heard":self.sentences_heard}
+              "obj_attr":{o:dict(a) for o,a in list(self.obj_attr.items())}}
         # Keep ledger path as an explicit setting, never overwrite external DB on save.
         data["event_ledger_path"] = self._event_ledger_path
         data["ledger_identity"] = getattr(self, "_ledger_identity", None)
@@ -4688,8 +4607,8 @@ class Baby:
     def _warn_unsaved(self, data):
         """저장 안 된 학습 상태가 있으면 알려준다(까먹음 방지 안전장치)."""
         known = set(data.keys()) | {
-            "memory","q","qn","trace","recent_reward","world","rng",
-            "working_memory","explored","hist","last_signal","growth_curve","episodes",
+            "memory","world","rng",
+            "explored","hist","last_signal","episodes",
         }
         for attr, val in list(self.__dict__.items()):
             if attr in known or attr.startswith("_"):
@@ -4876,25 +4795,14 @@ class Baby:
         self.hits=d.get("hits",0); self.chances=d.get("chances",0)
         self.lived=d.get("lived",0)
         self.mood=d.get("mood",0.0); self.mood_sum=d.get("mood_sum",0.0)
-        self.reward_sum=d.get("reward_sum",0.0); self.reward_n=d.get("reward_n",0)
         self.hist=[tuple(x) for x in d.get("hist_tail",[])]
         self.explored=set(d.get("explored",[]))
         self._close_long_memory()
         self._legacy_episodes = list(d.get("episodes", []))   # 옛 기억(장부 없던 때) 옮기기용
         self.episodes=deque(self._legacy_episodes[-RECENT_EPISODES:], maxlen=RECENT_EPISODES)
         self._restore_world(d.get("world_state", {}))
-        if isinstance(d.get("working_memory"), list):
-            self.working_memory.clear()
-            self.working_memory.extend(d["working_memory"])
         ls=d.get("last_signal"); self.last_signal=tuple(ls) if ls is not None else None
-        self.growth_curve=d.get("growth_curve",[])
         self.last_action=d.get("last_action")
-        self.trace.clear()
-        self.trace.extend((tuple(sig), action) for sig, action in d.get("trace", []))
-        self.recent_reward.clear()
-        self.recent_reward.extend(d.get("recent_reward", []))
-        self._bin_sum=d.get("reward_bin_sum", 0.0)
-        self._bin_n=d.get("reward_bin_n", 0)
         self.word_link=defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
         for o,langs in d.get("word_link",{}).items():
             for l,w in langs.items():
@@ -4905,33 +4813,6 @@ class Baby:
             key=tuple(s2sig(p) for p in ks.split("|"))
             for ns,c in nx.items():
                 self.memory[key][s2sig(ns)]=c
-        self.q=defaultdict(lambda:{a:0.0 for a in ACTIONS})
-        self.qn=defaultdict(lambda:{a:0 for a in ACTIONS})
-        for sk,av in d.get("q",{}).items():
-            if isinstance(av,dict):   # 모든 행동이 다 있는 틀에 덮어씌운다(키 빠짐 방지)
-                base={a:0.0 for a in ACTIONS}
-                for k,v in av.items():
-                    try: base[k]=float(v)
-                    except Exception: pass
-                self.q[s2sig(sk)]=base
-        for sk,nv in d.get("qn",{}).items():
-            if isinstance(nv,dict):   # 빈 dict나 일부만 저장된 옛 파일도 여기서 고쳐짐
-                base={a:0 for a in ACTIONS}
-                for k,v in nv.items():
-                    try: base[k]=int(v)
-                    except Exception: pass
-                self.qn[s2sig(sk)]=base
-        self.syntax=defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
-        for lg,words in d.get("syntax",{}).items():
-            for t,n in words.items():
-                for w,c in n.items(): self.syntax[lg][t][w]=c
-        self.sentences_heard=d.get("sentences_heard",0)
-        if not hasattr(self,'role_words') or True:
-            self.role_words=defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
-            for lg, roles in d.get("role_words",{}).items():
-                for r, w in roles.items():
-                    for word, c in w.items():
-                        self.role_words[lg][r][word]=c
         self.word_current=d.get("word_current",{})
         self.word_history=d.get("word_history",{})
         self.curiosity=d.get("curiosity",{})
@@ -4984,18 +4865,6 @@ class Baby:
             self.enable_disk_event_ledger(self._event_ledger_path)
         for _nm in ("grounding","metaphors","partner_said","reobservation_requests"):
             if not isinstance(getattr(self,_nm,None), dict): setattr(self,_nm,{})
-        self.sentence_experiences = d.get("sentence_experiences", {})
-        self.pair_experiences = d.get("pair_experiences", [])
-        # 세 단어 문법 학습 복원 (까먹지 않게)
-        self.syntax3=defaultdict(lambda: defaultdict(int))
-        for lg, dd in d.get("syntax3",{}).items():
-            for roles_str, cnt in dd.items():
-                self.syntax3[lg][tuple(roles_str.split(","))]=cnt
-        self.role_words=defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
-        for lg, roles in d.get("role_words",{}).items():
-            for r, w in roles.items():
-                for word, c in w.items():
-                    self.role_words[lg][r][word]=c
         self.obj_attr=defaultdict(lambda: defaultdict(int))
         for o,a in d.get("obj_attr",{}).items():
             for k,c in a.items(): self.obj_attr[o][k]=c
@@ -5180,19 +5049,4 @@ def reset_baby(mem_len=2):
 auto=AutoGrow(get_baby)
 # 자동 성장은 사용자가 '자동 성장 시작' 버튼을 눌러야 시작된다.
 # (서버 켰다고 멋대로 돌지 않는다.)
-
-if __name__=="__main__":
-    b=Baby()
-    # 진짜 학습 검증: 초반 vs 후반 행동 성공률(보상)
-    early=[]; late=[]
-    N=60000
-    for t in range(N):
-        ev=b.live_one()
-        if ev["reward"] is not None and b.last_signal is not None:
-            if t<N*0.1: early.append(ev["reward"])
-            elif t>N*0.9: late.append(ev["reward"])
-    s=b.stats()
-    print(f"나이 {s['age_label']} / 단계 {s['stage_id']} {s['stage_name']}")
-    e=sum(early)/len(early)*100; l=sum(late)/len(late)*100
-    print(f"행동 성공률  초반 {e:.1f}%  →  후반 {l:.1f}%   (오르면 진짜 학습)")
-    print(f"평생 {s['skill_lifetime']}%  /  최근 {s['skill_recent']}%  /  배운 상황 {s['situations_learned']}개")
+# (baby.py를 바로 실행하면 예전 세상의 숨은 보상 성공률을 재던 부분은 2026-12-09에 뺌. 켜기는 server.py로)

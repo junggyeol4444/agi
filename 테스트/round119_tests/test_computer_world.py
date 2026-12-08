@@ -37,7 +37,6 @@ def dumps(x):
 
 with tempfile.TemporaryDirectory() as td:
     baby.MEMORY_FILE = str(pathlib.Path(td) / "memory.json")
-    baby.set_setting("world", "computer")
     baby.set_setting("internet", False)
     assert baby.ACTIONS == cw.ACTIONS and baby.OBS_SCHEMA == 4
     random.seed(7)

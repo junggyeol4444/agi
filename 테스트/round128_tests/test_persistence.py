@@ -19,7 +19,6 @@ import computer_world as cw
 
 with tempfile.TemporaryDirectory() as td:
     baby.MEMORY_FILE = str(pathlib.Path(td) / "memory.json")
-    baby.set_setting("world", "computer")
     random.seed(1)
     b = baby.Baby()
     b.live(5)
