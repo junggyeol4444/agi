@@ -1,0 +1,87 @@
+아기처럼 바꾸기 — 남길 것 · 뺄 것 목록 (2026-12-08)
+기준: 개발_이어하기.txt '■ 만드는 방향 (2026-12-08)'. 코드로 두는 건 타고나는 것과 배우는 방법뿐이다.
+괄호 안은 코드 자리(baby.py가 아니면 파일 이름을 적음). '(제안)'은 정해진 게 아니라 6번에서 여쭙는 것.
+
+■ 1. 남길 것 — 타고나는 것
+  - 몸(할 수 있는 동작, computer_world.py ACTIONS): 읽기(read), 누르기(follow), 뒤로(back), 처음 화면(home),
+    찾기 칸에 낱말 치기(search), 지금 보는 프로그램 실행(run), 기다리기(wait), 말로 묻기(ask).
+  - 감각: 화면의 글·이름 읽기(computer_world.py Screen, 진짜 화면은 screen_world.py), 사람이 친 글 듣기.
+  - 기분: 사람의 좋다·아니다 신호 — 시뮬 사람의 목소리 신호, 사용자의 👍/👎(feedback). 받는 곳은 _hear_tone.
+    마음이 크게 움직이면 바로 전에 익힌 것을 더 세게 기억(_feel).
+  - 새것에 끌림: 모르는 걸 만나면 궁금해하기(_wonder), 덜 겪어 본 행동에 끌림(exploration_weights),
+    요즘 배움이 느는 곳에 끌림(learning_progress.py).
+  - 기본 앎: 사전 표제어·품사·뜻풀이(dict_loader.py).
+
+■ 2. 남길 것 — 배우는 방법
+  - 겪은 것을 하나도 안 지우고 쌓기(long_memory.py).
+  - 해 보고 결과로 다음을 내다보기: predict · experience_forecasts · imagine_action_sequences · select_experiential_plan,
+    겪은 전이로 찾는 길 상상하기(_goal_plan).
+  - 규칙성 세기: 글자 덩어리가 혼자·여러 끝부분과 붙어 나온 횟수로 낱말과 끝부분 떼기(language_learning.py Morphology),
+    같이 나온 말·비슷한 말(SemanticMemory), 들은 말의 조각 순서(SpeechLearner),
+    말과 좋다·아니다 신호가 같이 나온 횟수(learn_tone · tone_of · reaction_word의 세기 부분),
+    그 출처로 한 대답이 맞았던 비율 세기(_know_check의 세기 부분 — 아는 느낌).
+  - 들은 말 틀에 낱말을 넣어 말하기, 끝부분은 그 소리 뒤에 붙는 걸 들은 대로(_compose_question).
+  - 따라 하기: 사람이 하는 걸 보고 기억했다가 해 보기(person_watch.py, _see_person, _imitate).
+  - 놀라면 더 배우고 다시 가서 시험: _notice_surprise, _surprise_retest.
+  - 자주 해낸 동작 순서가 몸에 배어 빨라짐: _chunk_start · _chunk_next · _chunk_end.
+  - 잠: 깨어 있는 동안 겪은 걸 다시 돌려 굳힘(_sleep).
+  - 가 본 곳 적기(머릿속 지도): _map_note.
+  - 묶어 생각하기·짐작 확인: concepts.py(비슷한 자리에 쓰이는 말끼리 묶음), hypotheses.py(묶음에서 나온 짐작을 읽거나 물어 확인).
+  - 담는 그릇이 자람: 내다보는 깊이·갈래(_plan_reach — 내다본 대로 될수록 깊어짐).
+
+■ 3. 뺄 것 — 내가 넣은 상황별 행동 규칙(아기가 겪어서 생겨야 할 것)
+  가. 말을 듣고 반응하기
+    - 들으면 '찾기·대답·그냥 듣기' 셋 중 하나로 고르게 정해 둔 것(language_learning.py FrameLearner의 OPTIONS · choose · 이긴 건 또 함).
+    - 하던 일 중에 들은 말은 '돕는 말'로 듣기(_hear_step), 같은 걸 다른 말로 또 하면 '덧말'로 듣기(_hear_again).
+    - 대답한 뒤 다음 말은 '알려 주는 말'로 듣기(_told_about), 말끝으로 알려 주는 말 알아보기(tell_endings),
+      '?'로 끝나면 물음으로 보기, 묻지 않았는데 알려 준 말 알아보기(_hear_utterance의 told_unasked 갈래).
+    - 반응 말이 들어 있으면 '방금 한 것에 대한 반응'으로 정해 듣기(_computer_chat 앞부분), 반응 말 떼고 기억하기(_without_reaction).
+    - 대답 만들기: 읽은 것 → 들은 것 → '몰라' 순서(_answer_text), 아는 느낌 문턱 0.6·0.4로 '대답·묻듯이·몰라'를 정해 둔 것
+      (_know_check · KNOW_SURE · KNOW_DUNNO), 한 낱말일 땐 가장 뜻있는 말 하나(_fit_answer),
+      알아들으면 그 길이가 익고 못 알아들으면 더 길게(_speech_outcome · _speak_cap).
+    - 늘려 말해 준 것·알려 준 것·고쳐 준 것이라고 미리 정해 알아보는 부분(_hear_expansion · _hear_teaching · _hear_recast).
+      들은 걸 기억하는 부분은 남김.
+  나. 부탁받은 일 하기
+    - 부탁을 '목표'로 잡고 '찾아서 보여 주면 끝'으로 정해 둔 짜임(어떤 화면을 보여 줄지는 겪은 대로 배우지만 짜임은 내가 정함:
+      _goal_kinds · _shown_kind · _wants_output · _reach_action), 찾던 게 보이면 누르는 끌림(REACH_PROB 0.8).
+    - 보여 줬는데 조용하면 다른 걸 보여 주기·말로 알려 주기(_quiet_check · _tell_instead · _note_react).
+    - 오래 걸려 '아니야'면 못 끝낸 것으로 보기(_find_unfinished).
+    - 일을 끝내는 조건과 내려놓는 시간(_finish_goal을 부르는 조건, GOAL_PATIENCE 300).
+    - _hear_tone 안의 '부탁 끝내기 · 그냥 들은 게 틀렸다고 배우기(learn_ignore)' 부분.
+  다. 막힐 때
+    - 도와 달라고 되묻기(_may_ask_help · _ask_help · _looping · _at_choice).
+    - 몇 걸음째 그대로면 늘 하던 길로 다시(_habit · STUCK_AFTER 4), 스스로 정한 일은 가끔 다른 길로(_vary_way · VARY_PROB 0.3),
+      다시 할 땐 덜 해 본 방법 먼저(_try_new_method), 길이 안 떠오르면 머릿속 지도로 가기(_map_route를 쓰는 차례).
+    - 할 일이 없으면 못 푼 것 다시 꺼내기·모르는 걸 스스로 목표로(_pick_problem).
+    - 이 차례들을 정해 둔 live_one의 '이럴 땐 이것' 사다리.
+  라. 사람 마음·돕기
+    - 사람이 같은 걸 못 찾으면 먼저 알려 주기(_watch_seeking), 옮겨진 걸 말해 주기(_maybe_tell_move · _mind_step),
+      누구에게 물을까 고르기(_ask_who), 친구에게 나중에 알려 주기(_people_step).
+  마. 하루 흐름
+    - 이정표 단계에 따라 깨어 있는 길이가 정해짐(_awake_span · SLEEP_BY_STAGE).
+  바. 예전 빛·소리 세상용 기능 — 정해 둔 문장 꼴로 뜻을 뽑음
+    - 컴퓨터 세상(기본)에선 안 부르고, '💻 컴퓨터 세상'을 끈 예전 세상과 옛 화면(/old)에서 부름:
+      분류 뽑기(_extract_isa · learn_isa), 까닭 뽑기(learn_cause), 문장으로 배우기(_learn_from_statement), 조사 붙이기(_j),
+      은유 만들기·공감·마음 짐작(invent_metaphor · empathize · guess_partner_mind — server.py /social).
+  사. 사람 아기에겐 없는 능력
+    - 글자 조작(밀기·뒤집기·xor 등)을 이어 붙여 예시를 푸는 방법 찾기(method_learning.py).
+
+■ 4. 새 원칙(안 쓰는 연결도 약해지지 않고 똑같이 떠오름)과 부딪히는 것
+  - 시간이 지나면 기억이 흐려짐(recall_practice.py 망각 곡선 e^(-지난 걸음/세기), DUE_RETENTION 0.7),
+    흐려지면 요지만 떠오름(_recall_text · GIST_BELOW 0.7 — 2026-12-04에 넣기로 정하신 것),
+    흐려지기 시작한 걸 떠올려 보기(_practice_recall), 아는 느낌의 '읽음·흐림' 칸(_know_bin · KNOW_BINS).
+  - 같은 파일 안의 '꺼내 볼수록·잠잘수록·마음이 움직일수록 세짐'은 새 원칙과 맞음.
+
+■ 5. 그대로 둘 것 — 세상 쪽(엄마 역할·바깥 환경)
+  - computer_world.py: 시뮬 사람(SimPerson), 친구(SimFriend), 파일·프로그램, 화면.
+
+■ 6. 정해야 할 것
+  ① 흐려짐(4번)을 빼고, 세짐은 '더 빨리·먼저 떠오름'으로만 쓸지.
+  ② 사(글자 조작으로 예시 풀기)를 남길지 뺄지.
+  ③ 재는 법: 규칙을 빼면 처음엔 부탁 해내는 비율이 크게 떨어진다(실제 아기도 처음엔 못 함). 지금 규칙('같은 조건에서 재서
+     떨어지면 되돌림')은 그대로 쓸 수 없다. 무엇으로 자라는지 볼지 — (제안) 같은 아기가 겪을수록 느는지(앞 절반·뒤 절반),
+     오래 살릴수록 느는지.
+  ④ (제안) 가를 빼면 들은 말에 어떻게 반응하나: 따로 정한 길 없이, 다른 때와 같은 방법(해 보고 결과로 배우기·덜 해 본 것에 끌림·
+     따라 하기)으로 몸 동작이나 말 중에서 고르게.
+  ⑤ (제안) '말로 묻기(ask)'를 '글자 치기(말하기)'로 넓혀, 무엇을 칠지도 겪어서 나오게 할지.
+  ⑥ 빼는 순서 — (제안) 가(말 듣고 반응) → 다(막힐 때) → 나(부탁받은 일) → 라(사람 마음·돕기) → 마(하루 흐름) → 바·사.
