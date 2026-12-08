@@ -32,7 +32,7 @@ seed, steps = int(sys.argv[1]), int(sys.argv[2])
 import os as _os
 # 견주기용(같은 세상에서 한 가지만 끄거나 바꿔서 잴 때): MEASURE_OFF=아기의 일 이름(쉼표로) → 그 일은 안 함,
 # MEASURE_DICT=1 → 사전 세상(받아 둔 국립국어원 기초사전 3000개, dict_cache)에서 잼(없으면 내장 글 24개).
-# MEASURE_SET=클래스.값=숫자(;로) → 세상(또는 Baby·FrameLearner 등 말 배우기) 값을 바꿈. 예) MEASURE_OFF=_watch_seeking  MEASURE_SET=SimPerson.SEEK_RATE=0
+# MEASURE_SET=클래스.값=숫자(;로) → 세상(또는 Baby·FrameLearner 등 말 배우기) 값을 바꿈. 예) MEASURE_OFF=_imitate  MEASURE_SET=SimPerson.SEEK_RATE=0
 for _name in filter(None, (_os.environ.get("MEASURE_OFF") or "").split(",")):
     setattr(baby.Baby, _name.strip(), lambda self, *a, **k: None)
 for _kv in filter(None, (_os.environ.get("MEASURE_SET") or "").split(";")):
@@ -118,7 +118,7 @@ if _tp:                                                   # 켰을 때만 엿봄
         baby.Baby._ask_help = _ah
 
     # MEASURE_PROBE=시작-끝 (MEASURE_TRACE와 같이) → 그 걸음들에서 부탁받은 걸 찾을 때 어느 길로 행동을 골랐나(계획·덩어리·
-    # 눈앞에 보임·머릿속 지도·덜 해 본 방법)를 흔적에 'why'로 남김. 계획이 안 떠오르면 '찾기'로 시작하는 상상한 길도 남김.
+    # 눈앞에 보임·머릿속 지도)를 흔적에 'why'로 남김. 계획이 안 떠오르면 '찾기'로 시작하는 상상한 길도 남김.
     _PR = _os.environ.get("MEASURE_PROBE")
     if _PR:
         _lo, _hi = map(int, _PR.split("-"))
@@ -144,7 +144,7 @@ if _tp:                                                   # 켰을 때만 엿봄
                                 **extra})
                 return r
             setattr(baby.Baby, name, w)
-        for _n in ("_goal_plan", "_map_route", "_sees_what_it_seeks", "_chunk_next", "_try_new_method", "_reach_action", "_wants_output"):
+        for _n in ("_goal_plan", "_map_route", "_sees_what_it_seeks", "_chunk_next", "_reach_action", "_wants_output"):
             _wrap(_n)
 import time as _time
 b = baby.Baby()

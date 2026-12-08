@@ -1,11 +1,11 @@
-"""아기가 나에게 스스로 한 말 시험 — 채팅하는 사람(나)이 시킨 일을 하다가 막혀 'X?' 하고 도와 달라고 물은 것, 내가 물은 걸
-찾아서 보여 줬는데 반응이 없어 말로 알려 준 것은 화면 채팅 칸에 보여야 한다(전에는 그 말이 시뮬 사람에게만 가서 나는 못 봤다 —
-내가 시킨 일에서 도와 달라고 물어도 내가 몰라서 대답을 못 함).
+"""아기가 나에게 스스로 한 말 시험 — 채팅하는 사람(나)에게 아기가 스스로 한 말은 화면 채팅 칸에 보여야 한다(전에는
+그 말이 시뮬 사람에게만 가서 나는 못 봤다).
 
-  1. 내가 시킨 일에서 막혀 물은 'X?'는 /view의 '아기가 나에게 한 말'(said)에 보임(왜 했는지와 함께).
+  1. 채팅이 아닌 때 나에게 한 말은 /view의 '아기가 나에게 한 말'(said)에 보임(왜 했는지와 함께).
   2. 채팅에 바로 한 대답은 채팅 칸에 이미 보이니 said에 안 넣음. 시뮬 사람에게 한 말도 안 넣음.
   3. 채팅이 아닌 때 사람에게 스스로 한 말(들은 말에 읽은 것으로 말하기)은 said에 보임.
   4. 화면(index.html)이 said를 채팅 칸에 붙임(물음엔 어떻게 알려 주면 되는지 덧붙이고, 알려 준 말엔 👍/👎).
+  (막혀서 '도와 달라고 묻기'는 정해 둔 차례라 2026-12-08에 뺌 — 아기처럼_바꾸기_목록.txt 다. 1·2는 말이 가는 길만 봄)
 """
 import pathlib
 import random
@@ -36,20 +36,17 @@ def main():
         titles = sorted(t for t in env.source.titles() if (env.source.page(t) or {}).get("text"))
         w1, w2, w3 = titles[:3]
 
-        # 1. 내가 시킨 일에서 도와 달라고 물음
-        sg = {"word": w1, "since": bb.lived, "from": "human", "frame": "_ 찾아 ~줘"}
-        bb.current_goal = sg
-        bb._ask_help(env, sg)
+        # 1. 채팅이 아닌 때 나에게 한 말
+        bb._say(env, f"{w1}?", who="human", why="말:물음")
         said = (bb.site_view().get("said") or [])
-        results.append(check(f"내가 시킨 일에서 막혀 물은 말이 채팅 칸에 보임: {said}",
-                             len(said) == 1 and said[0]["text"] == f"{w1}?" and "도와 달라고" in (said[0].get("why") or "")))
+        results.append(check(f"채팅이 아닌 때 나에게 한 말이 채팅 칸에 보임(왜 했는지와 함께): {said}",
+                             len(said) == 1 and said[0]["text"] == f"{w1}?" and said[0].get("why") == "말:물음"))
 
         # 2. 채팅에 바로 한 대답·시뮬 사람에게 한 말은 안 넣음
         bb.current_goal = {}
         bb.pending_utterance = {}
         bb.chat(f"{w2} 뭐야?")
-        sg2 = {"word": w2, "since": bb.lived, "from": "simulation", "frame": "_ 찾아 ~줘"}
-        bb._ask_help(env, sg2)
+        bb._say(env, f"{w2}?", who="simulation", why="말:물음")
         said2 = bb.site_view().get("said") or []
         results.append(check(f"채팅에 바로 한 대답·시뮬 사람에게 한 말은 안 넣음: {len(said2)}개",
                              len(said2) == 1))

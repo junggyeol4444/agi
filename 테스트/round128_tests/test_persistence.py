@@ -1,7 +1,8 @@
 """Round 128: persistent curiosity — never forget an unsolved problem, come back with other methods.
 
   1. a person's request it cannot find is kept as an unsolved problem (with the methods tried)
-  2. after a while it takes the problem up again and tries the least-tried methods first
+  2. after a while it takes the problem up again and tries again (the rule to try the least-tried methods first was
+     removed 2026-12-08 — 아기처럼_바꾸기_목록.txt 다)
   3. when the answer becomes reachable it solves it and records how and on which try
   4. something unknown it keeps running into becomes its own goal
   5. unsolved and solved problems are kept across save and restart
@@ -33,23 +34,20 @@ with tempfile.TemporaryDirectory() as td:
     assert p and p["tries"] == 1 and p["from"] == "human" and sum(p["methods"].values()) >= 19, p
     print("kept unsolved:", p["methods"], flush=True)
 
-    # 2) come back, least-tried methods first
-    baby.REVISIT_GAP = 0; baby.REVISIT_PROB = 1.0; baby.TRY_NEW_PROB = 1.0; baby.SELF_PATIENCE = 16
+    # 2) come back and try again
+    baby.REVISIT_GAP = 0; baby.REVISIT_PROB = 1.0; baby.SELF_PATIENCE = 16
     b.current_goal = {}
     before = dict(p["methods"])
     b.live(1)
     g = b.current_goal
-    assert g.get("word") == "수수께끼" and g.get("from") == "retry" and g.get("tried") == before, g
+    assert g.get("word") == "수수께끼" and g.get("from") == "retry", g
     b.live(15)
     p2 = b.open_problems["수수께끼"]
     assert p2["tries"] == 2
     used = Counter({a: p2["methods"].get(a, 0) - before.get(a, 0) for a in baby.ACTIONS})
-    least = [a for a in baby.ACTIONS if before.get(a, 0) == min(before.get(x, 0) for x in baby.ACTIONS)]
-    assert all(used[a] > 0 for a in least), (before, used)
-    spread_before = max(before.get(a, 0) for a in baby.ACTIONS) - min(before.get(a, 0) for a in baby.ACTIONS)
-    spread_after = max(p2["methods"].get(a, 0) for a in baby.ACTIONS) - min(p2["methods"].get(a, 0) for a in baby.ACTIONS)
-    assert spread_after <= spread_before, (before, p2["methods"])
-    print("retried with less-tried methods:", dict(used), flush=True)
+    # (다시 할 때 덜 해 본 방법을 먼저 고르던 규칙은 2026-12-08에 뺌 — 아기처럼_바꾸기_목록.txt 다)
+    assert sum(used.values()) > 0, (before, used)
+    print("retried:", dict(used), flush=True)
 
     # 3) the answer becomes reachable -> solved, with how and which try
     src = env.source
@@ -58,7 +56,7 @@ with tempfile.TemporaryDirectory() as td:
     src.vocab.add("수수께끼")
     src._pages["수수께끼"] = (cw.split_words(text), set())
     src._index.setdefault("수수께끼", set()).add("수수께끼")
-    baby.TRY_NEW_PROB = 0.5; baby.SELF_PATIENCE = 400
+    baby.SELF_PATIENCE = 400
     b.current_goal = {}
     for _ in range(40):
         b.live(10)

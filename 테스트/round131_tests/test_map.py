@@ -96,13 +96,14 @@ def main():
         env.files.find = lambda query, limit=3: []
         act("home")
         act("follow", next(n for n in names() if n and n != cw.FILES_LINK and n != stem))
-        bb.VARY_PROB = 0.0
         baby.SELF_GOAL_PROB = 0.0
         baby.REVISIT_PROB = 0.0
         bb.HYPO_TEST_PROB = 0.0
         bb.IMITATE_PROB = 0.0
         routes0 = mp.get("routes", 0)
-        ways_before = {k: list(v) for k, v in bb._practice()["ways"].items()}
+        used = []                                   # 이 일을 하는 동안 한 행동(찾기를 썼나 보려고)
+        _step = env.step
+        env.step = lambda action, *a, **k: (used.append(action), _step(action, *a, **k))[1]
         bb.current_goal = {"word": stem, "since": bb.lived, "from": "self", "methods": {}}
         done = None
         for _ in range(80):
@@ -111,9 +112,10 @@ def main():
             if last.get("word") == stem and last.get("done") == bb.lived:
                 done = last
                 break
+        del env.step
         results.append(check("엔진: 찾기가 막힌 세상에서 가는 길이 안 떠오르자 지도로 찾아감(찾기 안 쓰고)",
                              done is not None and done.get("found") and bb._maps().get("routes", 0) > routes0
-                             and bb._practice()["ways"].get("search", [0, 0]) == ways_before.get("search", [0, 0])))
+                             and "search" not in used))
 
         bb.save()
         bb._close_long_memory()

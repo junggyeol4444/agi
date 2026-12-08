@@ -17,7 +17,8 @@ Checks (no network; built-in pages because dict_loader is not copied):
  14. on the real PC a program runs only when a person asked for that program;
      a question to a real person waits for the answer typed on the screen
  15. meaning comes from reading/hearing (unknown word: nothing made up)
- 16. sentences and questions come from learned frames; feedback 👍/👎 applies to what it just heard
+ 16. sentences and questions come from learned frames (a question answered from reading and praised);
+     feedback 👍/👎 applies to what it just heard
 Uses a temporary memory file; never touches the user's memory.
 """
 from collections import Counter
@@ -92,12 +93,17 @@ with tempfile.TemporaryDirectory() as td:
     # 7) back to an old answer screen is not a new answer
     env = b._active_world()
     env.focus = "사과"
+    talk_, pend_ = env.person.talk_rate, env.person.pending
+    env.person.talk_rate, env.person.pending = 0.0, None   # 이 확인 동안은 사람이 다른 말을 걸지 않게(들은 말은 모두 남으므로)
+    if getattr(env, "friend", None) is not None:
+        env.friend.VISIT_RATE = 0.0
     before = sum(len(v) for v in b.heard_answers.values())
     env.step("ask"); b._after_computer_step(env, "ask")
     after_ask = sum(len(v) for v in b.heard_answers.values())
     env.step("search"); b._after_computer_step(env, "search")
     env.step("back"); b._after_computer_step(env, "back")
     assert sum(len(v) for v in b.heard_answers.values()) == after_ask == before + 1
+    env.person.talk_rate = talk_
 
     # 8) chat: no fixed patterns — the reply comes from what it has learned
     env = b._active_world()
@@ -272,8 +278,16 @@ with tempfile.TemporaryDirectory() as td:
     for t in sorted(b.read_pages)[:6]:
         made = b.compose_sentence(t) or ""
         assert not any(x in made for x in asked_words), ("request phrasing in a description", t, made)
+    f_ = b._language()[1]
+    if not f_.question_frames():
+        # 들은 말에 어떤 반응을 할지는 해 보며 고른다(2026-12-08 가): 400걸음 안에 물음에 읽은 것으로 말해서 좋다는 말을
+        # 들은 일이 없을 수 있다(13가지 반응 중 하나). 그 일을 한 번 겪게 한다 — 사람이 '알아?' 하고 묻고, 읽은 것을 말하니 좋아함.
+        qf_ = f_.frame_of(b._language()[0].segments(f"{title} 알아?"), title)
+        b.pending_utterance = {"frame": qf_, "word": title, "option": "말:읽은 것", "tick": b.lived,
+                               "text": f"{title} 알아?", "source": "simulation", "did": [[qf_, "말:읽은 것"]]}
+        b._end_exchange(True)
     q, frame = b._compose_question(title)
-    assert frame, "no question phrasing learned from people in 400 steps"
+    assert frame, "no question phrasing learned from people"
     assert title in q and "_" not in q and frame in b._language()[1].question_frames()
     assert b._compose_question("") == (None, None)
     g = b.growth_view()
