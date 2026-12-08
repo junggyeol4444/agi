@@ -700,7 +700,7 @@ class Baby:
         self.concept_state={}     # 묶어서 생각한 무리(concepts.ConceptMemory)
         self.hypothesis_state={}  # 세운 가설과 확인한 것(hypotheses.HypothesisBook)
         self.imitation_state={}   # 사람이 하는 걸 보고 배운 것(person_watch.Imitation)
-        self.recall_state={}      # 꺼내 보기: 기억 세기와 떠올려 본 기록(recall_practice.RecallPractice)
+        self.recall_state={}      # 기억 세기(recall_practice.RecallPractice) — 쓸수록 세지고 흐려지지 않음
         self.sleep_state={}       # 잠: 마지막으로 잔 걸음, 잔 횟수, 잠 기록
         self.surprise_state={}    # 놀란 것: 기록과 다시 해 본 결과
         self.lp_state={}          # 배움이 느는 곳: 곳마다 최근 예측이 틀린 정도(learning_progress.LearningProgress)
@@ -2183,8 +2183,6 @@ class Baby:
         self._clog(f"🪞 따라 해 봄: {act} '{what[:30]}'")
         return act, [], "unplanned"
 
-    RECALL_PROB = 0.1        # 할 일이 없을 때 이 확률로 흐려진 기억을 보지 않고 떠올려 본다
-
     def _recall(self):
         rc = getattr(self, "_recall_mem", None)
         if rc is None:
@@ -2193,33 +2191,6 @@ class Baby:
             rc.restore(getattr(self, "recall_state", None) or {})
             self._recall_mem = rc
         return rc
-
-    def _practice_recall(self, tick):
-        """꺼내 보기: 흐려지기 시작한 것을 보지 않고 떠올려 보고, 적어 둔 글과 맞춰 본다.
-        못 떠올리면 다시 읽으러 간다(사람이 '잊었네, 다시 보자' 하듯)."""
-        if (self.current_goal or {}).get("word") or random.random() >= self.RECALL_PROB:
-            return None
-        rc = self._recall()
-        due = rc.due(tick)
-        if not due:
-            return None
-        word = due[0]
-        page = (getattr(self, "read_pages", {}) or {}).get(word) or {}
-        if not page.get("text"):
-            return None
-        morph, _ = self._language()
-        truth = [x for x in morph.segments(page["text"]) if x and not x.startswith("~")]
-        stored = list((self._semantic.cooc.get(word) or {}).keys())    # 머릿속 연결(읽을 때 생긴 것)
-        r = rc.attempt(word, stored, truth, tick)
-        if r is None:
-            return None
-        if r["ok"]:
-            self._clog(f"💭 떠올림: '{word}' ({int(r['share'] * 100)}% 기억, {r['gap']}걸음 만에)")
-        else:
-            self._clog(f"🤔 잘 기억 안 남: '{word}' ({int(r['share'] * 100)}%) — 다시 읽으러 감")
-            self._wonder(word)
-            self.current_goal = {"word": word, "since": self.lived, "from": "recall", "methods": {}}
-        return r
 
     SLEEP_AFTER = 1500       # 다 자라면 이만큼 깨어 있다가 잔다(걸음, 가장 긴 것). 사람이 부탁한 걸 하는 중이면 미룬다.
     # 단계마다 한 번에 깨어 있는 걸음(어릴수록 자주 잔다). 자랄수록 잠이 줄고 낮잠도 사라진다는 방향은
@@ -2244,7 +2215,7 @@ class Baby:
 
     def _sleep(self, tick):
         """잠: 깨어 있는 동안 겪은 것을 다시 돌려 본다.
-        - 읽고 떠올린 것을 굳힌다(약했던 것일수록 더).
+        - 깨어 있는 동안 읽은 것을 굳힌다(흐려지지는 않고 세기만 붙음).
         - 단어 나누기가 늘었으면 예전에 읽은 글도 다시 나눠 뜻을 정리한다.
         - 다시 묶어 보고(묶어서 생각하기) 새 가설을 세운다.
         - 남겨 둔 수수께끼를 평소보다 길게 생각해 본다."""
@@ -2490,7 +2461,6 @@ class Baby:
                 self._think_in_groups(title, text, tick)
                 self.curiosity.pop(title, None)
                 self._close_gap(title)
-                rp["gist"] = self._make_gist(title, text)
                 self.explored.add(title)
                 if read["kind"] == "page":
                     self._look_and_listen(title, tick)
@@ -2596,7 +2566,6 @@ class Baby:
         if tick % 20 == 0:
             self._growth_stage()
         self._work_on_puzzles(tick)
-        self._practice_recall(tick)
         self._surprise_retest(env, action)
         stp = getattr(self, "_step", None)
         if stp and stp.get("did") and not stp.get("judged") and tick - stp.get("did_tick", -10) <= 1 and not env.last_event:
@@ -2697,12 +2666,7 @@ class Baby:
         모른다고 한다 — 모른다고 하면 사람이 알려 준다(사용자가 정함 2026-12-02: '몰라'는 처음부터 쓸 수 있음)."""
         page = self.read_pages.get(word)
         if page:
-            text, faded = self._recall_text(word)
-            if faded:
-                st = self._knows()
-                st["gist_said"] = st.get("gist_said", 0) + 1
-                return text, "📖 읽었지만 흐림(요지만)"
-            return text, "📖 직접 읽음"
+            return page.get("text") or "", "📖 직접 읽음"
         heard = [a for a in self.heard_answers.get(word, []) if a.get("text") not in (None, "몰라")]
         if heard:
             return heard[-1]["text"], "👂 들은 것(확인 안 됨)"
@@ -2823,7 +2787,7 @@ class Baby:
                 "묶어 생각한 것": self._concepts().view(),
                 "가설": self._hypotheses().view(),
                 "사람을 보고 배운 것": self._imitation().view(),
-                "꺼내 보기": self._recall().view(self.lived),
+                "기억 세기": self._recall().view(self.lived),
                 "놀란 것": list((getattr(self, "surprise_state", None) or {}).get("log", [])[-8:]),
                 "배움이 느는 곳": self._lp().view(),
                 "마음이 움직인 일": list((getattr(self, "emotion_state", None) or {}).get("log", [])[-8:]),
@@ -2937,7 +2901,7 @@ class Baby:
                 "비슷한 말": self._semantic.similar(word),
                 "생김새가 비슷한 말": self.looks_like(word),
                 "묶음": self._group_view(word),
-                "기억 남은 정도": round(self._recall().retention(word, self.lived), 2) if word in self._recall().items else None,
+                "기억 세기": round(self._recall().strength(word)) if word in self._recall().items else None,
                 "가설": [{"가설": h["claim"], "상태": h["status"]} for h in self._hypotheses().about(word)],
                 "들은 말": [a["text"] for a in heard[-3:]],
                 "들은 말이 읽은 것과 맞음": [a.get("matches_reading") for a in heard[-3:]],
@@ -3320,51 +3284,6 @@ class Baby:
                     c["self_found"] = c.get("self_found", 0) + 1
         return st
 
-    GIST_WORDS = 4           # 요지로 남기는 말 수(정해 둔 값)
-    GIST_BELOW = 0.7         # 기억이 이만큼 아래로 흐려지면 읽은 그대로는 못 떠올리고 요지만(아는 느낌의 '흐림'과 같은 선)
-
-    def _make_gist(self, title, text):
-        """읽은 글의 요지: 글의 내용 말 중 아는 말(사전·읽은 것·본 이름)을 차례대로 몇 개, 마지막 내용 말(무엇인지 — 우리말
-        뜻풀이는 '…하는 기계'처럼 끝에 온다)은 꼭. 사람은 읽은 글의 문장 모양은 금방 잊고 뜻은 오래 기억한다(Sachs 1967)."""
-        m = self._language()[0]
-        content = []
-        for s_ in m.segments(text or ""):
-            s_ = s_.strip(" .,!?\"'()[]…·:;")
-            if not s_ or s_.startswith("~") or s_ == title or s_ in content or not re.search(r"[가-힣A-Za-z0-9]", s_):
-                continue
-            content.append(s_)
-        if not content:
-            return []
-        known = set(m.prior) | set(m.names) | set(getattr(self, "read_pages", {}) or {})
-
-        def as_known(c):
-            """아는 말이면 그대로, 아는 말로 시작하면(토씨를 아직 못 떼어 낸 '시간을') 그 아는 말(두 글자 넘는 것)."""
-            if c in known:
-                return c
-            return next((c[:k] for k in range(len(c) - 1, 1, -1) if c[:k] in known), None)
-
-        head = as_known(content[-1]) or content[-1]
-        keep = []
-        for c in content[:-1]:
-            k = as_known(c)
-            if k and k not in keep and k != head and k != title:
-                keep.append(k)
-        return keep[:self.GIST_WORDS - 1] + [head]
-
-    def _recall_text(self, word):
-        """읽은 걸 떠올림: 기억이 또렷하면 읽은 그대로, 흐려졌으면 요지만(다시 읽으면 또렷해짐). 원문은 평생 기억에
-        그대로 있다 — 머릿속에서 떠오르는 게 요지뿐인 것."""
-        page = (getattr(self, "read_pages", {}) or {}).get(word) or {}
-        text = page.get("text") or ""
-        rp = self._recall()
-        r = rp.retention(word, self.lived) if word in rp.items else 1.0
-        if r >= self.GIST_BELOW or not text:
-            return text, False
-        gist = page.get("gist")
-        if gist is None:
-            gist = page["gist"] = self._make_gist(word, text)
-        return (" ".join(gist) if gist else text), bool(gist)
-
     def _known_word_count(self):
         """아는 낱말: 직접 읽은 것 + 사람에게 뜻을 들은 것('몰라' 빼고)."""
         known = set(getattr(self, "read_pages", {}) or {})
@@ -3699,7 +3618,7 @@ class Baby:
             if word in told or not page or not page.get("text"):
                 continue
             st["_informing"] = word
-            self._say(env, f"{word} {self._recall_text(word)[0]}", to="친구")
+            self._say(env, f"{word} {(self.read_pages.get(word) or {}).get('text') or ''}", to="친구")
             self._clog(f"🗣 친구가 물었던 '{word}' — 이제 알아서 알려 줌")
             return
 
@@ -3830,7 +3749,7 @@ class Baby:
     # ───────────── 아는 느낌(내가 아는지 모르는지 알기) ─────────────
     KNOW_SURE = 0.6          # 아는 느낌이 이만큼 넘으면 그냥 대답
     KNOW_DUNNO = 0.4         # 이만큼 안 되면 '몰라'(그 사이면 묻듯이 대답하고 다시 알아보러 감)
-    KNOW_BINS = ("읽음", "읽음·흐림", "들음", "지어냄", "되풀이")
+    KNOW_BINS = ("읽음", "들음", "지어냄", "되풀이")   # '읽음·흐림'은 2026-12-08에 뺌(기억이 흐려지지 않음)
     KNOW_EMPTY = ("지어냄", "되풀이")   # 알맹이 없는 대답(아는 게 없어서 지어내거나 그 말을 되풀이) — 2026-12-02부터
                                         # 모르면 처음부터 '몰라'라서 대답에선 안 생김. 옛 기억에 남은 셈 때문에 둠
 
@@ -3840,15 +3759,15 @@ class Baby:
             # 처음엔 다 안다고 여김(어린아이는 자신만만하다) — 대답이 맞았나 틀렸나를 겪으며 가려진다
             st = self.know_state = {"bins": {k: [3, 1] for k in self.KNOW_BINS}, "answered": 0, "unsure": 0,
                                     "dunno": 0, "log": []}
+        st["bins"].pop("읽음·흐림", None)                 # 예전 기억에 남은 칸(2026-12-08부터 기억은 흐려지지 않음)
+        st.pop("gist_said", None)
         return st
 
     def _know_bin(self, word, where):
-        """대답할 거리가 어디서 왔고 얼마나 또렷한가(읽은 것은 기억이 흐려졌나까지)."""
+        """대답할 거리가 어디서 왔나(읽은 것은 흐려지지 않으니 언제나 '읽음')."""
         where = str(where or "")
         if where.startswith("📖"):
-            rp = self._recall()
-            r = rp.retention(word, self.lived) if word in rp.items else 1.0
-            return "읽음" if r >= 0.7 else "읽음·흐림"
+            return "읽음"
         if where.startswith("👂 들은"):
             return "들음"
         if where.startswith("🗣"):
@@ -3944,7 +3863,6 @@ class Baby:
     def _know_view(self):
         st = self._knows()
         return {"대답": st["answered"], "묻듯이 대답(잘 모름)": st["unsure"], "몰라(모른다고 함)": st["dunno"],
-                "흐려져서 요지만 말함": st.get("gist_said", 0),
                 "물었을 때 몰랐던 것": st.get("gap_seen", 0),
                 "몰랐다가 스스로 읽어서 알게 됨": st.get("gap_learned", 0),
                 "아직 못 알아낸 것": len(st.get("gaps") or {}),

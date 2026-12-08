@@ -31,7 +31,6 @@ def main():
         env = bb._active_world()
         env.person.talk_rate = 0.0
         env.person.pending = None
-        bb.RECALL_PROB = 0.0
         baby.SELF_GOAL_PROB = 0.0
         bb.HYPO_TEST_PROB = 0.0
         bb.IMITATE_PROB = 0.0

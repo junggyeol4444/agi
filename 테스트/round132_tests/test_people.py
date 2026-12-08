@@ -39,7 +39,6 @@ def main():
         person, friend = env.person, env.friend
         person.pending = None
         person.talk_rate = 0.0
-        bb.RECALL_PROB = 0.0
         titles = sorted(t for t in env.source.titles() if len(t) >= 2)
         known = [t for t in titles if friend.knows(t)]
         unknown = [t for t in titles if not friend.knows(t)]

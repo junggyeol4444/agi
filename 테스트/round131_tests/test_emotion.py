@@ -94,7 +94,6 @@ def main():
         env = bb._active_world()
         env.person.talk_rate = 0.0
         env.person.pending = None
-        bb.RECALL_PROB = 0.0            # 이 시험 동안 혼자 떠올려 보기는 끔(떠올림도 '방금 익힘'이 되므로)
         src = env.source
 
         def add(word, text):

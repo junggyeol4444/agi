@@ -41,7 +41,6 @@ def main():
         person = env.person
         person.talk_rate = 0.0
         person.pending = None
-        bb.RECALL_PROB = 0.0
         files = env.files
         fpath = sorted(files.files)[0]
         fword = fpath.split("/")[-1].rsplit(".", 1)[0]

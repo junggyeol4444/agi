@@ -32,7 +32,6 @@ def main():
         env = bb._active_world()
         env.person.talk_rate = 0.0
         env.person.pending = None
-        bb.RECALL_PROB = 0.0
         bb.current_goal, bb.pending_utterance = {}, {}
 
         def act(action, focus=None):

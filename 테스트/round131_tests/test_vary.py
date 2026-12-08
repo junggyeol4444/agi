@@ -33,7 +33,6 @@ def main():
         env = bb._active_world()
         env.person.talk_rate = 0.0
         env.person.pending = None
-        bb.RECALL_PROB = 0.0
 
         results.append(check("해낸 길 알아보기(찾기 / 처음 화면 / 이어진 글 누르기)",
                              (bb._way_of({"search": 2, "follow": 3}), bb._way_of({"home": 1, "follow": 2}),

@@ -78,8 +78,8 @@
                        BrowserWorld: 인터넷도 사람처럼 — 브라우저 창을 띄워 화면으로 읽고, 손가락 커서로 링크를 알고 누름
   person_watch.py      사람이 하는 걸 보고 배우기: 누른 글자·휠·단축키·친 글자를 보고, 같은 화면이면 따라 함(같이 보기 포함)
   learning_progress.py 배움이 느는 곳 고르기: 곳(무리·화면)마다 예측이 틀린 정도의 줄어듦을 재서 느는 곳에 끌림
-  recall_practice.py   꺼내 보기: 기억 세기·망각 곡선, 흐려진 것을 보지 않고 떠올려 보기, 못 떠올리면 다시 읽으러 감
-                       잠(consolidate): 깨어 있는 동안 겪은 것을 굳힘(약했던 것일수록 더)
+  recall_practice.py   기억 세기: 읽으면 생기고 다시 읽으면·잠·마음으로 세짐. 흐려지지 않음(2026-12-08 망각 곡선·꺼내 보기·
+                       요지 기억을 뺌). 세기는 여러 기억이 겨룰 때 먼저 떠오르는 쪽
   long_memory.py       평생 기억: SQLite 장부(압축) + 경험마다 더하는 학습 통계
   language_learning.py 말: Morphology(단어 나누기) FrameLearner(말 알아듣기)
                        SpeechLearner(말하기) SemanticMemory(뜻)

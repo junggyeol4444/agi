@@ -42,7 +42,6 @@ def main():
         person.pending = None
         person.talk_rate = 0.2
         person.SEEK_RATE = 0.0
-        bb.RECALL_PROB = 0.0
         files = env.files
 
         # 1. 자리 비움 → 그 사이 옮김 → 돌아와 옛 폴더에서 찾음

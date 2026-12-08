@@ -37,7 +37,6 @@ def main():
         env = bb._active_world()
         person = env.person
         person.pending = None
-        bb.RECALL_PROB = 0.0
 
         # 1. 사람이 스스로 찾다 헤매기
         person.talk_rate = 0.0

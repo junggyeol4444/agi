@@ -325,7 +325,7 @@ async function loadMeaning(){
   const o=document.getElementById("o_mean"); o.textContent="…";
   const m=(await post("/meaning",{word:w})).meaning||{};
   const rows=[];
-  if(m["읽은 설명"]) rows.push(["읽은 설명", `${m["읽은 설명"]} (${m["읽은 횟수"]||0}번 읽음, 기억 ${Math.round((m["기억 남은 정도"]||0)*100)}%)`]);
+  if(m["읽은 설명"]) rows.push(["읽은 설명", `${m["읽은 설명"]} (${m["읽은 횟수"]||0}번 읽음, 기억 세기 ${m["기억 세기"]==null?"-":m["기억 세기"]})`]);
   if((m["함께 나온 말"]||[]).length) rows.push(["함께 나온 말", m["함께 나온 말"].join(", ")]);
   if((m["비슷한 말"]||[]).length) rows.push(["비슷한 말", m["비슷한 말"].map(x=>Array.isArray(x)?x[0]:x).join(", ")]);
   if((m["넓은 말 후보"]||[]).length) rows.push(["넓은 말 후보", m["넓은 말 후보"].map(x=>Array.isArray(x)?x[0]:x).join(", ")]);

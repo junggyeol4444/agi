@@ -37,7 +37,6 @@ def main():
         env = bb._active_world()
         env.person.talk_rate = 0.0
         env.person.pending = None
-        bb.RECALL_PROB = 0.0
         src = env.source
         rc = bb._recall()
 

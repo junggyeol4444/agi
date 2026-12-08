@@ -183,7 +183,7 @@ if _tp:
         "forms": {str(k): dict(v) for k, v in f_.forms.items()}}, ensure_ascii=False, default=str))
 print(json.dumps({"seed": seed, "steps": steps, "grow": grow, "got": got, "done": done, "run_how": how, "question_how": qhow,
                   "read_pages": len(b.read_pages), "goals": goals,
-                  "recall_ok_fail": [sum(i["ok"] for i in items), sum(i["fail"] for i in items)],
+                  "recall_ok_fail": [sum(i.get("ok", 0) for i in items), sum(i.get("fail", 0) for i in items)],
                   "stage": baby.stage_for_learning(b),
                   "plan": (b._plan_view() if hasattr(b, "_plan_view") else None),
                   "chunks": (b._chunk_view() if hasattr(b, "_chunk_view") else None),
