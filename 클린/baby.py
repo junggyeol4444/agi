@@ -83,10 +83,7 @@ def stage_for_learning(baby):
     return baby._growth_stage()
 
 # ── 세상 ──
-#  밝기/소리 신호 + 숨은 보상 규칙.
-#  '상황'은 (직전 신호들)이고, 상황마다 좋은 행동이 정해져 있다(아기는 모름).
-#  행동은 여러 개. 아기는 겪으며 "이 상황엔 이 행동" 을 스스로 배운다.
-LIGHT=["dark","dim","bright"]; SOUND=["quiet","soft","loud"]
+#  아기가 사는 곳은 컴퓨터 하나(computer_world). 예전 빛·소리 신호와 숨은 보상 규칙은 2026-12-09에 뺌.
 import computer_world as _computer_world
 ACTIONS=list(_computer_world.ACTIONS)   # 몸이 할 수 있는 것 = 컴퓨터 세상의 몸짓
 IMAGINE_TOP=3   # 컴퓨터 세상에서 행동 하나당 떠올리는 결과 수
@@ -107,23 +104,14 @@ BABBLE=["ba","mu","da","go","ne","pa","ti","lo","wa","ki","bo","na","se","ru","m
 # 모국어는 한국어(ko). 같은 사물에 외국어를 추가로 얹을 수 있다(ko는 유지).
 # 하드코딩 정답표가 아니라 "환경이 들려주는 소리"일 뿐 — 들으며 스스로 연결.
 OBJECTS={}   # 비움 — 내가 멋대로 박은 단어 제거. 사전(dict_loader)에서 채운다.
-# 5단계: 두 단어 문장. 한국어 어순 (대상)(행동). 사물에 어울리는 행동을 환경이 들려준다(아기는 모른 채 어순을 배운다).
-# 5단계 다국어 문장. (의미) -> 언어 -> (대상단어, 행동단어).
-# 어순은 언어마다 다르다: 한국어/일본어는 대상→행동, 영어는 행동→대상.
-# 문장 어순 규칙(언어별). 단어는 사전에서 온다 — 여기에 단어를 박지 않는다.
-# thing_first: 명사(대상)->동사(행동)  /  action_first: 동사->명사
-SENT_ORDER = {"ko":"thing_first", "ja":"thing_first", "en":"action_first"}
+# (예전 세상이 두·세 단어 문장을 들려줄 때 쓰던 언어별 어순 규칙은 2026-12-09에 그 세상과 함께 뺌)
 
 
 class World:
-    """발달형 세상: 아기가 자랄수록(나이) 신호 채널이 늘어 상황이 풍부해진다.
-       어릴 땐 단순(밝기만), 크면 소리·촉각·위치가 추가돼 배울 게 계속 생긴다.
-       상황마다 좋은 행동이 정해져 있고(아기는 모름), 겪으며 스스로 배운다."""
+    """사전 담는 곳: 사물(낱말)마다 언어별 이름, 명사·동사·어울리는 짝, 언어.
+       (예전 빛·소리 세상의 움직임 — 신호·숨은 보상·문장 들려주기 — 은 2026-12-09에 뺌. 사물 그림·소리는 뺄지 여쭤보는 중)"""
     def __init__(self, seed=7):
-        self.rng=random.Random(seed); self.i=0; self.dir=1
-        self.best={}
-        self.legacy_reward_enabled=False  # old task reward is not a developmental drive
-        self.pending=[]   # 3단계: 지연 보상 큐
+        self.rng=random.Random(seed)
         self.objects={o:dict(langs) for o,langs in OBJECTS.items()}  # 사물->{언어:단어}
         self.obj_attr={}  # 사물 -> 속성(의미범주). 단어와 함께 경험하는 신호.
         self.nouns=[]     # 사전에서 온 명사(문장 어순용)
@@ -137,105 +125,11 @@ class World:
         self.vision_cache={}  # 사물 -> 시각특징(한 번 본 건 기억; 사진은 저장 안 함)
         self.sightings={}     # (33) 사물 -> 볼 때마다의 모습들(최대 3) — 일정한지 스스로 본다
         self.vision_cache_sources={}
-        self.last_vision=None
         self.last_vision_source=None  # downloaded reference image != camera observation
         self.audio_cache={}   # 사물 -> 청각특징(한 번 들은 건 기억; 소리는 저장 안 함)
         self.audio_cache_sources={}
-        self.last_audio=None
         self.last_audio_source=None  # generated/downloaded audio != microphone observation
-        self.active_langs=["ko"]   # 환경이 들려주는 언어(기본 한국어)
-        self.last_object=None
-        self.last_lang=None
-        self.last_attr=None
-        self.last_word=None
-        # Action-dependent local environment state (not a learned answer table).
-        self.attention=0
-        self.contact=False
-        self.noise=0
-        self.focus_object=None
-    def _best(self, sit):
-        if sit not in self.best:
-            self.best[sit]=self.rng.choice(ACTIONS)
-        return self.best[sit]
-    def action_state(self):
-        return {"attention": self.attention, "contact": self.contact,
-                "noise": self.noise}
-
-    def step(self, action, prev_sit, years):
-        self.i+=self.dir
-        if self.i>=2:self.i=2;self.dir=-1
-        elif self.i<=0:self.i=0;self.dir=1
-        # Actions now cause observable consequences on the next observation.
-        # gaze increases attention; reach changes contact; cry produces sound;
-        # still lets attention and sound fade. These are world mechanics,
-        # not answers or rewards injected into the baby's learned memory.
-        if action == "gaze":
-            self.attention=min(2, self.attention+1)
-        elif action == "reach":
-            self.contact=True
-        elif action == "cry":
-            self.noise=2
-        elif action == "still":
-            self.attention=max(0, self.attention-1)
-            self.contact=False
-        ch=4  # sensory availability is not a function of elapsed age
-        parts=[LIGHT[self.i]]
-        if ch>=2:
-            parts.append("loud" if self.noise else self.rng.choice(SOUND))
-        if ch>=3: parts.append("touch" if self.contact else "notouch")
-        if ch>=4: parts.append("left" if self.i<2 else "right")
-        if self.noise: self.noise-=1
-        # 4단계: 눈앞의 사물 하나 + 환경이 들려주는 단어(활성 언어 중 하나).
-        self.last_object = self.last_attr = self.last_word = self.last_lang = None
-        self.last_vision = self.last_audio = None
-        self.last_vision_source = self.last_audio_source = None
-        if not self.objects:
-            # 사물이 아직 없음(사전 로드 전/실패) — 이 턴은 사물 없이 넘어간다.
-            return tuple(parts), 0.0, None, None
-        # Attention lets the same object persist across observations.
-        if self.attention and self.focus_object in self.objects:
-            obj=self.focus_object
-        else:
-            obj=self.rng.choice(list(self.objects.keys()))
-        self.focus_object=obj
-        langs=self.objects[obj]
-        avail=[l for l in self.active_langs if l in langs]
-        heard_word=None; heard_lang=None
-        if avail:
-            heard_lang=self.rng.choice(avail)
-            if self.rng.random()<0.75:
-                heard_word=langs[heard_lang]                 # 정답
-            else:
-                pool=[L[heard_lang] for L in self.objects.values() if heard_lang in L]
-                heard_word=self.rng.choice(pool)             # 잡음(같은 언어 다른 사물)
-        self.last_object=obj; self.last_lang=heard_lang; self.last_word=heard_word
-        self.last_attr=self.obj_attr.get(obj)   # 이 사물의 속성도 함께
-        # ── 시각: 사물을 '본다'. 사진→특징(밝기·색·형태). 글자가 아니라 본 것.
-        vsig = self._see(obj)
-        if vsig:
-            parts.extend(vsig)
-        self.last_vision = vsig
-        # ── 청각: 사물의 '소리를 듣는다'. 소리→특징(높낮이·세기·길이·거칠기).
-        asig = self._hear(obj)
-        if asig:
-            parts.extend(asig)
-        self.last_audio = asig
-        sig=tuple(parts)
-        # 즉시 보상: 이 상황의 좋은 행동을 했나
-        immediate = 1.0 if (self.legacy_reward_enabled and prev_sit is not None and action==self._best(prev_sit)) else 0.0
-        # 3단계(4살~): 일부 보상은 시간차로 온다.
-        #   prev_sit이 "지연 상황"이고 거기서 reach를 했으면 2틱 뒤에 보상 예약.
-        delayed = 0.0
-        if self.legacy_reward_enabled and years >= 4.0:
-            if prev_sit is not None and self._is_delay_cue(prev_sit) and action=="reach":
-                self.pending.append([2, 1.0])
-            nxt=[]
-            for lr in self.pending:
-                lr[0]-=1
-                if lr[0]<=0: delayed += lr[1]
-                else: nxt.append(lr)
-            self.pending=nxt
-        return sig, immediate + delayed, heard_word, heard_lang
+        self.active_langs=["ko"]   # 사전을 넣은 언어(기본 한국어)
     def add_object(self, obj, word, lang="ko"):
         if obj not in self.objects: self.objects[obj]={}
         self.objects[obj][lang]=word
@@ -331,83 +225,7 @@ class World:
         if sig: self.audio_cache_sources[obj] = "retrieved_audio" if SETTINGS["real_sound"] else "synthetic_audio"
         self.last_audio_source=("retrieved_audio" if SETTINGS["real_sound"] else "synthetic_audio") if sig else None
         return sig
-    def hear_sentence_3(self):
-        """세 단어 문장을 들려준다: (주어, 목적어, 동사)와 각 역할.
-           아기는 단어와 함께 '역할(주어/목적어/동사)'을 위치로 듣고 순서를 배운다.
-           반환: (lang, [(단어,역할),...]) 또는 (None, None)."""
-        lang = self.rng.choice([l for l in self.active_langs if l in SENT_ORDER] or ["ko"])
-        colloc = self.colloc_by_lang.get(lang, {})
-        if not colloc or not self.subjects:
-            return None, None
-        verbs = [v for v in colloc if colloc[v]]
-        if not verbs:
-            return None, None
-        self.rng.shuffle(verbs)
-        verb = verbs[0]
-        objs = [o for o in colloc[verb] if o in self.nouns]
-        if not objs:
-            return None, None
-        obj = self.rng.choice(objs)
-        # 그 언어의 주어 후보(없으면 이 언어는 세 단어 건너뜀)
-        subs = self.subjects_by_lang.get(lang) or (self.subjects if lang == "ko" else [])
-        # 영어 등: 그 동사의 주어 짝이 있으면 우선
-        sp = getattr(self, "subj_pairs_by_lang", {}).get(lang, {})
-        if verb in sp and sp[verb]:
-            cand = [s for s in sp[verb] if s in self.nouns] or sp[verb]
-            subj = self.rng.choice(cand)
-        elif subs:
-            subj = self.rng.choice(subs)
-        else:
-            return None, None
-        order = SENT_ORDER.get(lang, "thing_first")
-        # 역할 단위로 들려준다(어순은 언어별)
-        if order == "thing_first":   # 주어 목적어 동사 (한/일)
-            seq = [(subj, "S"), (obj, "O"), (verb, "V")]
-        else:                         # 주어 동사 목적어 (영)
-            seq = [(subj, "S"), (verb, "V"), (obj, "O")]
-        # 70% 정답 순서, 30% 섞음(아기가 옳은 순서를 빈도로 가려내게)
-        if self.rng.random() < 0.3:
-            self.rng.shuffle(seq)
-        return lang, seq
 
-    def hear_sentence(self):
-        # 사전에서 온 명사·동사로 두 단어 문장을 들려준다(언어별 어순).
-        # 단어를 박지 않는다 — 명사/동사는 사전에서 채워진 것.
-        if not self.nouns or not self.verbs:
-            return None, None, None
-        lang = self.rng.choice([l for l in self.active_langs if l in SENT_ORDER] or ["ko"])
-        # 그 언어의 명사·동사로 문장(없으면 전체에서)
-        vbl = getattr(self, "verbs_by_lang", {})
-        nl = [o for o in self.nouns if lang in self.objects.get(o, {})] or self.nouns
-        vl = vbl.get(lang) or self.verbs
-        if not nl or not vl:
-            return None, None, None
-        # 의미 짝: 그 언어의 연어가 있으면 어울리는 명사+동사를 고른다.
-        #   (무작위가 아니라 "물 마시다"/"drink water"처럼). 80% 어울리는 짝, 20% 무작위.
-        noun = verb = None
-        colloc = self.colloc_by_lang.get(lang)
-        if colloc and self.rng.random() < 0.8:
-            cand_verbs = [v for v in colloc if v in vl]
-            self.rng.shuffle(cand_verbs)
-            for v in cand_verbs:
-                good_nouns = [n for n in colloc[v] if n in nl]
-                if good_nouns:
-                    verb = v
-                    noun = self.rng.choice(good_nouns)
-                    break
-        if noun is None or verb is None:
-            noun = self.rng.choice(nl)
-            verb = self.rng.choice(vl)
-        thing_first = (SENT_ORDER.get(lang, "thing_first") == "thing_first")
-        r = self.rng.random()
-        if r < 0.7:        # 정답 어순
-            seq = (noun, verb) if thing_first else (verb, noun)
-        else:              # 뒤집힘(잡음)
-            seq = (verb, noun) if thing_first else (noun, verb)
-        return lang, seq[0], seq[1]
-    def _is_delay_cue(self, sit):
-        # 상황의 첫 신호(밝기)가 bright면 '지연 단서'로 삼는다(아기는 모름)
-        return len(sit)>0 and sit[0]=="bright"
 
 def load_dictionary_into(world, levels=("초급",), pos=("명사",), limit=200, files=None, lang="ko"):
     """공개 사전에서 단어를 가져와 환경(world)에 채운다(언어별).
@@ -4060,44 +3878,6 @@ class Baby:
             wl=self.word_link[obj][lang]
             return max(wl, key=wl.get), True
         return random.choice(BABBLE), False
-    def hear_sentence_3(self, lang, seq):
-        """세 단어 문장을 듣고 역할 순서를 배운다. seq=[(단어,역할),...]"""
-        seq = tuple(seq)
-        if not seq or any(not isinstance(w, str) or not isinstance(r, str) or not w or not r for w, r in seq):
-            raise ValueError("invalid annotated sentence")
-        self.sentence_experiences.setdefault(lang, []).append([list(pair) for pair in seq])
-        roles = tuple(r for _, r in seq)
-        self.syntax3[lang][roles] += 1
-        for word, role in seq:
-            self.role_words[lang][role][word] += 1
-        self.sentences_heard += 1
-
-
-    def _utterance_context(self):
-        # Only the immediately preceding executed observation is eligible.
-        if not self.episodes:
-            return None
-        e = self.episodes[-1]
-        if (e.get("source") != "simulated_environment" or e.get("tick") != self.lived
-                or e.get("executed_action") not in ACTIONS):
-            return None
-        # e["after"] excludes reference-media features, so it is the simulator context.
-        return {"source": e["source"], "tick": e["tick"],
-                "action": e["executed_action"], "signal": list(e["after"])}
-
-    def _record_pair(self, lang, w1, w2, source):
-        self._require_valid_learning_state()
-        if any(not isinstance(x, str) or not x.strip() for x in (lang, w1, w2)):
-            raise ValueError("invalid utterance")
-        self.pair_experiences.append({"lang": lang, "words": [w1, w2],
-                                      "source": source, "tick": self.lived,
-                                      "context": self._utterance_context()})
-        self.syntax[lang][w1][w2] += 1
-        self.sentences_heard += 1
-        return self.syntax[lang][w1][w2]
-
-    def hear_sentence(self, lang, w1, w2):
-        self._record_pair(lang, w1, w2, "reported_utterance")
 
 
     def teach(self, obj, word, lang="ko", times=1):
@@ -4714,7 +4494,6 @@ class Baby:
             "syntax_pairs":sum(len(words) for lang in self.syntax.values() for words in [lang] for t in words),
             "growth_curve":self.growth_curve[-120:],
             "development_policy":"experience_coverage",
-            "legacy_reward_active":self.world.legacy_reward_enabled,
         }
 
     # ── 자동 저장 대상: 단순 dict 학습 상태들 ──
@@ -4880,10 +4659,8 @@ class Baby:
 
     def _world_snapshot(self):
         w = self.world
+        # (예전 세상의 자리·주의·닿음·소리·지연 보상 칸은 2026-12-09에 그 세상과 함께 뺌. 예전 기억 파일의 그 칸은 불러올 때 안 씀)
         return {
-            "i": w.i, "dir": w.dir,
-            "attention":w.attention, "contact":w.contact,
-            "noise":w.noise, "focus_object":w.focus_object,
             "objects": w.objects, "obj_attr": w.obj_attr,
             "active_langs": list(w.active_langs),
             "vision_cache": {k: v for k, v in w.vision_cache.items() if v != "_pending"},
@@ -4891,10 +4668,7 @@ class Baby:
             "vision_cache_sources":w.vision_cache_sources,
             "audio_cache_sources":w.audio_cache_sources,
             "audio_cache": w.audio_cache,
-            "last_object": w.last_object, "last_lang": w.last_lang,
-            "last_word": w.last_word, "last_attr": w.last_attr,
             "last_vision_source": w.last_vision_source, "last_audio_source": w.last_audio_source,
-            "pending": w.pending,
         }
 
     def _restore_world(self, state):
@@ -4905,15 +4679,11 @@ class Baby:
             value = state.get(key)
             if isinstance(value, dict):
                 getattr(w, key).update(value)
-        for key in ("i", "dir", "attention", "contact", "noise", "focus_object",
-                    "last_object", "last_lang", "last_word", "last_attr",
-                    "last_vision_source", "last_audio_source"):
+        for key in ("last_vision_source", "last_audio_source"):
             if key in state:
                 setattr(w, key, state[key])
         if isinstance(state.get("active_langs"), list):
             w.active_langs = list(state["active_langs"])
-        if isinstance(state.get("pending"), list):
-            w.pending = state["pending"]
 
     def _warn_unsaved(self, data):
         """저장 안 된 학습 상태가 있으면 알려준다(까먹음 방지 안전장치)."""

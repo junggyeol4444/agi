@@ -1007,7 +1007,6 @@ class SimFriend:
 
 class ComputerWorld:
     """행동 하나 → 관측 토큰 묶음. 엔진(live_one)이 부르는 형식."""
-    legacy_reward_enabled = False
     last_vision = last_audio = None
     last_vision_source = last_audio_source = None
 

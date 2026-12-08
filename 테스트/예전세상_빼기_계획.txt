@@ -48,10 +48,13 @@
    넣어 준 신호 기록(_record_injected_signal). 안 쓰게 된 이름(_SAMPLE_PAGES·STAGES·USE_REALTIME_SPEECH).
  - 시험: round118(예전 세상 조건) 뺌, round120 1번(예전 세상에서 117차 엔진과 같은지) 뺌, round119 11번(세상 오가기)은
    '컴퓨터 세상 하나뿐'으로.
+ - 2 World 클래스의 세상 부분(같은 예약 차례, 진행기록 102): step·_best·action_state·_is_delay_cue·hear_sentence·
+   hear_sentence_3·SENT_ORDER·LIGHT·SOUND, 세상 상태 저장의 예전 칸. 그 뒤 안 불리게 된 아기 쪽 hear_sentence·hear_sentence_3·
+   _record_pair·_utterance_context. World는 사전 담는 곳(objects·obj_attr·nouns·verbs·연어·active_langs·add_object·enable_lang)으로 남음.
 
 ■ 남은 것
- - 2 World 클래스의 세상 부분(step·_best·action_state·_is_delay_cue·hear_sentence·hear_sentence_3) — 사전 담는 곳
-   (objects·add_object·enable_lang·nouns)은 남김.
- - 4 감각 학습(sense·observe_unlabeled과 도우미들)과 예전 상태 칸(q·qn·trace·보상 합·성장 곡선) — 저장·불러오기·보기도 같이.
+ - 4 감각 학습과 예전 상태 칸(q·qn·trace·보상 합·성장 곡선) — 저장·불러오기·보기도 같이.
+   (12-09 확인: sense·observe_unlabeled과 그 도우미는 사진 감각(sense → sensory_word_hypotheses, /meaning의 looks_like도 이걸 씀)에
+   딸려 있어서 아래 '사물 그림·소리'를 여쭤본 답에 따라 같이 정함. World의 _see·_img_*·_hear는 이제 부르는 곳이 없음)
  - 사물 그림·소리(vision.py·audio.py, 설정 '사진'·'소리')와 연어(어울리는 낱말 짝): 사전·번역이 아니라서 뺄지 사용자에게 여쭤봄.
  - round127 senses 시험(카메라·사진 감각) — 4와 같이.
