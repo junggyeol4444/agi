@@ -1,8 +1,7 @@
 """Round 120: lifelong memory — nothing is forgotten, recall stays fast.
 
-  1. same history → same predictions as the round 117 engine (which rescanned
-     every episode each step): forecasts, reliability, discriminators, mix,
-     plan reliability (float rounding only; mood state uses 0.01 buckets)
+  (1. same history → same predictions as the round 117 engine — that check ran in the
+     legacy light/sound world and was removed with it, 2026-12-09)
   2. every experience stays in the ledger, past the recent window
   3. recall by word / screen title / time finds old experiences
   4. a failed executed prefix lowers its plan reliability, a matched pending
@@ -15,7 +14,6 @@
 Run via run_round120.py (isolated folder, temporary memory, no network).
 """
 from collections import deque
-import copy
 import json
 import os
 import pathlib
@@ -23,7 +21,6 @@ import random
 import tempfile
 
 import baby
-import baby_old          # round 117 engine (batch rescans), for comparison
 import long_memory
 
 
@@ -31,55 +28,12 @@ def dumps(x):
     return json.dumps(x, sort_keys=True, ensure_ascii=False, default=str)
 
 
-def close(a, b, path=""):
-    if isinstance(a, dict):
-        assert set(a) == set(b), (path, set(a) ^ set(b))
-        return max([close(a[k], b[k], f"{path}/{k}") for k in a] or [0.0])
-    if isinstance(a, list):
-        assert len(a) == len(b), (path, len(a), len(b))
-        return max([close(x, y, f"{path}[{i}]") for i, (x, y) in enumerate(zip(a, b))] or [0.0])
-    if isinstance(a, float) or isinstance(b, float):
-        return abs(a - b) / max(1e-12, abs(a), abs(b))
-    assert a == b, (path, a, b)
-    return 0.0
-
-
 with tempfile.TemporaryDirectory() as td:
     td = pathlib.Path(td)
 
-    # 1) equivalence with the round 117 engine (legacy world, no objects)
-    baby_old.MEMORY_FILE = str(td / "old.json")
-    baby.MEMORY_FILE = str(td / "eq.json")
-    baby.set_setting("world", "legacy")
-    random.seed(5)
-    old = baby_old.Baby(); old.world.objects = {}
-    old.live(160)
-    new = baby.Baby(); new.world.objects = {}
-    for k in ("sensory_contexts", "reported_sensory_contexts", "mood", "last_signal", "lived", "pair_experiences"):
-        setattr(new, k, copy.deepcopy(getattr(old, k)))
-    for ep in old.episodes:
-        new._remember(ep)
-    fo, fn = old.experience_forecasts(), new.experience_forecasts()
-    for a in fo:
-        so, sn = fo[a].pop("state_support"), fn[a].pop("state_support")
-        assert abs(so - sn) <= 0.01 * max(1e-12, so), ("state support", so, sn)
-        fo[a].pop("exploration_weight"); fn[a].pop("exploration_weight")
-    assert close(fo, fn) < 1e-9
-    assert close(old.action_forecast_reliability(old.last_signal), new.action_forecast_reliability(new.last_signal)) < 1e-9
-    assert close(old.experiential_context_discriminators(), new.experiential_context_discriminators()) < 1e-9
-    assert close(old.representation_mix(), new.representation_mix()) < 1e-12
-    paths = old.imagine_action_sequences(depth=2, width=8)
-    plans = [e["experiential_plan"]["full_path"] for e in old.episodes
-             if (e.get("experiential_plan") or {}).get("outcome") in ("failed", "pending", "completed")]
-    queries = [p["steps"] for p in paths] + [p[:k] for p in plans for k in (1, 2) if len(p) >= k]
-    assert queries
-    assert max(abs(old.plan_reliability(q) - new.plan_reliability(q)) for q in queries) < 1e-12
-    print("equivalence with round 117 engine ok:", len(queries), "plan queries", flush=True)
-    new._close_long_memory()
-
+    # (1 — equivalence with the round 117 engine in the legacy light/sound world — was removed with that world 2026-12-09)
     # 2-4) computer world, long enough to pass the recent window
     baby.MEMORY_FILE = str(td / "memory.json")
-    baby.set_setting("world", "computer")
     random.seed(9)
     b = baby.Baby()
     seen = {"fail_down": 0, "pend_up": 0}

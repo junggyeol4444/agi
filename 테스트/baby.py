@@ -16,9 +16,6 @@ except Exception:
 USE_REAL_IMAGE = True
 # 실시간 소리를 인터넷에서 받을지(네 컴퓨터=True), 샘플로 검증할지(False).
 USE_REAL_SOUND = False
-# 실시간으로 계속 소리내기. 지금은 학습기간이라 꺼둠.
-# 나중에 시간 배율을 인간 속도로 맞추면 True로 켜서 사람처럼 실시간 발성.
-USE_REALTIME_SPEECH = False
 # 번역을 kaikki에서 실시간으로 받을지(네 컴퓨터=True), 샘플로 검증할지(False).
 USE_REAL_TRANSLATION = False
 
@@ -27,9 +24,7 @@ SETTINGS = {
     'real_image': USE_REAL_IMAGE,
     'real_sound': USE_REAL_SOUND,
     'real_translation': USE_REAL_TRANSLATION,
-    # 아기가 사는 세상: 'computer' = 몸 없는 컴퓨터(화면·링크·검색·사람),
-    #                  'legacy'   = 예전 빛·소리·접촉 세상
-    'world': 'computer',
+    # 아기가 사는 세상은 컴퓨터 하나(예전 빛·소리 세상은 2026-12-09에 뺌 — 아기처럼_바꾸기_목록.txt 바)
     # computer 세상의 내용: False = 시뮬레이션(사전으로 만든 페이지, 인터넷 안 씀)
     #                      True  = 진짜 인터넷(위키백과, 사용자 PC에서만)
     'internet': False,
@@ -45,17 +40,9 @@ def set_setting(key, value):
     """화면 버튼이 부르는 함수. 설정을 켜고/끄고, 관련 캐시를 비워 새로 받게 한다."""
     if key not in SETTINGS:
         return False
-    if key == 'world':
-        if isinstance(value, bool):          # 화면 버튼은 켜기/끄기로 보낸다
-            value = 'computer' if value else 'legacy'
-        if value not in ('computer', 'legacy'):
-            return False
-        SETTINGS[key] = value
-        apply_world_mode(value)
-    else:
-        SETTINGS[key] = bool(value)
+    SETTINGS[key] = bool(value)
     b = _current.get('baby')
-    if b is not None and key in ('world', 'internet', 'screen'):
+    if b is not None and key in ('internet', 'screen'):
         b._env = None              # 다음 걸음에 새 세상으로 다시 만든다
         b.last_signal = None
     if b is not None:
@@ -76,15 +63,6 @@ def long_memory_path():
 #  현실 1일 = AGI 10살치 성장.
 TICKS_PER_YEAR = 365
 
-STAGES = [
-    {"id":0,"from":0.0,"name":"신생아 · 패턴 쌓기","built":True},
-    {"id":1,"from":1.0,"name":"기분이 생김","built":True},
-    {"id":2,"from":2.0,"name":"행동을 스스로 고르기 (진짜 학습)","built":True},
-    {"id":3,"from":4.0,"name":"기억을 길게 잇기 · 지연 인과","built":True},
-    {"id":4,"from":6.0,"name":"단어를 배우고 말함 (소리-경험 연결)","built":True},
-    {"id":5,"from":8.0,"name":"두 단어를 이어 짧은 문장 (어순)","built":True},
-]
-
 # 컴퓨터 세상의 단계: 사람 아기처럼 '할 수 있게 된 것'으로, 앞 단계를 건너뛰지 않고 오른다.
 # (이정표 이름, 그 이정표를 넘으면 되는 단계 이름, 재는 것, 기준) — 처음 넘은 걸음을 이정표로 적는다.
 GROWTH_STAGES = [
@@ -100,33 +78,17 @@ GROWTH_START = "보고 듣기"
 
 
 def stage_for_learning(baby):
-    """단계를 '나이'가 아니라 '학습한 내용'으로 정한다.
+    """단계를 '나이'가 아니라 겪어서 생긴 것으로 정한다(_growth_stage).
        살수록 자동으로 오르는 게 아니라, 진짜 배워야 다음 단계로."""
-    if SETTINGS.get("world") == "computer" and hasattr(baby, "_growth_stage"):
-        return baby._growth_stage()
-    words = len(getattr(baby, "word_link", {}))
-    grammar = sum(getattr(baby, "syntax3", {}).get("ko", {}).values()) if hasattr(baby, "syntax3") else 0
-    rels = len(getattr(baby, "relations", {}))
-    isa = len(getattr(baby, "isa", {}))
-    causes = len(getattr(baby, "causes", {}))
-    # 위에서부터: 많이 배운 단계일수록 먼저 검사
-    if isa >= 3 or causes >= 2:
-        return {"id":4, "name":"추론 · 생각하기"}        # 분류·인과를 안다
-    if rels >= 2:
-        return {"id":3, "name":"호기심 · 스스로 배우기"}   # 찾아 배운 게 있다
-    if words >= 300 and grammar >= 100:
-        return {"id":2, "name":"말하기 · 단어와 문장"}     # 단어·문법을 익혔다
-    if words >= 50:
-        return {"id":1, "name":"말 트임 · 단어 익히는 중"} # 단어를 배우는 중
-    return {"id":0, "name":"유아기 · 보고 듣기"}          # 막 시작
+    return baby._growth_stage()
 
 # ── 세상 ──
 #  밝기/소리 신호 + 숨은 보상 규칙.
 #  '상황'은 (직전 신호들)이고, 상황마다 좋은 행동이 정해져 있다(아기는 모름).
 #  행동은 여러 개. 아기는 겪으며 "이 상황엔 이 행동" 을 스스로 배운다.
 LIGHT=["dark","dim","bright"]; SOUND=["quiet","soft","loud"]
-ACTIONS=["gaze","reach","still","cry"]   # 본다 / 뻗는다 / 가만히 / 운다
-LEGACY_ACTIONS=list(ACTIONS)
+import computer_world as _computer_world
+ACTIONS=list(_computer_world.ACTIONS)   # 몸이 할 수 있는 것 = 컴퓨터 세상의 몸짓
 IMAGINE_TOP=3   # 컴퓨터 세상에서 행동 하나당 떠올리는 결과 수
 PROSPECT_MASS=0.9   # 컴퓨터 세상: '해 보면 새로울까'를 볼 때 떠올리는 결과(가능성 합이 이만큼 될 때까지)
 REACH_PROB=0.8   # 컴퓨터 세상: 부탁받은 게 화면에 보이면 누르는 끌림(나머지는 평소처럼 고름)
@@ -137,26 +99,8 @@ REVISIT_GAP=200         # 못 푼 것은 이만큼 지난 뒤 다시 꺼낸다
 REVISIT_PROB=0.05       # 할 일이 없을 때 한 걸음마다 못 푼 것을 다시 꺼낼 확률
 SELF_PATIENCE=150       # 스스로 정한 목표·다시 해 보기는 이만큼 해 보고 일단 내려놓는다(잊지는 않음)
 RECENT_EPISODES=300   # 저장 파일에 같이 두는 최근 경험 수(평생 기억은 장부에 전부)
-# 관측 형식 번호. 세상이 바뀌면 번호도 바뀌어 옛 경험과 섞이지 않는다.
-OBS_SCHEMA=3
-def apply_world_mode(mode):
-    """세상 종류에 맞게 행동 목록과 관측 형식을 바꾼다(제자리 변경: 다른 곳 참조 유지)."""
-    global OBS_SCHEMA
-    if mode == 'computer':
-        try:
-            import computer_world
-        except ImportError as e:
-            print("컴퓨터 세상 파일(computer_world.py)이 없어 예전 세상으로 삽니다:", e)
-            SETTINGS['world'] = 'legacy'
-            ACTIONS[:] = LEGACY_ACTIONS
-            OBS_SCHEMA = 3
-            return
-        ACTIONS[:] = computer_world.ACTIONS
-        OBS_SCHEMA = 4
-    else:
-        ACTIONS[:] = LEGACY_ACTIONS
-        OBS_SCHEMA = 3
-apply_world_mode(SETTINGS.get('world', 'legacy'))
+# 관측 형식 번호. 세상이 바뀌면 번호도 바뀌어 옛 경험과 섞이지 않는다(3 = 예전 빛·소리 세상, 4 = 컴퓨터 세상).
+OBS_SCHEMA=4
 # 4단계: 옹알이 후보(아직 뜻 없는 소리 조각).
 BABBLE=["ba","mu","da","go","ne","pa","ti","lo","wa","ki","bo","na","se","ru","mi"]
 # 환경의 사물들: 사물(경험) -> {언어코드: 단어}.
@@ -627,15 +571,6 @@ def _sim_entries():
             got = []
         _SIM_ENTRIES_CACHE.extend(got if len(got) >= 10 else _BUILTIN_SIM_ENTRIES)
     return _SIM_ENTRIES_CACHE
-
-_SAMPLE_PAGES = {
-    "공룡":   {"summary":"공룡은 중생대에 번성한 파충류이다.", "links":["파충류","백악기","조류","멸종"]},
-    "파충류": {"summary":"파충류는 척추동물의 한 무리이다.", "links":["동물","뱀","거북","공룡"]},
-    "백악기": {"summary":"백악기는 중생대의 마지막 시기이다.", "links":["중생대","공룡","멸종"]},
-    "조류":   {"summary":"조류는 날개를 가진 동물이다.", "links":["동물","새","공룡"]},
-    "멸종":   {"summary":"멸종은 한 종이 사라지는 것이다.", "links":["동물","공룡"]},
-    "동물":   {"summary":"동물은 살아 움직이는 생물이다.", "links":["식물","생물"]},
-}
 
 
 def link_translations_into(world, eng_words, want_langs=None):
@@ -1492,25 +1427,6 @@ class Baby:
         if getattr(self, "_durable_failed", False):
             raise RuntimeError("reload durable state before retrying")
 
-    def _record_injected_signal(self, signal):
-        """Unverified external input is an experience, not a world transition."""
-        if not isinstance(signal, (tuple, list)) or not signal or not all(
-                isinstance(v, str) and v.strip() for v in signal):
-            raise ValueError("invalid injected signal")
-        actual = list(signal)
-        self.lived += 1
-        self.episodes.append({"tick": self.lived, "action": None,
-                              "executed_action": None, "before": None,
-                              "after": actual, "reward": None,
-                              "object": None, "heard_word": None, "heard_lang": None,
-                              "vision": None, "audio": None, "source": "injected",
-                              "world_before": None, "world_after": None,
-                              "prediction_before_action": None, "prediction_correct": None,
-                              "vision_source": None, "audio_source": None, "word_source": None})
-        self._remember(self.episodes[-1])
-        return {"t": self.lived, "seen": actual.copy(), "guess": None,
-                "status": "observed", "action": None, "reward": None,
-                "mood": round(self.mood, 3), "feeling": self.last_feeling}
 
     # ───────────── 평생 기억 ─────────────
     def _ltm(self):
@@ -1571,9 +1487,7 @@ class Baby:
 
     # ───────────── 컴퓨터 세상 (몸 없는 컴퓨터로 사는 것) ─────────────
     def _active_world(self):
-        """지금 사는 세상. legacy면 예전 World, computer면 ComputerWorld."""
-        if SETTINGS.get('world') != 'computer':
-            return self.world
+        """지금 사는 세상(ComputerWorld — 집(시뮬)·진짜 인터넷·진짜 화면)."""
         want = "screen" if SETTINGS.get('screen') else ("internet" if SETTINGS.get('internet') else "simulation")
         env = getattr(self, "_env", None)
         if env is None or getattr(env.source, "kind", None) != want:
@@ -2586,7 +2500,7 @@ class Baby:
             if (self.current_goal or {}).get("word") and self.current_goal["word"] != word:
                 self._finish_goal(False, "새 부탁으로 바뀜")
             self.current_goal = {"word": word, "since": self.lived, "from": source}
-            env = self._active_world() if SETTINGS.get('world') == 'computer' else None
+            env = self._active_world()
             if env is not None and hasattr(env.person, "say"):
                 env.person.say({"type": "request", "word": word, "text": f"{word} 찾아줘"})
             if env is not None and hasattr(env.person, "waiting_for"):
@@ -3887,7 +3801,7 @@ class Baby:
             if len(react) == len(words):
                 return {"say": "…", "source": "반응으로 알아들음",
                         "mind": ("좋다는 말로 들음" if tone else "아니라는 말로 들음")}
-        env = self._active_world() if SETTINGS.get('world') == 'computer' else None
+        env = self._active_world()
         with self.lock:
             self._in_chat = True                       # 이 말에 바로 하는 대답은 채팅 칸에 이미 보임
             try:
@@ -3897,32 +3811,28 @@ class Baby:
             self.save()
         return got
 
-    def live_one(self, injected=None):
+    def live_one(self):
         self._require_valid_learning_state()
-        if injected is not None:
-            return self._record_injected_signal(injected)
         # Discard only the obsolete transition context, not the saved memories.
         last_sim = next((e for e in reversed(self.episodes) if e.get("source") == "simulated_environment"), None)
         if last_sim is not None and last_sim.get("observation_schema") != OBS_SCHEMA:
             self.last_signal = None
         mood_before = self.mood
         w = self._active_world()
-        computer = w is not self.world
         goal_steps = None
         goal_cont = False
-        if computer:
-            # 오래 깨어 있었으면 잔다: 그동안 겪은 것을 다시 돌려 봐서 굳히고 정리한다
-            self._maybe_sleep(self.lived)
-            # 할 일이 없으면 못 푼 것을 다시 꺼내거나, 자꾸 마주친 모르는 것을 스스로 목표로 정한다
-            self._pick_problem()
-            # 주의: 보이는 것 중 가장 궁금한 단어. 부탁받은 게 있으면 그걸 계속 마음에 둔다.
-            self._computer_focus(w)
+        # 오래 깨어 있었으면 잔다: 그동안 겪은 것을 다시 돌려 봐서 굳히고 정리한다
+        self._maybe_sleep(self.lived)
+        # 할 일이 없으면 못 푼 것을 다시 꺼내거나, 자꾸 마주친 모르는 것을 스스로 목표로 정한다
+        self._pick_problem()
+        # 주의: 보이는 것 중 가장 궁금한 단어. 부탁받은 게 있으면 그걸 계속 마음에 둔다.
+        self._computer_focus(w)
         # Nothing is learned between here and world.step: reuse identical
         # derived evidence instead of recomputing it for every imagined branch.
         self._frozen_choice = {}
         try:
             action, planned_steps, plan_origin = self.select_experiential_plan()
-            if computer and not (getattr(self, "current_goal", None) or {}).get("word"):
+            if not (getattr(self, "current_goal", None) or {}).get("word"):
                 action, planned_steps, plan_origin = self._imitate(w, action, planned_steps, plan_origin)
             sg = getattr(self, "current_goal", None) or {}
             avoid_ = ()
@@ -3930,33 +3840,33 @@ class Baby:
             rt = getattr(self, "_retest", None)
             bn = getattr(self, "_body_next", None)
             stepping = False
-            if computer and bn:
+            if bn:
                 stepping = True                          # 들은 말에 몸 동작으로 반응하는 중
                 self._body_next = None
                 w.focus = self._referent(w, bn["word"], bn.get("heard"))
                 action, planned_steps, plan_origin = bn["action"], [], "unplanned"
-            elif computer and sg.get("word") and (run_ := self._chunk_next(w, sg)):
+            elif sg.get("word") and (run_ := self._chunk_next(w, sg)):
                 # 몸에 밴 동작이 이어지는 중: 다음 동작이 생각 없이 나온다
                 action, planned_steps, plan_origin = run_, [], "unplanned"
-            elif computer and why_next and sg.get("from") not in self.PERSON_SOURCES:
+            elif why_next and sg.get("from") not in self.PERSON_SOURCES:
                 # 놀란 것: 사람에게 까닭을 묻는다(까닭을 묻는 말투를 배웠을 때)
                 w.focus = why_next["word"]
                 self._why_asking, self._why_next = why_next, None
                 action, planned_steps, plan_origin = "ask", [], "unplanned"
-            elif (computer and rt and rt.get("armed") and w.screen.title == rt["where"]
+            elif (rt and rt.get("armed") and w.screen.title == rt["where"]
                   and sg.get("from") not in self.PERSON_SOURCES):
                 # 놀란 자리 그대로다: 그때 한 걸 다시 해 본다(또 그럴까?)
                 if rt.get("focus"):
                     w.focus = rt["focus"]
                 action, planned_steps, plan_origin = rt["redo"], [], "unplanned"
-            elif (computer and sg.get("word") and plan_origin == "continued" and planned_steps
+            elif (sg.get("word") and plan_origin == "continued" and planned_steps
                   and self.episodes and (self.episodes[-1].get("experiential_plan") or {}).get("goal") == sg["word"]
                   and not (self._no_progress(planned_steps[0]) and self._sees_what_it_seeks(w))):
                 # 이 일을 하려고 세운 계획이 지금까지 내다본 대로 가는 중: 새로 세우지 않고 그대로 이어 간다. 끝까지 해 봐야
                 # 그 계획이 맞았는지 알고, 안 맞았으면 그렇게 기억돼 다음엔 덜 고른다. (전에는 걸음마다 계획을 새로 세워서,
                 # 첫걸음만 해 보고 마는 계획 — 대답 화면에서 '실행' 뒤 '뒤로' — 을 600걸음 가까이 되풀이했다)
                 goal_cont = True
-            elif computer and sg.get("word"):
+            elif sg.get("word"):
                 # 이번에 실행해 봤는데 안 된 파일을 열어 놓았으면 또 실행하는 계획은 세우지 않는다
                 goal_steps = self._goal_plan(tuple(avoid_) + (("run",) if self._at_no_run_file(w) else ()))
                 if (goal_steps and not goal_steps[0].get("chunk")
@@ -3982,7 +3892,7 @@ class Baby:
                     action, planned_steps, plan_origin = nav, [], "unplanned"
                 # (막힐 때 정해 둔 차례 — 도와 달라고 되묻기·늘 하던 길로 다시·가끔 다른 길·덜 해 본 방법 먼저 — 는
                 # 2026-12-08에 뺌. 막히면 그때 겪은 대로 고른 행동을 한다)
-            if computer and sg.get("word") and not stepping:
+            if sg.get("word") and not stepping:
                 self._chunk_start(sg, action, avoid_)
             forecast = self.experience_forecasts()[action]
         finally:
@@ -3990,18 +3900,17 @@ class Baby:
         guess = tuple(forecast["prediction"]) if forecast["prediction"] is not None else None
         prev=self.last_signal
         years=self.lived/TICKS_PER_YEAR
-        world_before = w.action_state() if injected is None else None
+        world_before = w.action_state()
         effect_prediction = self.action_effect_prediction(action, world_before)
-        if computer:
-            self._where_before = (getattr(w.screen, "title", None), w.focus)
-            self._source_before = getattr(w.screen, "source", None)
-            self._node_before = self._node_of(w.screen)
-            self._names_before = [n for n in (w.screen.resolve(t) for t in w.screen.visible()) if n]
-            # 누른 것: 마음에 둔 것이 화면에 있으면 그것, 없으면 맨 앞 것(누르기가 그렇게 고른다) — 지도에 '이걸 누르니 저리
-            # 갔다'를 적을 때 쓴다(도착한 화면 제목만 보고 짐작하면 '귀국'·'귀국.txt'처럼 이름이 겹칠 때 엉뚱한 걸 적는다)
-            self._pressed_before = (w.focus if w.focus in self._names_before
-                                    else (self._names_before[0] if self._names_before else None))
-        if computer and action == "ask":
+        self._where_before = (getattr(w.screen, "title", None), w.focus)
+        self._source_before = getattr(w.screen, "source", None)
+        self._node_before = self._node_of(w.screen)
+        self._names_before = [n for n in (w.screen.resolve(t) for t in w.screen.visible()) if n]
+        # 누른 것: 마음에 둔 것이 화면에 있으면 그것, 없으면 맨 앞 것(누르기가 그렇게 고른다) — 지도에 '이걸 누르니 저리
+        # 갔다'를 적을 때 쓴다(도착한 화면 제목만 보고 짐작하면 '귀국'·'귀국.txt'처럼 이름이 겹칠 때 엉뚱한 걸 적는다)
+        self._pressed_before = (w.focus if w.focus in self._names_before
+                                else (self._names_before[0] if self._names_before else None))
+        if action == "ask":
             # 말하기(글자 치기): 무엇을 칠지는 스스로 말할 때 겪은 결과로 고른다(들어 본 묻는 말투에 넣기·낱말 따라 하기·
             # 읽은 것) — 사람이 알아듣고 대답해 주면 통한 것(2026-12-08 사용자: '말로 묻기'를 '글자 치기'로)
             why = getattr(self, "_why_asking", None)
@@ -4012,14 +3921,14 @@ class Baby:
                 w.ask_text, self._said_self = self._speak_self(w.focus)
         actual,reward,heard_word,heard_lang=w.step(action, prev, years)
         actual = tuple(actual)
-        demo_ = getattr(w, "last_demo", None) if computer else None
+        demo_ = getattr(w, "last_demo", None)
         if demo_:
             # 사람이 직접 해 보이는 걸음: 내 손 대신 사람 손으로 화면이 움직였다 — 그 동작으로 화면이 어떻게 바뀌는지를 본다.
             # 내가 세운 계획은 해 보지 못했으니 맞았는지 틀렸는지로 치지 않는다.
             action = demo_["as"]
             planned_steps, plan_origin, goal_steps, goal_cont = [], "unplanned", None, False
 
-        world_after = w.action_state() if injected is None else None
+        world_after = w.action_state()
 
         self._learn_action_effect(action, world_before, world_after)
 
@@ -4047,7 +3956,7 @@ class Baby:
         first=(k is not None and actual not in self.memory[k])
         if k is not None: self.memory[k][actual]+=1
         self.hist.append(actual)
-        if computer and injected is None and not demo_:
+        if not demo_:
             self._notice_surprise(w, action, forecast, agreement, actual, k)
             if agreement is not None:
                 where = (getattr(self, "_where_before", None) or (None, None))[0]
@@ -4063,49 +3972,11 @@ class Baby:
         self.mood=0.8*self.mood+0.2*feeling
         self.mood_sum+=self.mood
 
-        # 2+3단계 학습: 방금 (상황,행동)을 흔적에 남기고,
-        # 보상이 오면 최근 행동들에 시간차로 공을 나눈다(가까운 과거일수록 크게).
-        if prev is not None:
-            self.trace.append((prev, action))
-        if w.legacy_reward_enabled and prev is not None:
-            self.reward_sum+=reward; self.reward_n+=1
-            self.recent_reward.append(reward)
-        if w.legacy_reward_enabled and reward>0 and self.trace:
-            for i,(s,a) in enumerate(reversed(self.trace)):
-                credit=reward*(0.6**i)          # i=0 방금행동, 멀수록 감쇠
-                # 안전: 상태 dict에 행동 키가 없어도 터지지 않게(항상 모든 행동 보장)
-                if a not in self.qn[s]: self.qn[s][a]=0
-                if a not in self.q[s]:  self.q[s][a]=0.0
-                self.qn[s][a]+=1; n=self.qn[s][a]
-                self.q[s][a]=self.q[s][a]+(credit-self.q[s][a])/n
-        if w.legacy_reward_enabled and prev is not None:
-            self._bin_sum += reward
-            self._bin_n += 1
-            if self._bin_n >= self._bin_size:
-                yrs = round(self.lived / TICKS_PER_YEAR, 2)
-                self.growth_curve.append([yrs, round(self._bin_sum / self._bin_n * 100, 1)])
-                if len(self.growth_curve) > 300:
-                    self.growth_curve = self.growth_curve[-300:]
-                self._bin_sum = 0.0
-                self._bin_n = 0
+        # (예전 빛·소리 세상의 숨은 보상으로 배우던 것 — 흔적·보상 나누기·성장 곡선 — 은 2026-12-09에 뺌)
 
         # Learn associations only from available sensory evidence, never catalogue IDs.
         # Learn from the observed simulator signal, excluding cached media features.
         self._learn_sensory_context(set(actual) - set(features))
-        if features and heard_word is not None and heard_lang is not None:
-            # Same reference and speech pairing is one piece of evidence, not
-            # independent encounters. Unknown adapter sources retain legacy behavior.
-            key = json.dumps([features, media_sources, heard_lang, heard_word], ensure_ascii=False)
-            fresh = not reference_media or key not in self.media_reference_keys
-            if reference_media:
-                self.media_reference_keys[key] = True
-            if fresh:
-                self.sensory_word_experiences.append({"features": list(features),
-                "word": heard_word, "lang": heard_lang, "tick": self.lived + 1,
-                "vision_source": w.last_vision_source,
-                "audio_source": w.last_audio_source})
-        self.words_known=self._count_known()  # legacy knowledge, not new sensory hypotheses
-        # Legacy role-tagged sentence generator is not a sensory observation.
         full_path = planned_steps
         if plan_origin == "continued" and self.episodes:
             full_path = self.episodes[-1].get("experiential_plan", {}).get("full_path", planned_steps)
@@ -4136,7 +4007,7 @@ class Baby:
                     set(planned_steps[0]["after"]) == set(actual) else []},
             "before":list(prev) if prev is not None else None,
             "after":list(actual),
-            "reward":float(reward) if w.legacy_reward_enabled else None,
+            "reward":None,
             "developmental_forecast": {k: forecast[k] for k in ("support", "state_support", "exploration_weight", "prediction", "reliability")},
             "action_representation_match": agreement,
             "action_forecast_evidence": forecast["alternatives"],
@@ -4147,29 +4018,27 @@ class Baby:
             "reference_media": reference_media,
             "heard_word":heard_word,
             "heard_lang":heard_lang,
-            "vision":list(w.last_vision) if injected is None and w.last_vision else None,
-            "audio":list(w.last_audio) if injected is None and w.last_audio else None,
-            "source":"simulated_environment" if injected is None else "injected",
-            "executed_action": action if injected is None else None,
+            "vision":list(w.last_vision) if w.last_vision else None,
+            "audio":list(w.last_audio) if w.last_audio else None,
+            "source":"simulated_environment",
+            "executed_action": action,
             "world_before": world_before, "world_after": world_after,
             "action_effect_prediction": effect_prediction,
             "action_effect_correct": {f: p["prediction"] == str(world_after[f]) for f,p in effect_prediction.items() if p["prediction"] is not None},
-            "prediction_before_action": list(guess) if guess is not None and injected is None else None,
-            "prediction_correct": set(guess) == set(actual) if guess is not None and injected is None else None,
-            "vision_source":w.last_vision_source if injected is None and w.last_vision else None,
-            "audio_source":w.last_audio_source if injected is None and w.last_audio else None,
-            "word_source":"simulated_environment_speech" if injected is None and heard_word else None,
+            "prediction_before_action": list(guess) if guess is not None else None,
+            "prediction_correct": set(guess) == set(actual) if guess is not None else None,
+            "vision_source":w.last_vision_source if w.last_vision else None,
+            "audio_source":w.last_audio_source if w.last_audio else None,
+            "word_source":"simulated_environment_speech" if heard_word else None,
         })
-        if computer:
-            self.episodes[-1]["environment"] = "computer:" + getattr(w.source, "kind", "?")
-            self.episodes[-1]["focus"] = w.focus
-            self.episodes[-1]["screen_title"] = w.screen.title
-            if goal_steps or goal_cont:
-                self.episodes[-1]["experiential_plan"]["goal"] = self.current_goal.get("word")
+        self.episodes[-1]["environment"] = "computer:" + getattr(w.source, "kind", "?")
+        self.episodes[-1]["focus"] = w.focus
+        self.episodes[-1]["screen_title"] = w.screen.title
+        if goal_steps or goal_cont:
+            self.episodes[-1]["experiential_plan"]["goal"] = self.current_goal.get("word")
         self._remember(self.episodes[-1])
         self.last_signal=actual; self.last_action=action; self.lived+=1
-        if computer:
-            self._after_computer_step(w, action)
+        self._after_computer_step(w, action)
         if status=="hit": self.last_feeling="안정"
         elif first: self.last_feeling="호기심"
         elif status=="miss": self.last_feeling="어긋남"
@@ -4177,7 +4046,7 @@ class Baby:
 
         return {"t":self.lived,"seen":list(actual),
                 "guess":list(guess) if guess else None,"status":status,
-                "action":action,"reward":reward if w.legacy_reward_enabled else None,
+                "action":action,"reward":None,
                 "mood":round(self.mood,3),"feeling":self.last_feeling}
 
     def say(self, obj, lang="ko"):
@@ -4768,45 +4637,6 @@ class Baby:
                    and set(row["features"]) == set(signal)}
         return next(iter(matches)) if len(matches) == 1 else None
 
-    def hear_and_react(self, word):
-        self.lock.acquire()
-        try:
-            return self._hear_and_react(word)
-        finally:
-            self.lock.release()
-    def _hear_and_react(self, word):
-        """사람이 단어를 주면 그 단어가 가리키는 사물을 떠올린다.
-           지시어(그거/it/それ 등)면 최근 기억(working memory)에서 떠올린다.
-           사물을 떠올리면 그 사물을 단기 기억에 쌓는다(맥락)."""
-        if not hasattr(self, "working_memory"):
-            from collections import deque
-            self.working_memory = deque(maxlen=5)   # 최근 나온 사물들(맥락)
-        # 지시어 목록(다국어). 받침 붙은 형태(그것을/그걸)도 처리.
-        DEICTIC = ("그거","그것","이거","이것","저거","저것","그걸","이걸",
-                   "it","that","this","これ","それ","あれ")
-        w = word.strip()
-        base = w
-        for josa in ("을","를","이","가","은","는","과","와"):
-            if base.endswith(josa) and len(base) > 1:
-                base = base[:-1]; break
-        if base in DEICTIC or w in DEICTIC:
-            # 지시어 → 가장 최근 사물을 떠올린다
-            if self.working_memory:
-                recalled = self.working_memory[-1]
-                return recalled, -1, "deictic"   # n=-1: 기억에서 떠올림 표시
-            return None, 0, None
-        # 일반 단어 → 평소대로 사물 떠올리기
-        best=None; bestn=0; best_lang=None
-        for obj, langs in self.word_link.items():
-            for lang, words in langs.items():
-                n=words.get(word,0)
-                if n>bestn: bestn=n; best=obj; best_lang=lang
-        if best is not None:
-            self.working_memory.append(best)   # 맥락에 쌓기
-        else:
-            # 모른다! 호기심 — "이게 뭐지?" 하고 궁금한 것 목록에 담아둔다.
-            self._wonder(word)
-        return best, bestn, best_lang
 
     def _wonder(self, thing):
         """모르는 것을 만나면 궁금해한다. 궁금한 것 목록에 담고 횟수를 센다.
@@ -4825,770 +4655,9 @@ class Baby:
     def chat(self, text):
         """대화: 아는 건 아기가 배운 걸로 답하고, 모르는 건 인터넷을 검색해서
            알려준다. LLM처럼 통째로 아는 척이 아니라 — 알거나/찾아보거나(사람처럼).
-           반환: {say, source, mind}."""
-        if SETTINGS.get('world') == 'computer':
-            got = self._computer_chat(text)
-            if got is not None:
-                return got
-        with self.lock:
-            r = self._respond(text)
-        mind = r.get("mind", "")
-        say = r.get("say", "…")
-        # 아는 것으로 답했으면 그대로
-        if "모르는 것" not in mind:
-            return {"say": say, "source": "배운 것", "mind": mind}
-        # 모르는 것 → 인터넷 검색해서 알려준다(사람이 모르면 찾아보듯)
-        w = (text or "").strip()
-        w = w.split()[-1] if " " in w else w
-        if not (SETTINGS.get('real_search') or SETTINGS.get('real_translation')
-                or SETTINGS.get('real_image')):
-            return {"say": say + " (검색이 꺼져 있어 못 찾아봤어 — ⚙설정에서 검색을 켜줘)",
-                    "source": "모름(검색 꺼짐)", "mind": mind}
-        try:
-            with self.lock:
-                info = self._search_and_learn(w)
-            summ = ((info or {}).get("summary") or "").strip()
-            src = (info or {}).get("source") or "인터넷"
-            err = (info or {}).get("error")
-            if summ:
-                return {"say": f"나도 잘 몰랐는데 찾아봤어. {summ[:400]}",
-                        "source": src, "mind": "모르는 것 → 검색해서 알려줌"}
-            elif err:
-                return {"say": f"'{w}' 찾아보려는데 잘 안 됐어. ({err[:80]})",
-                        "source": src, "mind": "검색 시도했지만 실패"}
-            else:
-                return {"say": f"'{w}' 찾아봤는데 확실한 내용을 못 가져왔어.",
-                        "source": src, "mind": "검색했지만 내용 없음"}
-        except Exception as e:
-            return {"say": f"찾아보다 문제가 생겼어: {type(e).__name__}",
-                    "source": "오류", "mind": str(e)[:80]}
+           반환: {say, source, mind}. (예전 세상의 정해 둔 대화 갈래는 2026-12-09에 뺌)"""
+        return self._computer_chat(text)
 
-    def _respond(self, word):
-        """진짜 대화: 한 마디를 받아 응답한다.
-           유창한 가짜가 아니라 '어눌해도 진짜' — 아는 것만 말하고, 모르면
-           되묻고, 모순되면 의심하고, 맥락을 잇는다.
-           반환: {말, 속마음(왜 그렇게 답했나)}."""
-        w = (word or "").strip()
-        if not w:
-            return {"say": "...", "mind": "들은 게 없음"}
-        # (35·45) 문장으로 말하면: 거기서 배우고, 어긋나면 되묻는다
-        if " " in w:
-            _st = self._learn_from_statement(w)
-            if _st: return _st
-        obj, strength, lang = self.hear_and_react(w)
-        # (43) 상대가 말한 것 기억
-        if not isinstance(getattr(self,"partner_said",None), dict): self.partner_said={}
-        self.partner_said[w]=self.partner_said.get(w,0)+1
-        _again = self.partner_said[w]>=3
-        # (18) 대화 주제 기억 — 아까 얘기와 이어주기
-        if not isinstance(getattr(self,"talk_topics",None), list): self.talk_topics=[]
-        _extra_parts=[]
-        if obj is not None:
-            _isa=getattr(self,"isa",{})
-            for _prev in reversed(self.talk_topics[-5:]):
-                if _prev!=obj and _isa.get(_prev) and _isa.get(_prev)==_isa.get(obj):
-                    _extra_parts.append(f"아까 {_prev} 얘기했지 — {obj}도 {self._j(_isa[obj],'이야','야')}.")
-                    break
-            self.talk_topics.append(obj)
-            if len(self.talk_topics)>20: del self.talk_topics[:len(self.talk_topics)-20]
-            # (34) 비유로 아는 것이면 곁들임
-            _m=getattr(self,"metaphors",{}) or {}
-            if obj in _m:
-                _extra_parts.append(f"사람들은 {self._j(obj,'을','를')} {_m[obj].get('처럼')}처럼 말하기도 해.")
-            # (44) 감정이라고 '배운' 것이면 공감 — 내 기분 경험으로
-            try:
-                _cc=self.concept_of(obj)
-                if _cc.get("종류") and ("감정" in str(_cc.get("종류"))):
-                    _extra_parts.append("그건 감정이구나. 나도 기분이 좋을 때랑 별로일 때가 있어.")
-            except Exception: pass
-            # (47) 겪은 기분에서 나온 좋아/싫어
-            _fl=self.my_feeling(obj)
-            if _fl=="좋아": _extra_parts.append(f"나는 {obj} 좋아 — 겪을 때 기분이 좋았거든.")
-            elif _fl=="별로": _extra_parts.append(f"나는 {obj}는 좀 별로야.")
-            # (37) 형제 개념에서 옮겨온 추측 — 확신 강도까지 붙여 말한다
-            _tg=self.transfer_guess(obj)
-            if _tg:
-                _g0=_tg[0]
-                _extra_parts.append(f"({_g0['확신']}: {_g0['추측']} — {_g0['근거']})")
-        if _again: _extra_parts.append("이거 자주 물어보네!")
-        _extra=(" "+" ".join(_extra_parts)) if _extra_parts else ""
-
-        # 1) 모르는 것 → 솔직히 모른다 하고 되묻는다 (지어내지 않음)
-        if obj is None:
-            self._wonder(w)
-            return {"say": f"'{w}'? 그게 뭐야?",
-                    "mind": "모르는 것 — 지어내지 않고 되물음"}
-
-        # 2) 아는 것 → 아는 걸 보탠다 (추론/분류 활용)
-        key = obj
-        # 분류를 알면: "아, X? 그건 ~이야"
-        thoughts = self.say_thought(key, lang="ko") if hasattr(self, "say_thought") else []
-        # 모순(의심) 중이면 솔직히 헷갈린다고
-        doubting = key in getattr(self, "doubts", {})
-        # 인과를 알면 곁들임
-        why = self.why(key) if hasattr(self, "why") else []
-
-        ko_name = self.world.objects.get(key, {}).get("ko", key)
-        if doubting:
-            conf = " 아니면 ".join(self.doubts[key])
-            return {"say": f"음… {ko_name}? 그게 {conf} 중 뭔지 헷갈려.",
-                    "mind": "모순을 알아챔 — 확신 안 하고 의심"}
-        if thoughts:
-            t = thoughts[0]["sentence"]
-            return {"say": f"아, {ko_name}? {t}.{_extra}",
-                    "mind": f"아는 것 + 추론을 보탬 ({thoughts[0]['because']})"}
-        if why:
-            return {"say": f"{ko_name}? 그건 {why[0]['because']} {why[0]['how']} 그래.{_extra}",
-                    "mind": "아는 인과를 보탬"}
-        # 분류·인과는 모르지만 사물은 앎 → 솔직히 거기까지만
-        return {"say": f"응, {ko_name} 알아.{_extra}",
-                "mind": "사물은 알지만 더는 모름 — 아는 만큼만 말함"}
-
-    def concept_of(self, obj):
-        """한 사물에 흩어진 갈래를 하나의 '개념 덩어리'로 묶는다.
-           이름·보임·들림·속성·하는일(연어)·종류(분류)·관련을 한꺼번에."""
-        c = {"개념": obj, "이름": {}, "보임": None, "들림": None,
-             "속성": None, "하는일": [], "종류": None, "관련": []}
-        # 1) 여러 언어 이름
-        langs = self.world.objects.get(obj, {})
-        c["이름"] = dict(langs) if isinstance(langs, dict) else {}
-        # 2) 보이는 모습(시각특징)
-        _v2 = self.world.vision_cache.get(obj) if hasattr(self.world,"vision_cache") else None
-        if _v2 and _v2 != "_pending":
-            c["보임"] = _v2
-        # 3) 들리는 소리(청각특징)
-        if hasattr(self.world, "audio_cache") and obj in self.world.audio_cache:
-            c["들림"] = self.world.audio_cache[obj]
-        # 4) 속성(의미범주)
-        if hasattr(self.world, "obj_attr"):
-            # (6) 속성도 '겪어서' — 여러 번 함께 겪은 속성만 확실히 안다 (사전 주입 아님)
-            _mine = getattr(self, "obj_attr", {}).get(obj)
-            if _mine:
-                _ba = max(_mine.items(), key=lambda x: x[1])
-                c["속성"] = _ba[0] if _ba[1] >= 2 else None
-        # 5) 하는 일 — 이 사물이 목적어로 어울리는 동사들(물→마시다)
-        for lang, colloc in getattr(self.world, "colloc_by_lang", {}).items():
-            for verb, objs in colloc.items():
-                if obj in objs and verb not in c["하는일"]:
-                    c["하는일"].append(verb)
-        # 6) 종류(분류, isa)
-        c["종류"] = getattr(self, "isa", {}).get(obj)
-        # 7) 관련된 것들(크롤링 연결)
-        c["관련"] = getattr(self, "relations", {}).get(obj, [])
-        # 8) (33) 추상/구체 — 규칙 딱지가 아니라 아이가 '겪은 사실'에서 스스로 안다:
-        #    · 볼 때마다 모습이 일정하면(사과) → 실체가 있다 = 구체
-        #    · 볼 때마다 제각각이거나, 본 적이 없는데 말·글에서만 나오면(사랑) → 추상
-        c["다른나라말"] = self.my_translations(obj)
-        _g = (getattr(self, "grounding", {}) or {}).get(obj, {})
-        _sights = (getattr(self.world, "sightings", {}) or {}).get(obj, [])
-        if not _sights:
-            # 재시작하면 world는 비니, 겪음 장부에 남긴 모습들로 판단(영구 기억)
-            _sights = [tuple(str(x).split("~")) for x in (_g.get("모습들") or [])]
-        c["모습들"] = len(_sights)
-        c["감각경험"] = _g or None
-        _steady = None
-        if len(_sights) >= 2:
-            _ps=[]
-            for _i in range(len(_sights)):
-                for _j in range(_i+1, len(_sights)):
-                    _sa,_sb=set(_sights[_i]),set(_sights[_j])
-                    _ps.append(len(_sa&_sb)/max(1,len(_sa|_sb)))
-            _avg=sum(_ps)/len(_ps)
-            _steady = _avg >= 0.5
-        _seen = _g.get("본적", 0); _textonly = _g.get("글자로만", 0)
-        if _steady is True:
-            c["추상"] = False; c["모습"] = "볼 때마다 비슷 — 실체 있음"
-        elif _steady is False:
-            c["추상"] = True;  c["모습"] = "볼 때마다 제각각 — 잡히는 모습 없음"
-        elif _seen == 0 and (_textonly > 0 or c["종류"] or c["관련"]):
-            c["추상"] = True;  c["모습"] = "본 적 없음 — 말·글로만 만남"
-        elif _seen > 0:
-            c["추상"] = False; c["모습"] = "본 적 있음"
-        else:
-            c["추상"] = None;  c["모습"] = "아직 모름"
-        return c
-
-
-    def understand(self, obj):
-        """개념을 '안다'고 말할 수 있는지 — 갈래가 몇 개나 묶였나.
-           단어만 알면 얕고, 여러 갈래가 묶일수록 깊이 이해한 것."""
-        c = self.concept_of(obj)
-        depth = 0
-        if len(c["이름"]) >= 1: depth += 1     # 이름을 안다
-        if c["보임"]: depth += 1               # 어떻게 생겼는지
-        if c["들림"]: depth += 1               # 어떤 소리인지
-        if c["속성"]: depth += 1               # 어떤 종류의 것인지
-        if c["하는일"]: depth += 1             # 무엇과 함께 쓰는지
-        if c["종류"]: depth += 1               # 무엇의 한 종류인지
-        if c["관련"]: depth += 1               # 무엇과 관련되는지
-        levels = ["전혀 모름","글자만","조금","어느정도","꽤","깊이","아주 깊이","완전히"]
-        return {"obj": obj, "이해깊이": depth, "수준": levels[min(depth, 7)],
-                "묶인 갈래": [k for k in ["이름","보임","들림","속성","하는일","종류","관련"]
-                            if c.get(k)]}
-
-    def set_own_goals(self, top=3):
-        """스스로 목표 정하기 (능동적 호기심). 누가 안 던져줘도, 자기 지식
-           상태를 보고 '더 팔 곳'을 스스로 고른다.
-           ※ 진짜 의지가 아니라, 아는 것과 모르는 것의 틈을 찾는 규칙.
-           목표에는 '종류'(무엇을 하려는가)가 붙고, 한 번 세운 목표는 기억해
-           두어 이미 이룬 것은 새 목표에서 뺀다(같은 자리 맴돌지 않게)."""
-        rel = getattr(self, "relations", {})
-        isa = getattr(self, "isa", {})
-        explored = getattr(self, "explored", set())
-        if not hasattr(self, "goal_log"):
-            self.goal_log = {}   # {대상: {"종류","이룸"}} — 세운 목표를 기억
-        scores = {}   # {대상: (점수, 이유, 종류)}
-        # 규칙 1: 여러 곳에서 연결됐는데 아직 안 판 것(관심이 모이는 곳)
-        mention = {}
-        for src, links in rel.items():
-            for w in links:
-                mention[w] = mention.get(w, 0) + 1
-        for w, cnt in mention.items():
-            if w not in explored and cnt >= 2:
-                scores[w] = (cnt * 2, f"여러 곳({cnt})에서 나오는데 안 알아봄", "알아내기")
-        # 규칙 2: 분류는 아는데 그 위를 모르는 것(사슬이 끊긴 곳)
-        for w, up in isa.items():
-            if up not in isa and up not in explored:
-                prev = scores.get(up, (0, "", "알아내기"))
-                scores[up] = (prev[0] + 3, "분류는 아는데 그 위를 모름", "알아내기")
-        # 규칙 3: 자주 마주친 궁금한 것
-        for w, cnt in getattr(self, "curiosity", {}).items():
-            if w not in explored:
-                prev = scores.get(w, (0, "", "알아내기"))
-                scores[w] = (prev[0] + cnt, prev[1] or "자주 마주침", prev[2])
-        # 규칙 4: 모순이 걸린 것 — '확인하기' 목표(먼저 풀어야 믿음이 안 흔들림)
-        for w, cand in (getattr(self, "doubts", {}) or {}).items():
-            n_cand = len(cand) if hasattr(cand, "__len__") else 1
-            prev = scores.get(w, (0, "", ""))
-            scores[w] = (prev[0] + 4 + n_cand, "모순이 걸려 어느 쪽이 맞는지 확인 필요", "확인하기")
-        # 이미 이룬(충분히 판) 목표는 뺀다 — 같은 자리 맴돌지 않게
-        for w in list(scores.keys()):
-            if self.goal_log.get(w, {}).get("이룸"):
-                del scores[w]
-        goals = sorted(scores.items(), key=lambda x: -x[1][0])[:top]
-        out = []
-        for w, (sc, why, kind) in goals:
-            self._wonder(w)   # 스스로 궁금증에 올린다
-            self.goal_log[w] = {"종류": kind, "이룸": False}   # 세운 목표를 기억
-            # 이미 어느 정도 알게 됐으면 그 목표는 '이룸'으로 표시(다음엔 안 고름)
-            try:
-                if self.understand(w).get("이해깊이", 0) >= 4:
-                    self.goal_log[w]["이룸"] = True
-            except Exception:
-                pass
-            out.append({"goal": w, "why": why, "kind": kind, "score": sc})
-        return out
-
-    def pursue_goals(self, depth=2):
-        self.lock.acquire()
-        try:
-            return self._pursue_goals(depth=depth)
-        finally:
-            self.lock.release()
-    def _pursue_goals(self, depth=2):
-        """스스로 목표를 정하고 직접 파고든다(능동 학습 한 바퀴)."""
-        goals = self.set_own_goals()
-        if not goals:
-            return {"goals": [], "learned": []}
-        learned = self.explore_curiosity(max_items=3, depth=depth)
-        return {"goals": goals,
-                "learned": [(t, info.get("summary")) for t, info in learned]}
-
-    def explore_curiosity(self, max_items=3, depth=1):
-        self.lock.acquire()
-        try:
-            return self._explore_curiosity(max_items=max_items, depth=depth)
-        finally:
-            self.lock.release()
-    def _explore_curiosity(self, max_items=3, depth=1):
-        """호기심: 궁금한 것을 스스로 크롤링해서 배우고, 거기 연결된 것들을
-           또 궁금해하며 꼬리에 꼬리를 물고 뻗어나간다(depth만큼).
-           ※ 진짜 크롤링은 네 컴퓨터에서(인터넷). AI 작업환경은 위키백과 막힘.
-           반환: 배운 것들 [(궁금했던것, 정보), ...]."""
-        if not hasattr(self, "curiosity") or not self.curiosity:
-            return []
-        if not hasattr(self, "explored"):
-            self.explored = set()    # 이미 찾아본 것(무한 반복 방지)
-        learned = []
-        last_error = None
-        frontier = [t for t, _ in self.what_im_curious(max_items)]
-        for d in range(max(1, depth)):
-            next_frontier = []
-            for thing in frontier:
-                if thing in self.explored:
-                    continue
-                info = self._search_and_learn(thing)
-                if info and info.get("error"):
-                    last_error = info["error"]      # 왜 안 됐는지 기억
-                if info and (info.get("summary") or info.get("links") or info.get("langs")):
-                    self.explored.add(thing)
-                    learned.append((thing, info))
-                    self.curiosity.pop(thing, None)
-                    # 호기심으로 배운 단어를 환경에 추가한다 → 이후 살아갈 때
-                    # 이 단어로도 문장을 듣고 어순·조사(문법)를 같이 배운다.
-                    try:
-                        w = self.world
-                        if thing not in w.objects:
-                            w.objects[thing] = {}
-                        w.objects[thing].setdefault("ko", thing)
-                        # 번역으로 알게 된 다른 언어 이름도 환경에 단다
-                        for lg, word in (info.get("langs") or {}).items():
-                            w.objects[thing][lg] = word
-                        if hasattr(w, "nouns") and thing not in w.nouns:
-                            w.nouns.append(thing)
-                        # 아기도 이 단어-경험을 연결(말로 쓸 수 있게)
-                        self.teach(thing, thing, lang="ko", times=1)  # 물어봐서 한 번 들음 — 세상에서 다시 겪으며 굳는다
-                        # 동사 짝 붙이기: 이 단어에 어울리는 동사를 연어사전에서 찾아
-                        # colloc에 넣는다 → 이후 이 단어로 문장을 만들고 어순을 배운다.
-                        try:
-                            from kollocate import Kollocate
-                            if not hasattr(self, "_kollo"):
-                                self._kollo = Kollocate()
-                            cols = self._kollo(thing)
-                            verbs = []
-                            for pos, c in cols.items():
-                                if "verb" in c:
-                                    verbs = [v + "다" for v, _ in c["verb"][:5]]
-                                break
-                            ko = w.colloc_by_lang.setdefault("ko", {})
-                            for vb in verbs:
-                                ko.setdefault(vb, [])
-                                if thing not in ko[vb]:
-                                    ko[vb].append(thing)
-                        except Exception:
-                            pass
-                    except Exception:
-                        pass
-                    # 연결을 지식 그래프에 저장(추론의 재료): thing → 연결된 것들
-                    if not hasattr(self, "relations"):
-                        self.relations = {}
-                    self.relations.setdefault(thing, [])
-                    for link in info.get("links", []):
-                        if link not in self.relations[thing]:
-                            self.relations[thing].append(link)
-                    # 설명에서 분류(~은 ~이다)를 배운다 — 정확한 추론의 재료
-                    self.learn_isa(thing, info.get("summary"))
-                    self.learn_cause(thing, info.get("summary"))
-                    # 6단계(진짜 이해): 관계망도 배운다 (부분-전체·가짐·반대·인과)
-                    self.learn_relation(thing, info.get("summary"), source=info.get("source"))
-                    # (겪음 장부) 이건 '글자·설명으로만' 만난 것 — 추상 발견의 재료(33)
-                    if not isinstance(getattr(self,"grounding",None), dict): self.grounding={}
-                    _g2=self.grounding.setdefault(thing,{"본적":0,"들은적":0,"글자로만":0,"기분합":0.0,"기분n":0})
-                    _g2["글자로만"]=_g2.get("글자로만",0)+1
-                    # 꼬리물기: 페이지에서 연결된 것들을 또 궁금해한다
-                    for link in info.get("links", []):
-                        if link not in self.explored and not self._already_know(link):
-                            self._wonder(link)
-                            next_frontier.append(link)
-            # 다음 깊이에서 탐험할 것(연결된 것 중 일부)
-            frontier = next_frontier[:max_items]
-            if not frontier:
-                break
-        self.last_explore_error = last_error   # 검색이 왜 안 됐는지(화면 표시용)
-        return learned
-
-    def _already_know(self, word):
-        """이 단어를 이미 아는가(환경 사물이거나 단어로 연결됨)."""
-        for obj, langs in self.word_link.items():
-            for lang, words in langs.items():
-                if word in words:
-                    return True
-        return False
-
-
-    def _extract_isa(self, word, summary):
-        """설명 문장에서 'word는 ... B이다'(분류, IS-A)를 뽑는다.
-           'XX의 한 무리/종류'는 XX, 시공간·현상 명사는 분류로 안 침. B or None."""
-        if not summary:
-            return None
-        import re
-        not_class = {"시기","때","곳","장소","현상","상태","것","무리","가지",
-                     "종류","하나","부분","모습","사실","경우","정도"}
-        m = re.search(r'([가-힣]{2,})의 한 (?:종류|무리|가지)', summary)
-        if m and m.group(1) not in not_class:
-            return m.group(1)
-        # 'A는 B이다' 또는 'A는 B다' (B는 1글자도 허용: 돈, 물 등)
-        for cand in reversed(re.findall(r'([가-힣]+?)(?:이다|다)(?:\.|$|\s)', summary)):
-            cand = cand.strip()
-            if len(cand) >= 1 and cand not in not_class and not cand.endswith(("하", "그렇", "이렇", "저렇")):
-                return cand
-        return None
-
-    def _web_pairs(self, word):
-        """concept_web[word]에서 (관계종류, 상대) 쌍만 뽑아 준다.
-           내부 저장은 증거({for,against,sources})를 담은 dict 리스트지만,
-           기존 코드(비유·전이·stats)는 (kind,to) 쌍만 필요하므로 여기서 변환.
-           반대증거가 본증거보다 많은(뒤집힌) 관계는 빼고 준다 — 지금 안 믿으니까."""
-        out = []
-        for e in (getattr(self, "concept_web", {}) or {}).get(word, []):
-            if isinstance(e, dict):
-                if e.get("for", 0) > e.get("against", 0):   # 아직 믿는 것만
-                    out.append((e.get("kind"), e.get("to")))
-            elif isinstance(e, (list, tuple)) and len(e) == 2:
-                out.append((e[0], e[1]))   # 옛 형식(튜플)도 호환
-        return out
-
-
-    def _web_add_evidence(self, word, kind, to, source=None, against=False):
-        """관계에 증거를 '한 번 봤다'로 누적한다(덮어쓰지 않음 — 다 쌓아둔다).
-           against=True면 '반대로 본' 증거. 반대가 쌓이면 _web_pairs에서 빠지고
-           나중에 더 쌓이면 완전히 뒤집힌다. 상한 없음 — 계속 갱신 가능."""
-        if not hasattr(self, "concept_web"):
-            self.concept_web = {}
-        lst = self.concept_web.setdefault(word, [])
-        # 옛 튜플 형식이 섞여 있으면 dict로 승격
-        for i, e in enumerate(lst):
-            if isinstance(e, (list, tuple)) and len(e) == 2:
-                lst[i] = {"kind": e[0], "to": e[1], "for": 1, "against": 0, "sources": []}
-        for e in lst:
-            if isinstance(e, dict) and e.get("kind") == kind and e.get("to") == to:
-                if against:
-                    e["against"] = e.get("against", 0) + 1
-                else:
-                    e["for"] = e.get("for", 0) + 1
-                if source and source not in e.setdefault("sources", []):
-                    e["sources"].append(source)
-                return e
-        # 처음 보는 관계
-        e = {"kind": kind, "to": to,
-             "for": 0 if against else 1, "against": 1 if against else 0,
-             "sources": [source] if source else []}
-        lst.append(e)
-        return e
-
-    def learn_relation(self, word, summary, source=None):
-        """6단계(진짜 이해): 설명에서 '관계의 종류'를 뽑아 개념 관계망을 만든다.
-           분류(~이다)만이 아니라 부분-전체, 가짐(속성), 반대, 인과까지.
-           예) '파충류는 척추동물의 한 무리이다' → (파충류)-부분-(척추동물)
-               '조류는 날개를 가진 동물이다' → (조류)-가짐-(날개)
-           (가) 방식: 관계를 덮어쓰지 않고 '증거'로 누적한다(본 횟수·출처 보존).
-           같은 관계종류인데 상대가 다르면 '모순' — 새 것엔 증거를, 기존 다른 것엔
-           반대증거를 넣어 서로 경쟁시킨다. 임계값 없이 계속 재평가돼 뒤집힐 수 있다."""
-        if not hasattr(self, "concept_web"):
-            self.concept_web = {}   # word -> [증거dict]
-        if not summary or not isinstance(summary, str):
-            return
-        import re
-        rels = []
-        m = re.search(r"([가-힣A-Za-z]+)의\s*(?:한\s*)?(?:무리|부분|일부|종류|구성원|갈래)", summary)
-        if m: rels.append(("부분-전체", m.group(1)))
-        m = re.search(r"([가-힣A-Za-z]+)(?:을|를)\s*(?:가진|가지고 있는)", summary)
-        if m: rels.append(("가짐", m.group(1)))
-        m = re.search(r"([가-힣A-Za-z]+)(?:와|과|의)\s*반대", summary)
-        if m: rels.append(("반대", m.group(1)))
-        m = re.search(r"([가-힣A-Za-z]+)\s*(?:때문|로 인해|으로 인해)", summary)
-        if m: rels.append(("원인-결과", m.group(1)))
-        m = re.search(r"([가-힣A-Za-z]+)의\s*(?:마지막|첫|중간)?\s*(?:시기|시대|때)", summary)
-        if m: rels.append(("시기", m.group(1)))
-        for kind, to in rels:
-            if to == word:
-                continue
-            existing = self.concept_web.get(word, [])
-            # 모순 검사: 같은 kind인데 다른 to가 이미 있으면, 그것엔 반대증거를 준다
-            #  (서로 경쟁 — 나중에 더 많이/자주 본 쪽이 이긴다. 확정 아님)
-            for e in existing:
-                if isinstance(e, dict) and e.get("kind") == kind and e.get("to") != to:
-                    self._web_add_evidence(word, kind, e.get("to"), source=None, against=True)
-                    if not hasattr(self, "doubts"):
-                        self.doubts = {}
-                    # 의심 목록에도 올려 나중에 가설·검증이 다루게
-                    self.doubts.setdefault(word, [])
-                    for cand in (e.get("to"), to):
-                        if cand and cand not in self.doubts[word]:
-                            self.doubts[word].append(cand)
-            # 이 관계에 '봤다' 증거 누적(출처 기록)
-            self._web_add_evidence(word, kind, to, source=source, against=False)
-        return rels
-
-    def _shared_verbs(self, a, bword):
-        """(34) 두 말이 '같이 쓰는 동사'가 겹치나 — 겪은 연어에서 찾는다(규칙 아님)."""
-        out=[]
-        try:
-            ko=self.world.colloc_by_lang.get("ko",{})
-            for vb,objs in ko.items():
-                if a in objs and bword in objs: out.append(vb)
-        except Exception: pass
-        if len(out)<2:
-            try:
-                from kollocate import Kollocate
-                if not hasattr(self,"_kollo"): self._kollo=Kollocate()
-                def vset(w):
-                    s=set()
-                    for pos,c in self._kollo(w).items():
-                        for v,_ in c.get("verb",[])[:12]: s.add(v)
-                        break
-                    return s
-                out=sorted(set(out)|(vset(a)&vset(bword)))
-            except Exception: pass
-        return out
-
-    def my_translations(self, obj):
-        """(14) 번역을 미리 잇지 않는다 — 두 언어 다 '확실히 겪은' 이름만 스스로 잇는다."""
-        candidates = defaultdict(set)
-        for row in self.grounded_object_evidence().get(obj, {}).values():
-            candidates[row["lang"]].add(row["word"])
-        # Legacy scalar API abstains on ambiguity; no frequency winner.
-        out = {lang: next(iter(words)) for lang, words in candidates.items() if len(words) == 1}
-        return out if len(out) >= 2 else {}
-
-    def _j(self, w, with_batchim, without):
-        """받침 있으면 앞엣것, 없으면 뒤엣것을 붙인다(간단 조사)."""
-        try:
-            code=ord(str(w)[-1])
-            if 0xAC00<=code<=0xD7A3 and (code-0xAC00)%28: return f"{w}{with_batchim}"
-            return f"{w}{without}"
-        except Exception:
-            return f"{w}{with_batchim}"
-
-    def my_feeling(self, obj):
-        """(47) 좋아/싫어는 규칙이 아니라 '겪을 때 기분'에서 나온다."""
-        g=getattr(self,"grounding",{}) or {}
-        e=g.get(obj) or {}
-        n=e.get("기분n",0)
-        if n<3: return "모름"
-        mine=e.get("기분합",0.0)/n
-        ts=sum(x.get("기분합",0.0) for x in g.values()); tn=sum(x.get("기분n",0) for x in g.values())
-        base=(ts/tn) if tn else 0.0
-        if mine>base+0.08: return "좋아"
-        if mine<base-0.08: return "별로"
-        return "그냥"
-
-    def transfer_guess(self, word):
-        """(37 심화) 전이: 같은 부류 형제가 가진 관계를 이 아이도 가질 거라 '추측'.
-           확신 아님. 심화 포인트 — 형제 중 몇 명이 그 관계를 함께 가졌는지 세서
-           '추측의 근거 강도'를 붙인다. 사람이 "이건 거의 확실"과 "그냥 한번 넘겨짚음"을
-           구분하듯. 형제 4명 중 3명이 다리를 가지면 강한 추측, 1명만이면 약한 추측."""
-        isa = getattr(self, "isa", {}); k = isa.get(word)
-        if not k:
-            return []
-        web = getattr(self, "concept_web", {}) or {}
-        # 같은 분류의 형제들(나 자신 제외)
-        sibs = [s for s, kk in isa.items() if kk == k and s != word]
-        if not sibs:
-            return []
-        mine = set(self._web_pairs(word))
-        # (관계종류, 대상) 별로 그걸 가진 형제 수를 센다
-        share = {}   # (kind,tgt) -> 형제 이름 목록
-        for sib in sibs:
-            for kind, tgt in self._web_pairs(sib):
-                if (kind, tgt) in mine:
-                    continue   # 이미 내가 아는 건 추측할 필요 없음
-                share.setdefault((kind, tgt), []).append(sib)
-        total = len(sibs)
-        out = []
-        # 많은 형제가 공유하는 관계일수록 앞에(강한 추측부터)
-        for (kind, tgt), owners in sorted(share.items(), key=lambda x: -len(x[1])):
-            cnt = len(owners)
-            ratio = cnt / total
-            if ratio >= 0.6:
-                strength = "거의 그럴 거야"
-            elif ratio >= 0.3:
-                strength = "그럴 수도"
-            else:
-                strength = "혹시"
-            rel = f"{tgt}{'의 일부' if kind == '부분-전체' else '와(과) 관계'}"
-            eg = owners[0]
-            out.append({
-                "추측": f"{word}도 {rel}일지도",
-                "확신": strength,
-                "근거": f"{k} 형제 {total}개 중 {cnt}개가 그래 (예: {eg})",
-                "비율": round(ratio, 2),
-            })
-            if len(out) >= 3:
-                break
-        return out
-
-
-    def make_plan(self, n=3):
-        """(39·41) 계획: 무엇을 어떤 순서로 알아볼지 스스로 정한다.
-           궁금 목록 재포장이 아니라, 세 갈래의 '할 일'을 모아 우선순위로 세운다:
-             (a) 모르는 것 찾아보기   — 자주 마주친 순(궁금 횟수)
-             (b) 의심 해소하기        — 모순이 걸린 것(먼저 풀어야 다른 게 안 흔들림)
-             (c) 얕게 아는 것 더 파기 — 이름만 알고 갈래가 적은 것
-           각 할 일에는 '다음 행동'(검색/되짚기/더 겪기)을 붙인다.
-           순서는 종류 가중치 × 절박함으로 정한다. 궁금함의 방향이 곧 계획이 됨."""
-        tasks = []
-
-        # (b) 의심 해소 — 가장 급함(모순을 안 풀면 믿는 게 계속 흔들림)
-        doubts = getattr(self, "doubts", {}) or {}
-        for w, cand in list(doubts.items()):
-            n_cand = len(cand) if hasattr(cand, "__len__") else 1
-            tasks.append({
-                "할일": f"'{w}' 의심 풀기",
-                "이유": f"모순({n_cand}개 후보)이 걸려 있어 먼저 확인해야 함",
-                "다음행동": "search",   # 재조사해서 어느 쪽이 맞는지 증거 모으기
-                "대상": w,
-                "종류": "의심",
-                "점수": 3.0 + 0.2 * n_cand,
-            })
-
-        # (a) 모르는 것 찾아보기 — 자주 마주친 순
-        for w, cnt in self.what_im_curious(top=n + 5):
-            tasks.append({
-                "할일": f"'{w}' 알아보기",
-                "이유": f"{cnt}번 마주쳤는데 아직 모름",
-                "다음행동": "search",
-                "대상": w,
-                "종류": "궁금",
-                "점수": 2.0 + 0.1 * cnt,
-            })
-
-        # (c) 얕게 아는 것 더 파기 — 이름만 알고 갈래가 적은 것
-        try:
-            isa = getattr(self, "isa", {}) or {}
-            for w in list(isa.keys())[:40]:
-                try:
-                    depth = self.understand(w).get("이해깊이", 0)
-                except Exception:
-                    depth = 0
-                if 0 < depth <= 2:   # 조금 알지만 얕음 → 더 팔 가치
-                    tasks.append({
-                        "할일": f"'{w}' 더 깊이 알기",
-                        "이유": f"이름 정도만 앎(깊이 {depth}) — 모습·하는일·관계를 더 겪기",
-                        "다음행동": "experience",   # 더 겪어서 갈래 채우기
-                        "대상": w,
-                        "종류": "얕음",
-                        "점수": 1.0 + (2 - depth) * 0.3,
-                    })
-        except Exception:
-            pass
-
-        # 우선순위로 정렬(점수 높은 순), 같은 대상 중복은 첫 것만
-        tasks.sort(key=lambda t: -t["점수"])
-        seen, plan = set(), []
-        for t in tasks:
-            if t["대상"] in seen:
-                continue
-            seen.add(t["대상"])
-            plan.append(t)
-            if len(plan) >= n:
-                break
-        return plan
-
-    def self_assess(self):
-        """(40·48) 자기평가: 뭘 확실히 알고, 뭘 배우는 중이고, 뭘 모르는지 스스로 본다."""
-        known=self._count_known()
-        abstracts=[]
-        try:
-            for wd in list(getattr(self,"isa",{}).keys())[:30]:
-                if self.concept_of(wd).get("추상") is True: abstracts.append(wd)
-        except Exception: pass
-        return {"확실": 0, "감각근거_후보": known,
-                "배우는중": max(0,len(self.word_link)-known),
-                "궁금": len(getattr(self,"curiosity",{}) or {}),
-                "의심": len(getattr(self,"doubts",{}) or {}),
-                "관계": sum(len(v) for v in (getattr(self,"concept_web",{}) or {}).values()),
-                "비유": len(getattr(self,"metaphors",{}) or {}),
-                "추상으로_아는것": abstracts[:8]}
-
-    def _learn_from_statement(self, text):
-        """(35·45) 사람이 '문장'으로 말하면 → 배우고, 내가 아는 것과 어긋나면
-           그대로 믿지 않고 되묻는다. 어긋나도 같이 쓰는 말이 겹치면 비유로 알아듣는다."""
-        t=text.strip()
-        first=t.split()[0]
-        for p in ("은","는","이","가"):
-            if first.endswith(p) and len(first)>1:
-                first=first[:-1]; break
-        old=getattr(self,"isa",{}).get(first)
-        m0=set((getattr(self,"metaphors",{}) or {}).keys())
-        bnew=self.learn_isa(first, t)
-        try: self.learn_relation(first, t)
-        except Exception: pass
-        try: self.learn_cause(first, t)
-        except Exception: pass
-        m1=getattr(self,"metaphors",{}) or {}
-        if first in m1 and first not in m0:
-            mm=m1[first]
-            return {"say": f"아, 그건 비유구나 — 사람들이 {self._j(first,'을','를')} {mm.get('처럼')}처럼 말하네({', '.join(mm.get('같이쓰는말',[])[:2])} 같이 써서).",
-                    "mind": "(34) 분류는 어긋나지만 같이 쓰는 말이 겹침 → 비유로 이해"}
-        if old and bnew and old!=bnew and first in getattr(self,"doubts",{}):
-            return {"say": f"어? 나는 {self._j(first,'이','가')} {self._j(old,'이라고','라고')} 알아. 농담이야, 아니면 내가 틀린 거야?",
-                    "mind": "(45) 들은 말이 아는 것과 어긋남 — 그대로 안 믿고 되물음(의심에 기록)"}
-        if bnew and bnew!=first:
-            return {"say": f"오, {self._j(first,'이','가')} {self._j(bnew,'이구나','구나')}. 기억할게.",
-                    "mind": "(35) 사람이 말한 문장에서 배움 — 말한 걸 추론 재료로"}
-        return None
-
-    def learn_isa(self, word, summary):
-        """설명에서 분류를 배운다. 단, 기존과 다른 분류가 오면 덮어쓰지 않고
-           '모순'으로 표시해 의심한다(아무거나 안 믿기)."""
-        if not hasattr(self, "isa"):
-            self.isa = {}     # word -> 상위 분류(믿는 것)
-        if not hasattr(self, "doubts"):
-            self.doubts = {}  # word -> [충돌하는 분류들] (의심 중)
-        b = self._extract_isa(word, summary)
-        if not b or b == word:
-            return b
-        old = self.isa.get(word)
-        if old is None:
-            self.isa[word] = b          # 처음 배움 — 믿는다
-        elif old != b and not self._same_branch(old, b):
-            # (34) 분류는 어긋나는데 '같이 쓰는 말'이 겹치면 — 비유로 알아듣는다.
-            #  예) "시간은 돈이다": 시간≠돈이지만 둘 다 '쓰다·아끼다'와 같이 쓰임 → 비유.
-            _shared = self._shared_verbs(word, b)
-            if len(_shared) >= 2:
-                if not isinstance(getattr(self, "metaphors", None), dict): self.metaphors={}
-                self.metaphors[word] = {"처럼": b, "같이쓰는말": _shared[:4]}
-            else:
-                # 겹치지도 않으면 진짜 모순 → 의심한다
-                self.doubts.setdefault(word, [])
-                for x in (old, b):
-                    if x not in self.doubts[word]:
-                        self.doubts[word].append(x)
-        # 같은 갈래면(파충류 vs 척추동물) 더 구체적인 걸 유지
-        return b
-
-    def _same_branch(self, a, b):
-        """a와 b가 같은 분류 갈래인가(한쪽이 다른쪽의 상위/하위)."""
-        isa = getattr(self, "isa", {})
-        # a 위로 올라가며 b 만나나
-        cur = a; seen = set()
-        while cur and cur not in seen:
-            seen.add(cur)
-            if cur == b: return True
-            cur = isa.get(cur)
-        cur = b; seen = set()
-        while cur and cur not in seen:
-            seen.add(cur)
-            if cur == a: return True
-            cur = isa.get(cur)
-        return False
-
-    def detect_contradictions(self):
-        """배운 것끼리 안 맞는 것(모순)을 찾는다. 의심 목록을 돌려준다."""
-        out = []
-        for word, conflicting in getattr(self, "doubts", {}).items():
-            if len(conflicting) >= 2:
-                out.append({"about": word, "conflict": conflicting,
-                            "note": f"'{word}'이(가) {' / '.join(conflicting)} 중 무엇인지 안 맞음"})
-        return out
-
-
-    def learn_cause(self, word, summary):
-        """설명 문장에서 인과(원인→결과)를 배운다. 'A 때문에 B', 'A면 B'.
-           추론 3단계 — '왜?'에 답하기 위한 재료. (분류보다 어려워 신뢰도 낮음)"""
-        if not summary:
-            return []
-        if not hasattr(self, "causes"):
-            self.causes = {}   # 결과 -> [(원인, 방식), ...]
-        import re
-        found = []
-        s = summary.strip()
-        m = re.search(r'(\S+(?:\s+\S+)?)\s*때문에\s*(.+?)[.다]?$', s)
-        if m:
-            found.append((m.group(1).strip(), m.group(2).strip().rstrip('.'), "때문에"))
-        m = re.search(r'(.+?)(?:으면|면)\s+(.+?)[.]?$', s)
-        if m and not found:
-            found.append((m.group(1).strip(), m.group(2).strip().rstrip('.'), "~면"))
-        for cause, effect, how in found:
-            self.causes.setdefault(effect, [])
-            if (cause, how) not in self.causes[effect]:
-                self.causes[effect].append((cause, how))
-            # word 자체도 결과 키로 (공룡 멸종 → 공룡으로도 찾게)
-            self.causes.setdefault(word, [])
-            if (cause, how) not in self.causes[word]:
-                self.causes[word].append((cause, how))
-        return found
 
     def why(self, thing):
         """'왜?'에 답한다 — 배운 인과에서 원인을 찾아.
@@ -5602,138 +4671,14 @@ class Baby:
                     out.append({"because": cause, "how": how, "effect": effect})
         return out
 
-    def infer_isa(self, start, max_depth=5):
-        """추론 2단계: 분류(IS-A)만 타고 정확히 추론한다.
-           공룡→파충류→척추동물→동물 이면 '공룡은 동물이다'.
-           1단계(관련의 관련)와 달리 '~은 ~이다'만 타므로 더 정확."""
-        isa = getattr(self, "isa", {})
-        chain = []
-        cur = start
-        seen = {start}
-        for _ in range(max_depth):
-            up = isa.get(cur)
-            if not up or up in seen:
-                break
-            seen.add(up)
-            chain.append(up)
-            cur = up
-        # start는 chain의 모든 상위 분류'이다'
-        return [{"is_a": c, "because": f"{start}" + "".join(f"→{x}" for x in chain[:chain.index(c)+1])}
-                for c in chain]
 
-
-    def say_thought(self, start, lang="ko"):
-        """통합: 추론한 것을 '말로' 표현한다 (생각 → 언어).
-           추론(분류 사슬)을 'A는 B이다' 문장으로 만든다.
-           지금까진 추론 결과가 데이터로만 있었는데, 이제 입 밖으로 낸다."""
-        thoughts = self.infer_isa(start)
-        if not thoughts:
-            return []
-        said = []
-        for r in thoughts:
-            b = r["is_a"]
-            if lang == "ko":
-                # 'A는 B이다' — 받침 규칙으로 은/는, 이다/다
-                try:
-                    import josa
-                    topic = josa.attach(start, "topic")     # 공룡은
-                except Exception:
-                    topic = start
-                # B가 받침 있으면 '이다', 없으면 '다'
-                ida = "이다" if josa.has_batchim(b) else "다"
-                sentence = f"{topic} {b}{ida}"
-            else:
-                sentence = f"{start} is a {b}"   # 영어 기본
-            said.append({"sentence": sentence, "because": r["because"]})
-        return said
-
-    def _search_and_learn(self, thing):
-        """모르는 것 하나를 크롤링·번역으로 찾아 환경에 새 사물로 추가하고 학습.
-           크롤링(설명·연결단어·사진) + 번역. 못 찾으면 None."""
-        result = {"learned_as": thing, "langs": {}, "summary": None, "links": [], "image": None, "error": None, "source": None}
-        got = False
-        # 1) 크롤링/검색: 진짜는 네 컴퓨터.
-        try:
-            if SETTINGS.get('real_search'):
-                # 사람처럼 브라우저로 검색엔진에서 검색 → 여러 사이트 조사
-                import browser_search
-                res = browser_search.research(thing, max_sites=20)
-                if res and (res.get("summary") or res.get("links")):
-                    result["summary"] = res.get("summary")
-                    result["links"] = res.get("links", [])
-                    result["image"] = (res.get("images") or [None])[0]
-                    # 출처: 어느 사이트에서 가져왔나
-                    sites = res.get("sites") or []
-                    if sites:
-                        urls = [s.get("url") for s in sites if s.get("url")]
-                        result["source"] = "🌐 인터넷 검색 — " + ", ".join(urls[:2]) if urls else "🌐 인터넷 검색"
-                    else:
-                        result["source"] = "🌐 인터넷 검색"
-                    got = True
-                else:
-                    result["error"] = "검색은 됐지만 내용을 못 가져왔어요(결과 없음/구조 다름)."
-            elif SETTINGS.get('real_translation') or SETTINGS.get('real_image'):
-                import crawler
-                page = crawler.crawl(thing, "ko")
-                if page and (page.get("summary") or page.get("links")):
-                    result["summary"] = page.get("summary")
-                    result["links"] = page.get("links", [])
-                    result["image"] = page.get("image")
-                    result["source"] = f"🌐 위키백과 (ko.wikipedia.org/wiki/{thing})"
-                    got = True
-        except Exception as e:
-            # 에러를 삼키지 않고 남긴다 — 왜 안 되는지 알 수 있게(playwright 없음 등)
-            result["error"] = f"{type(e).__name__}: {e}"
-        # 검증용: 막힌 환경이면 샘플 페이지로 꼬리물기 구조 확인
-        if not got and thing in _SAMPLE_PAGES:
-            p = _SAMPLE_PAGES[thing]
-            result["summary"] = p.get("summary")
-            result["links"] = p.get("links", [])
-            result["source"] = "📦 샘플(내장 — 인터넷 아님)"
-            got = True
-        # 2) 번역(kaikki/샘플)
-        tr = None
-        try:
-            if SETTINGS.get('real_translation'):
-                import translate_loader
-                tr = translate_loader.fetch_translations_real(thing, want_langs=None)
-        except Exception:
-            tr = None
-        if not tr:
-            tr = _SAMPLE_TRANSLATIONS.get(thing)
-        if tr:
-            result["langs"] = dict(tr)
-            got = True
-        if not got:
-            # 못 배웠어도 에러가 있으면 그건 돌려준다(왜 안 됐는지 화면에 보이게)
-            return result if result.get("error") else None
-        # 검색 결과는 간접 정보다. 직접 경험으로 반복 학습한 것처럼
-        # word_link를 증가시키지 않는다. 사전/환경 후보만 등록한다.
-        obj = thing
-        self.world.add_object(obj, thing, "ko")
-        for code, w in result["langs"].items():
-            self.world.add_object(obj, w, code)
-            self.world.enable_lang(code)
-        # 검색·번역·내장 샘플의 출처를 별도로 보존한다.
-        if not hasattr(self, "indirect_knowledge"):
-            self.indirect_knowledge = {}
-        self.indirect_knowledge[thing] = {
-            "source": result.get("source") or ("translation" if result["langs"] else "unknown"),
-            "summary": result.get("summary"),
-            "langs": dict(result["langs"]),
-            "links": list(result["links"]),
-        }
-        if obj not in self.world.nouns:
-            self.world.nouns.append(obj)
-        return result
-
-    def live(self, steps, injected=None):
+    def live(self, steps):
         with self.lock:
             evs=[]
             durable = bool(getattr(self, "_ledger_identity", None))
             for n in range(steps):
                 try:
-                    evs.append(self.live_one(injected if n==0 else None))
+                    evs.append(self.live_one())
                     if durable:
                         # Commit each completed experience, not only the batch.
                         self._save_general_durable()
@@ -5764,7 +4709,7 @@ class Baby:
             "skill_lifetime":round(avg_reward,1) if avg_reward is not None else None,
             "skill_recent":round(recent,1) if recent is not None else None,
             "situations_learned":len(self.q),
-            "words_known":(self._known_word_count() if SETTINGS.get("world") == "computer" else self.words_known),
+            "words_known":self._known_word_count(),
             "sentences_heard":self.sentences_heard,
             "syntax_pairs":sum(len(words) for lang in self.syntax.values() for words in [lang] for t in words),
             "growth_curve":self.growth_curve[-120:],
@@ -6301,21 +5246,10 @@ class AutoGrow:
         self.activity = self.activity[-30:]   # 최근 30개만
     def _status_line(self, b, curious_now, search_on):
         """지금 상태 한 줄 — 살아있는 동안 계속 나오는 실황."""
-        try:
-            age=int(b.lived/TICKS_PER_YEAR); known=b._count_known()
-        except Exception:
-            age=0; known=0
-        if SETTINGS.get('world') == 'computer':
-            goal = (getattr(b, "current_goal", None) or {}).get("word")
-            names = ", ".join(c[0] for c in curious_now[:3]) or "없음"
-            return (f"💻 사는 중 — {b.lived}걸음, 읽은 페이지 {len(getattr(b, 'read_pages', {}))}개, "
-                    f"궁금: {names}" + (f", 찾는 중: '{goal}'" if goal else ""))
-        if not curious_now:
-            return f"🍼 살아가는 중 — 나이 {age}살, 아는 단어 {known}개 (세상을 둘러보는 중 — 아직 확실히 모르는 걸 모으고 있어요)"
-        names = ", ".join(c[0] for c in curious_now[:3])
-        if not search_on:
-            return f"❓ 궁금: {names} — 검색이 꺼져 있어요 (⚙설정)"
-        return f"⏳ 궁금: {names} — 곧 찾아볼게요 (나이 {age}살, 아는 단어 {known}개)"
+        goal = (getattr(b, "current_goal", None) or {}).get("word")
+        names = ", ".join(c[0] for c in curious_now[:3]) or "없음"
+        return (f"💻 사는 중 — {b.lived}걸음, 읽은 페이지 {len(getattr(b, 'read_pages', {}))}개, "
+                f"궁금: {names}" + (f", 찾는 중: '{goal}'" if goal else ""))
 
     def _loop(self, mygen=0):
         err_run = 0
@@ -6329,19 +5263,18 @@ class AutoGrow:
                     step=min(CHUNK, total-done)
                     b.live(step)          # live가 스스로 잠깐 락을 잡음 — 말 걸기와 교대 가능
                     done+=step
-                    if SETTINGS.get('world') == 'computer':
-                        # 컴퓨터 세상에서 한 일(읽음·물어봄·부탁·찾음)을 그대로 보여준다
-                        with b.lock:
-                            _cl = list(getattr(b, "computer_log", []))
-                            _total = getattr(b, "computer_log_total", len(_cl))
-                            _total = _total if isinstance(_total, int) else len(_cl)
-                        _seen = getattr(self, "_clog_seen", None)
-                        if _seen is None or _seen > _total:
-                            _seen = max(0, _total - 5)
-                        _new = min(len(_cl), _total - _seen)
-                        for _line in (_cl[-_new:] if _new else [])[-10:]:
-                            self._log(_line)
-                        self._clog_seen = _total
+                    # 컴퓨터 세상에서 한 일(읽음·물어봄·부탁·찾음)을 그대로 보여준다
+                    with b.lock:
+                        _cl = list(getattr(b, "computer_log", []))
+                        _total = getattr(b, "computer_log_total", len(_cl))
+                        _total = _total if isinstance(_total, int) else len(_cl)
+                    _seen = getattr(self, "_clog_seen", None)
+                    if _seen is None or _seen > _total:
+                        _seen = max(0, _total - 5)
+                    _new = min(len(_cl), _total - _seen)
+                    for _line in (_cl[-_new:] if _new else [])[-10:]:
+                        self._log(_line)
+                    self._clog_seen = _total
                     if time.time()-getattr(self,"_beat",0.0) >= 3.0:
                         with b.lock:
                             curious_now = b.what_im_curious(5) if hasattr(b,"what_im_curious") else []
@@ -6351,59 +5284,6 @@ class AutoGrow:
                 if not (self.running and getattr(self,"_gen",mygen)==mygen):
                     break
                 self.loops+=1
-                # ② 탐험/보고: 몇 덩어리마다. 에러는 절대 조용히 삼키지 않는다
-                # 컴퓨터 세상에서는 살아가는 것 자체가 검색·읽기다(옛 브라우저 탐험은 안 함)
-                if (self.curious_auto and self.loops % self.curious_every == 0
-                        and SETTINGS.get('world') != 'computer'):
-                    try:
-                        with b.lock:
-                            curious_now = b.what_im_curious(5) if hasattr(b,"what_im_curious") else []
-                            search_on = SETTINGS.get('real_search')
-                            learned=b.explore_curiosity(max_items=3, depth=2)
-                            if learned:
-                                for thing, info in learned:
-                                    summ=(info.get("summary") or "")[:40]
-                                    src2=info.get("source") or ""
-                                    line=f"🔍 '{thing}' 찾아 배움" + (f" — {summ}" if summ else "")
-                                    if src2: line += f"\n      └ 출처: {src2}"
-                                    self._log(line)
-                                    try:
-                                        thoughts=b.say_thought(thing) if hasattr(b,"say_thought") else []
-                                        for t in thoughts[:1]:
-                                            self._log(f"💭 추론: {t['sentence']}")
-                                    except Exception:
-                                        pass
-                            else:
-                                self._log(self._status_line(b, curious_now, search_on))
-                            try:
-                                for c in b.detect_contradictions()[:1]:
-                                    self._log(f"❓ 의심: {c['note']}")
-                            except Exception:
-                                pass
-                            # (36) 처음 확실히 알게 된 말 — 말해본 걸 알려준다
-                            try:
-                                _fw=getattr(b,"first_words",[]) or []
-                                if not hasattr(self,"_fw_seen"): self._fw_seen=0
-                                for _it in _fw[self._fw_seen:][:3]:
-                                    self._log(f"🗣 '{_it.get('단어')}' 확실히 알게 됨 — 처음 말해봄: {_it.get('말')}")
-                                self._fw_seen=len(_fw)
-                            except Exception: pass
-                            # (39·40) 계획과 자기평가를 가끔 소리내어
-                            if self.loops % (self.curious_every*4) == 0:
-                                try:
-                                    _pl=b.make_plan(3)
-                                    if _pl: self._log("📋 계획: " + " → ".join(p["할일"] for p in _pl))
-                                    _sa=b.self_assess()
-                                    self._log(f"🪞 자기평가: 확실 {_sa['확실']} · 배우는중 {_sa['배우는중']} · 궁금 {_sa['궁금']} · 의심 {_sa['의심']} · 비유 {_sa['비유']}")
-                                except Exception: pass
-                            if self.loops % (self.curious_every*3) == 0:
-                                goals=b.pursue_goals(depth=2)
-                                for g in (goals.get("goals") or [])[:1]:
-                                    self._log(f"🎯 스스로 목표: '{g['goal']}' ({g['why']})")
-                            b.save()
-                        self._beat=time.time()
-                    except Exception as e:
-                        self._log(f"💥 탐험 중 문제: {type(e).__name__}: {str(e)[:80]}")
                 err_run = 0
             except Exception as e:
                 # 자동이 소리 없이 죽지 않는다 — 무슨 일인지 화면 로그에 보인다

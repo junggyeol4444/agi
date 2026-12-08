@@ -1,8 +1,8 @@
 """Run the round 120 test in an isolated temporary folder.
 
 Usage: python round120_tests/run_round120.py
-Copies baby.py, computer_world.py, long_memory.py and the round 117 engine
-(as baby_old.py, for comparison). No dictionary, no network, no user memory.
+Copies baby.py, computer_world.py, long_memory.py and the other program files it needs.
+No dictionary, no network, no user memory.
 """
 from pathlib import Path
 import shutil
@@ -18,7 +18,6 @@ def main():
         d = Path(td)
         for name in ("baby.py", "computer_world.py", "long_memory.py", "language_learning.py", "memory_vault.py", "concepts.py", "hypotheses.py", "person_watch.py", "recall_practice.py", "learning_progress.py", "screen_world.py", "web_source.py"):
             shutil.copy(ROOT / name, d / name)
-        shutil.copy(ROOT / "round117_engine" / "baby.py", d / "baby_old.py")
         shutil.copy(TEST, d / TEST.name)
         r = subprocess.run([sys.executable, "-B", TEST.name], cwd=d, text=True,
                            encoding="utf-8", errors="replace", stdout=subprocess.PIPE,

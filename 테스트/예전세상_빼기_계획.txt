@@ -35,3 +35,23 @@
 
 ■ 순서
  1 → 7 → 3 → 2 → 4 → 5 → 6 → 8. 단계마다 전체 시험(인터넷 없이)·클린_맞추기·커밋. 다 빼고 3000걸음 잼으로 그대로인지 봄.
+
+■ 한 것(2026-12-09 02:37 예약 차례, 진행기록 101)
+ - 1 세상 고르기: SETTINGS 'world'·apply_world_mode·LEGACY_ACTIONS 뺌. 몸짓(ACTIONS)은 컴퓨터 세상 것, 관측 형식은 4로 고정.
+ - 7 서버·화면: /live의 빛·소리 신호 넣기, '💻 컴퓨터 세상' 단추, /view의 세상 확인 뺌.
+ - 3 live_one: 넣어 준 신호 갈래, '컴퓨터 세상이면' 갈림(늘 컴퓨터), 숨은 보상으로 배우기(흔적·보상 나누기·성장 곡선),
+   사물 그림·소리 짝 기록 뺌. 경험 기록의 칸 이름은 그대로(예전 기억과 장부를 그대로 읽게).
+ - 5·6 일부: 그 뒤로 아무 데서도 안 부르게 된 함수 31개(878줄) — 예전 채팅 갈래(_respond·hear_and_react·concept_of·
+   understand·my_translations·_j·my_feeling·transfer_guess), 정해 둔 문장 꼴로 뜻 뽑기(_learn_from_statement·learn_isa·
+   _extract_isa·learn_cause·learn_relation·infer_isa·_shared_verbs·_same_branch·_web_*·say_thought·detect_contradictions),
+   예전 궁금증 탐험(explore_curiosity·_search_and_learn·pursue_goals·set_own_goals·make_plan·self_assess·_already_know),
+   넣어 준 신호 기록(_record_injected_signal). 안 쓰게 된 이름(_SAMPLE_PAGES·STAGES·USE_REALTIME_SPEECH).
+ - 시험: round118(예전 세상 조건) 뺌, round120 1번(예전 세상에서 117차 엔진과 같은지) 뺌, round119 11번(세상 오가기)은
+   '컴퓨터 세상 하나뿐'으로.
+
+■ 남은 것
+ - 2 World 클래스의 세상 부분(step·_best·action_state·_is_delay_cue·hear_sentence·hear_sentence_3) — 사전 담는 곳
+   (objects·add_object·enable_lang·nouns)은 남김.
+ - 4 감각 학습(sense·observe_unlabeled과 도우미들)과 예전 상태 칸(q·qn·trace·보상 합·성장 곡선) — 저장·불러오기·보기도 같이.
+ - 사물 그림·소리(vision.py·audio.py, 설정 '사진'·'소리')와 연어(어울리는 낱말 짝): 사전·번역이 아니라서 뺄지 사용자에게 여쭤봄.
+ - round127 senses 시험(카메라·사진 감각) — 4와 같이.

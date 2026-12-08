@@ -95,11 +95,7 @@ class Handler(BaseHTTPRequestHandler):
             ml=int(data.get("mem_len",baby.get_baby().mem_len))
             if ml!=baby.get_baby().mem_len:
                 baby.auto.stop(); baby.reset_baby(mem_len=ml)
-            inj=None
-            sig=(data.get("signal") or "").strip().lower().split()
-            if len(sig)==2 and sig[0] in baby.LIGHT and sig[1] in baby.SOUND:
-                inj=(sig[0],sig[1])
-            evs=baby.get_baby().live(steps,injected=inj)
+            evs=baby.get_baby().live(steps)
             s=baby.get_baby().stats(); s["auto"]=baby.auto.status()
             self._json({"ok":True,"events":evs[-60:],"stats":s})
         elif self.path=="/auto":
@@ -125,7 +121,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path=="/view":
             # 한 화면 사이트: 위 줄·지금 하는 것·배운 것·아기가 물어본 것 + 자동 상태·설정
             b=baby.get_baby()
-            v=b.site_view() if baby.SETTINGS.get("world")=="computer" and hasattr(b,"site_view") else {}
+            v=b.site_view()
             self._json({"ok":True, **v, "auto":baby.auto.status(), "settings":dict(baby.SETTINGS)})
         elif self.path=="/feedback":
             # 사람 반응(👍/👎) — 목소리의 좋음/아님처럼 타고난 신호로 받는다

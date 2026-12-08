@@ -11,7 +11,7 @@ Checks (no network; built-in pages because dict_loader is not copied):
   8. chat answers from reading with its source; unknown -> it becomes a goal
   9. save / restore keeps reading, goal and the screen
  10. real-internet source works with an injected fetch (fake pages, no network)
- 11. switching to the legacy world and back works
+ 11. there is only the computer world (no switch to the removed legacy light/sound world)
  12. simulated files open; a text file never runs; a program runs only if the guard allows
  13. real files: only inside the allowed folder (no ../ escape), read only, nothing changes
  14. on the real PC a program runs only when a person asked for that program;
@@ -299,12 +299,8 @@ with tempfile.TemporaryDirectory() as td:
     assert fb["applied"] and fb["good"] and not b.pending_utterance
     print("sentence", repr(s), "question", repr(q), flush=True)
 
-    # 11) legacy world and back
-    baby.set_setting("world", "legacy")
-    assert baby.OBS_SCHEMA == 3 and baby.ACTIONS == baby.LEGACY_ACTIONS
+    # 11) only the computer world (the legacy light/sound world was removed 2026-12-09 — 아기처럼_바꾸기_목록.txt 바)
+    assert baby.set_setting("world", "legacy") is False and "world" not in baby.SETTINGS
     c.live(3)
-    assert c.episodes[-1]["observation_schema"] == 3
-    baby.set_setting("world", "computer")
-    c.live(3)
-    assert c.episodes[-1]["observation_schema"] == 4
+    assert baby.OBS_SCHEMA == 4 and c.episodes[-1]["observation_schema"] == 4
     print("ROUND119_COMPUTER_WORLD_OK", flush=True)

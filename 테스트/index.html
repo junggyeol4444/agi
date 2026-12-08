@@ -69,7 +69,6 @@
     <span class="toggle" data-key="real_translation" onclick="toggleSet('real_translation',this)">🌐 번역</span>
     <span class="toggle" data-key="real_image" onclick="toggleSet('real_image',this)">🖼 사진</span>
     <span class="toggle" data-key="real_sound" onclick="toggleSet('real_sound',this)">🔊 소리</span>
-    <span class="toggle" data-key="world" onclick="toggleSet('world',this)" title="켜면 몸 없는 컴퓨터로 산다(화면·링크·검색·사람). 끄면 예전 빛·소리 세상">💻 컴퓨터 세상</span>
   </div>
   <div class="hint" style="margin-top:8px">검색·로그인 계정·허락한 폴더는 config.py 에서. 자세한 건 읽어보세요.txt.</div>
 </div>
@@ -185,7 +184,6 @@ async function refresh(){
   const b = document.getElementById("btn_auto");
   b.textContent = _auto ? "⏸ 멈추기" : "▶ 알아서 살기"; b.classList.toggle("go", !_auto);
   _internet = !!(v.settings && v.settings.internet);
-  if(!v.top){ document.getElementById("t_age").innerHTML = "컴퓨터 세상이 꺼져 있어요 — ⚙ 설정에서 '💻 컴퓨터 세상'을 켜세요."; schedule(); return; }
   document.getElementById("t_age").innerHTML = `나이 <b>${esc(t["나이"])}</b> (${esc(t["걸음"])}걸음)`;
   document.getElementById("t_stage").innerHTML = `단계 <b>${esc(t["단계"])}</b>` + (t["다음 이정표"] ? ` · 다음: ${esc(t["다음 이정표"])}` : "");
   const pr = t["사람 부탁"] || [0,0];
@@ -338,14 +336,13 @@ function toggleSettings(){ const s=document.getElementById("settings"); s.classL
 async function syncToggles(){
   const st=((await post("/settings",{})).settings)||{};
   document.querySelectorAll(".toggle").forEach(el=>{
-    const k=el.getAttribute("data-key"); if(k && st[k]!==undefined) el.classList.toggle("on", k==="world" ? st[k]==="computer" : !!st[k]);
+    const k=el.getAttribute("data-key"); if(k && st[k]!==undefined) el.classList.toggle("on", !!st[k]);
   });
 }
 async function toggleSet(key, el){
   const want=!el.classList.contains("on");
   const r=await post("/toggle",{key:key, value:want});
   let on=(r.settings && r.settings[key]!==undefined) ? r.settings[key] : want;
-  if(key==="world") on=(on==="computer" || on===true);
   el.classList.toggle("on", on); refresh();
 }
 // 진짜 화면: 아기가 '컴퓨터 써도 돼?' 하고 물으면 위에 띄운다
