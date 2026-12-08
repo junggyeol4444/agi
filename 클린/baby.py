@@ -987,14 +987,14 @@ class Baby:
         _, stats = self._ltm()
         return stats.representation_mix(OBS_SCHEMA, ACTIONS)
 
-    def experiential_context_discriminators(self):
+    def experiential_context_discriminators(self, fresh=False):
         """Learn which observed features distinguish action consequences.
 
         Compare change distributions with and without each feature. No semantic
         labels or hidden environment state enter this representation.
         """
         _, stats = self._ltm()
-        return {a: v for a, v in stats.discriminators(OBS_SCHEMA).items() if a in ACTIONS}
+        return {a: v for a, v in stats.discriminators(OBS_SCHEMA, fresh=fresh).items() if a in ACTIONS}
 
     def experience_forecasts(self, signal=None):
         """Retrieve action-conditioned alternatives from executed experiences only.
@@ -1020,7 +1020,7 @@ class Baby:
             return frozen["statistics"]
         profiles, profile_support = self.experiential_concept_profiles(with_support=True)
         stats = (profiles, profile_support, self.representation_mix(),
-                 self.experiential_context_discriminators(), None)
+                 self.experiential_context_discriminators(fresh=frozen is None), None)
         if frozen is not None:
             frozen["statistics"] = stats
         return stats
@@ -1041,26 +1041,76 @@ class Baby:
             frozen[key] = idx
         return idx
 
+    # 겪은 상황 묶음과 지금 상황이 닮은 정도는 겪은 것이 쌓이며 아주 천천히 바뀐다. 그래서 상황마다 셈해 둔 값을 쓰고,
+    # 그 뒤로 겪은 걸음이 이만큼(또는 그때까지 겪은 것의 이 비율만큼) 늘면 다시 센다. 전에는 상상하는 상황마다 걸음마다
+    # 모든 묶음을 새로 셈해서, 오래 살수록 한 걸음이 느려졌다(800걸음째 100걸음에 48초, 3000걸음이면 한 시간 넘게).
+    # 묶음마다의 결과(무엇이 됐나)는 늘 지금 것을 쓴다 — 닮은 정도만 셈해 둔다.
+    # 어릴 땐(살아온 걸음이 GB_CACHE_FROM 전) 겪은 것이 빨리 바뀌고 셀 것도 적어 늘 새로 센다. 걸음 밖에서 볼 때(예측 보기·
+    # 다시 켠 뒤 견주기)도 늘 새로 센다 — 셈해 둔 값은 걸음 안에서 고를 때만 씀(다시 켜도 같은 예측).
+    GB_CACHE_FROM = 200
+    GB_REFRESH_MIN = 10
+    GB_REFRESH_FRAC = 0.2
+
     def _group_bases(self, current, actions):
         """겪은 상황 묶음마다 지금 상황과 닮은 정도(감각·기능, 구별 특징으로 줄임).
         예측과 '얼마나 겪어 봤나'가 같은 값을 쓴다."""
-        profiles, profile_support, mix, discriminators, _ = self._episode_statistics()
         _, stats = self._ltm()
+        now = int(self.lived or 0)
+        if getattr(self, "_frozen_choice", None) is None or now < self.GB_CACHE_FROM:
+            rows = {}                                   # 늘 새로 셈
+        else:
+            cache = getattr(self, "_gb_cache", None)
+            if cache is None:
+                cache = self._gb_cache = {}
+            ckey = frozenset(current)
+            ent = cache.get(ckey)
+            if ent is None or now - ent["at"] > max(self.GB_REFRESH_MIN, ent["at"] * self.GB_REFRESH_FRAC) or now < ent["at"]:
+                ent = cache[ckey] = {"at": now, "rows": {}}
+            rows = ent["rows"]
+        olds = getattr(self, "_gb_old", None)
+        if olds is None:
+            olds = self._gb_old = {}
+        stat = None
         for action, g in stats.groups_for(OBS_SCHEMA, actions):
-            old = set(g.before)
-            perceptual = 1.0 if old == current else self.sensory_similarity(old, current)
-            functional = 1.0 if old == current else self.experiential_context_similarity(old, current, profiles, mix=1.0, support=profile_support, action=action)
-            if old != current:
-                relevance = discriminators.get(action, {})
-                difference = old ^ current
-                # 짝 중 하나만 다른 것: 다른 특징마다 그 짝을 찾아본다(둘 다 다르면 안 셈)
-                idx = self._pair_index(action, relevance)
-                interaction = sum(w for t in difference for other, w in idx.get(t, ()) if other not in difference)
-                discount = 1.0 / (1.0 + sum(relevance.get(t, 0.0) for t in difference) + interaction)
-                perceptual *= discount
-                functional *= discount
-            base = (1 - mix[action]) * perceptual + mix[action] * functional
-            yield action, g, old, perceptual, functional, base
+            rk = (action, g.before)
+            old = olds.get(g.before)
+            if old is None:
+                old = olds[g.before] = set(g.before)
+            row = rows.get(rk)
+            if row is None:
+                if stat is None:
+                    stat = self._episode_statistics()
+                row = rows[rk] = self._group_base(current, action, old, stat)
+            yield (action, g, old) + row
+
+    def _group_base(self, current, action, old, stat):
+        """한 묶음(그 상황에서 그 행동)과 지금 상황이 닮은 정도: (감각, 기능, 둘을 섞은 것)."""
+        profiles, profile_support, mix, discriminators, _ = stat
+        if old == current:
+            return 1.0, 1.0, 1.0
+        perceptual = self.sensory_similarity(old, current)
+        functional = self.experiential_context_similarity(old, current, profiles, mix=1.0, support=profile_support, action=action)
+        relevance = discriminators.get(action, {})
+        difference = old ^ current
+        # 짝 중 하나만 다른 것: 다른 특징마다 그 짝을 찾아본다(둘 다 다르면 안 셈)
+        idx = self._pair_index(action, relevance)
+        interaction = sum(w for t in difference for other, w in idx.get(t, ()) if other not in difference)
+        discount = 1.0 / (1.0 + sum(relevance.get(t, 0.0) for t in difference) + interaction)
+        perceptual *= discount
+        functional *= discount
+        base = (1 - mix[action]) * perceptual + mix[action] * functional
+        return perceptual, functional, base
+
+    def _group_sums(self, g, frozen):
+        """한 묶음의 결과 무게 합과 지금 기분에 맞춘 무게 합(한 걸음 안에서는 같은 값이라 한 번만 셈)."""
+        key = ("gsum", id(g))
+        if frozen is not None and key in frozen:
+            return frozen[key]
+        out = (sum(v for v in g.rev_mass.values() if v),
+               sum(w / (1.0 + abs(self.mood - m / 100.0)) for m, w in g.rev_mood.items()) if g.rev_known else 0.0)
+        if frozen is not None:
+            frozen[key] = out
+        return out
 
     def exploration_weights(self, signal):
         """그 상황에서 행동마다 '얼마나 덜 겪어 봤나'만(예측 결과 목록 없이). 상상한 다음 상황용."""
@@ -1080,10 +1130,11 @@ class Baby:
         for action, g, old, perceptual, functional, base in self._group_bases(current, support):
             if not base:
                 continue
-            support[action] += base * sum(v for v in g.rev_mass.values() if v)
+            g_mass, g_mood = self._group_sums(g, frozen)
+            support[action] += base * g_mass
             if g.rev_known:
                 known[action] += base * g.rev_known
-                mass[action] += base * sum(w / (1.0 + abs(self.mood - m / 100.0)) for m, w in g.rev_mood.items())
+                mass[action] += base * g_mood
         out = {a: 1.0 / (1.0 + max(0.0, support[a] - known[a]) + mass[a]) for a in ACTIONS}
         if frozen is not None:
             frozen[key] = out
@@ -1099,23 +1150,33 @@ class Baby:
         profiles, profile_support, mix, discriminators, _ = self._episode_statistics()
         channels = {a: [defaultdict(float), defaultdict(float)] for a in ACTIONS}
         _, stats = self._ltm()
+        ckey = frozenset(current)
+        oc = getattr(self, "_outcome_keys", None)
+        if oc is None or len(oc) > 200000:               # 너무 커지면 비우고 다시 쌓음
+            oc = self._outcome_keys = {}
         if observed is not None:
             # One pass over context groups (every remembered experience is in a group).
             for action, g, old, perceptual, functional, base in self._group_bases(current, votes):
                 if not base:
                     continue
+                same = current == old
                 for after, mass in g.rev_mass.items():
                     if not mass:
                         continue
                     similarity = base * mass
-                    if current != old:
-                        removed = old - set(after)
-                        added = set(after) - old
-                        outcome = tuple(sorted((current - removed) | added))
+                    # 지금 상황에 그 묶음의 바뀜(빠진 것·생긴 것)을 얹은 결과 — 같은 셋이면 늘 같아서 셈해 둔 것을 씀
+                    okey = (ckey, g.before, after)
+                    outcome = oc.get(okey)
+                    if outcome is None:
+                        if not same:
+                            af = set(after)
+                            outcome = tuple(sorted((current - (old - af)) | (af - old)))
+                        else:
+                            outcome = tuple(sorted(set(after)))
+                        oc[okey] = outcome
+                    if not same:
                         channels[action][0][outcome] += perceptual * mass
                         channels[action][1][outcome] += functional * mass
-                    else:
-                        outcome = tuple(sorted(set(after)))
                     votes[action][outcome] += similarity
                     (direct_votes if current == old else transfer_votes)[action][outcome] += similarity
                 if g.rev_known:

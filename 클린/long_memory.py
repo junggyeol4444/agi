@@ -146,6 +146,7 @@ class LearningStats:
         self.d_present = defaultdict(lambda: defaultdict(lambda: defaultdict(Counter)))
         self.d_joint = defaultdict(lambda: defaultdict(lambda: defaultdict(Counter)))
         self._disc = {}
+        self._disc_at = {}                                # schema -> 구별 특징을 셈했을 때 겪은 수
         self.plan_index = defaultdict(lambda: defaultdict(list))  # schema -> signature -> records
         self.reobs = defaultdict(lambda: defaultdict(list))       # (schema, action) -> after_key -> ticks
         self.counts = Counter()                                   # schema -> executed experiences
@@ -206,7 +207,13 @@ class LearningStats:
             self.d_present[schema][action][token][delta] += 1
         for pair in combinations(sorted(before_set), 2):
             self.d_joint[schema][action][pair][delta] += 1
-        self._disc.pop(schema, None)
+        # 구별 특징은 겪은 것이 쌓일수록 천천히 바뀐다: 셈한 때보다 겪은 수가 10개 또는 5% 넘게 늘었을 때만 다시 센다
+        # (전에는 경험 하나마다 다시 세서 걸음마다 시간이 들었다)
+        # (처음 200개까지는 늘 다시 셈 — 어릴 땐 빨리 바뀌고 셀 것도 적다)
+        at = self._disc_at.get(schema)
+        n = self.counts[schema]
+        if at is None or n < 200 or n - at > max(10, at * 0.05):
+            self._disc.pop(schema, None)
         # later re-observations (speech drive decay)
         self.reobs[(schema, action)][akey].append(ep.get("tick", -1))
         # plan evidence (verified once, against the contiguous recent history)
@@ -368,8 +375,9 @@ class LearningStats:
             out[a] = rates[1] / sum(rates)
         return out
 
-    def discriminators(self, schema):
-        if schema in self._disc:
+    def discriminators(self, schema, fresh=False):
+        """fresh: 셈해 둔 것을 쓰지 않고 지금 것으로 다시 셈(걸음 밖에서 볼 때 — 다시 켜도 같은 값)."""
+        if schema in self._disc and not fresh:
             return self._disc[schema]
         result = {}
         for action, rows in self.d_present[schema].items():
@@ -396,6 +404,7 @@ class LearningStats:
                 if extra > 0:
                     result[action][pair] = extra
         self._disc[schema] = result
+        self._disc_at[schema] = self.counts[schema]
         return result
 
     def plan_records(self, schema, signature):
