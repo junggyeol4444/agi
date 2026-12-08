@@ -2402,6 +2402,7 @@ class Baby:
     def _after_computer_step(self, env, action):
         """한 걸음 뒤: 본 단어, 읽은 페이지, 들은 말, 사람의 부탁을 기억에 넣는다."""
         tick = self.lived
+        learned_now = None                      # 이번 걸음에 처음 알게 된 것(읽음·물어서 들음)
         if not isinstance(getattr(self, "grounding", None), dict):
             self.grounding = {}
         if not isinstance(getattr(self, "curiosity", None), dict):
@@ -2435,6 +2436,7 @@ class Baby:
             else:
                 self._recall().reread(title, tick, boost)      # 다시 읽음: 조금 세짐
             if rp["times"] == 1:
+                learned_now = title
                 morph.observe(text)          # 읽은 글로 말 조각을 배운다
                 for sent in re.split(r"[.!?]\s*", text):
                     if sent.strip():
@@ -2476,7 +2478,8 @@ class Baby:
             ans = env.last_answer
             word = ans.get("word") or read["title"]
             self._person_here(tick, [word])                 # 물었더니 사람이 대답했다(사람이 곁에 있음)
-            rec = {"text": ans.get("text"), "tick": tick, "from": ans.get("who") or getattr(env.person, "kind", None)}
+            rec = {"text": ans.get("text"), "tick": tick, "from": ans.get("who") or getattr(env.person, "kind", None),
+                   "how": "대답"}                   # 물어서 들은 말(사람이 그냥 한 말·알려 준 말과 가려서 겪는다)
             page = self.read_pages.get(word)
             if page and rec["text"] not in (None, "몰라"):
                 rec["matches_reading"] = (rec["text"] == page.get("text"))
@@ -2490,12 +2493,10 @@ class Baby:
                 self._said_self = None
             rec["asked"] = ans.get("asked")
             rec["understood"] = answered
+            if answered and str(rec["text"] or "").strip(" ?") not in ("", "몰라", "응", "…"):
+                learned_now = word
             if ans.get("recast"):
                 self._hear_recast(ans["recast"], word)
-            g_now = self.current_goal or {}
-            if g_now.get("word") and str(word).rsplit(".", 1)[0] == str(g_now["word"]).rsplit(".", 1)[0] and (
-                    not answered or rec["text"] in (None, "몰라", "응?")):
-                g_now["ask_fail"] = g_now.get("ask_fail", 0) + 1      # 찾는 걸 물어봤는데 소용없었다
             if answered:
                 self._hear_for_hypotheses(word, rec["text"], tick)
                 self._note_answer_shape(getattr(self, "_asked_frame", None), word, rec["text"])
@@ -2539,6 +2540,9 @@ class Baby:
             # 반응이 끝내 없었다: 해 본 것이 맞았는지 모른 채 끝 → 맞지 않았던 것으로 배운다('그냥'은 모름으로 둠)
             self._clog(f"⌛ '{pend['text']}' — 반응 없음 ({pend.get('option')})")
             self._end_exchange(None)
+        pend = getattr(self, "pending_utterance", None) or {}
+        if learned_now and pend.get("word") == learned_now and pend.get("tick") != tick:
+            self._take_turn(env, learned_now)          # 이야기하던 그것을 이제 알게 됐다: 또 말할 차례
         self._map_note(env, action)
         fev = getattr(env, "friend_event", None)
         if fev:
@@ -3034,6 +3038,22 @@ class Baby:
                 self._say(env, say, to=source if source == "친구" else None, who=source, why=option)
             return say
         return "…"
+
+    def _take_turn(self, env, word):
+        """주고받는 중에 이야기하던 그것을 새로 알게 됐다(읽음·물어서 들음): 한 번 더 할 차례. 사람은 들은 순간에 한 번
+        말하고 마는 게 아니라, 알게 된 걸 이어서 말한다(2026-12-08 사용자: "니들같은 ai나 한번 말하는거지 얘는 인간
+        처럼"). 무엇을 할지는 그 말투에서 겪은 대로 고른다('그냥'도 있음). 사람이 반응하면 그동안 한 것 모두가 결과를 받는다."""
+        pend = getattr(self, "pending_utterance", None) or {}
+        frame, source = pend.get("frame"), pend.get("source")
+        if not frame or source not in self.PERSON_SOURCES:
+            return None
+        f = self._language()[1]
+        option = f.choose(frame, allowed=self._responses_for(word, frame))
+        pend.setdefault("did", []).append([frame, option])
+        pend["option"] = option
+        reply = self._do_response(option, word, frame, source, env, pend.get("text"))
+        self._clog(f"🗣 '{word}' 알게 됨 → {option}" + (f": {str(reply)[:30]}" if option.startswith("말:") else ""))
+        return option
 
     SELF_TALK = "(스스로 말함)"     # 스스로 말을 걸 때 무엇을 쳤나를 배우는 자리(들은 말투가 없을 때)
 

@@ -831,8 +831,10 @@ class SimPerson:
                     return {"type": "teach", "word": p["word"], "text": page["text"]}
                 return None
             wait = {"mention": 12, "question": self.QUESTION_PATIENCE, "why": self.QUESTION_PATIENCE}.get(p["intent"], self.PATIENCE)
-            if p.get("demo"):
-                wait = max(wait, self.PATIENCE)       # 해 보이는 동안은 기다림
+            if p["intent"] in ("question", "why") and getattr(screen, "title", None) == p["word"]:
+                p["looked"] = True                   # 물은 그걸 아기가 찾아보는 게 보인다
+            if p.get("demo") or p.get("looked"):
+                wait = max(wait, self.PATIENCE)       # 해 보이는 동안·아기가 찾아보는 동안은 기다려 줌(사람 쪽 사정)
             if p["age"] >= wait:
                 self.pending = None
                 if p.get("demo"):                 # 해 보이다 못 끝냄(길을 못 찾음): 조용히 그만둠
