@@ -792,7 +792,7 @@ class SimPerson:
                     self.pending = None
                     self._end_help(p, False)
                     return self._tone(False)
-                else:
+                elif p["age"] < self.PATIENCE:   # 기다리는 동안만 귀띔(전에는 귀띔하느라 끝내 그만두지 않을 수 있었음)
                     hint = self._maybe_hint(screen, p)
                     if hint is not None:
                         return hint

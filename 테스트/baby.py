@@ -3148,7 +3148,8 @@ class Baby:
         if not pend:
             return
         m, f = self._language()
-        did = [d for d in pend.get("did") or [] if d and d[1]]
+        # 같은 말투에 같은 반응을 여러 번 했어도(같은 귀띔을 거듭 들음) 한 번 주고받은 것은 한 번으로 셈
+        did = [list(k) for k in dict.fromkeys(tuple(d) for d in pend.get("did") or [] if d and d[1])]
         env = getattr(self, "_env", None)
         if not neutral:
             for fr_, opt in did:
