@@ -1,6 +1,6 @@
-"""Run the round 132 show-then-tell test in an isolated temporary folder (no network).
+"""Run the round 133 respond-by-experience test in an isolated temporary folder (no network).
 
-Usage: python round132_tests/run_round132_tell.py
+Usage: python round133_tests/run_round133_respond.py
 """
 from pathlib import Path
 import shutil
@@ -9,10 +9,10 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST = Path(__file__).resolve().parent / "test_tell_instead.py"
+TEST = Path(__file__).resolve().parent / "test_respond.py"
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="baby-round132-tell-") as td:
+    with tempfile.TemporaryDirectory(prefix="baby-round133-respond-") as td:
         d = Path(td)
         for name in ("baby.py", "computer_world.py", "long_memory.py", "language_learning.py", "memory_vault.py", "concepts.py", "hypotheses.py", "screen_world.py", "web_source.py", "person_watch.py", "recall_practice.py", "learning_progress.py", "download_guard.py", "config.py"):
             shutil.copy(ROOT / name, d / name)

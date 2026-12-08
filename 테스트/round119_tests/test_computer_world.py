@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory() as td:
 
     # 5) people speak in varied ways; the baby tries something and learns from their tone
     m, f = b._language()
-    tried = [h for h in f.history if h[2] != "ignore"]
+    tried = [h for h in f.history if h[2] != "그냥"]
     assert tried, "never tried to act on what a person said"
     assert f.tone_words, "never heard a reaction"
     print("utterances acted on", len(tried), "good", sum(1 for h in tried if h[3]), flush=True)
@@ -106,8 +106,8 @@ with tempfile.TemporaryDirectory() as td:
     assert b.pending_utterance.get("source") == "human"
     title = sorted(b.read_pages)[0]
     b._recall().reread(title, b.lived)            # 다시 읽음(기억 세기만 붙음)
-    text, where = b._answer_text(title)
-    assert text == b.read_pages[title]["text"] and "직접 읽음" in where
+    text, _how = b._say_content("말:읽은 것", title)      # 읽은 것을 말할 땐 읽은 그대로
+    assert text == b.read_pages[title]["text"]
 
     # 9) save / restore
     b.computer_request("나무")
@@ -178,14 +178,16 @@ with tempfile.TemporaryDirectory() as td:
 
     # 12b) saying "몰라" to a question gets taught, not scolded; the baby keeps it as heard
     sp = cw.SimPerson(w.source, random.Random(1))
+    sp.DEMO_QUESTION_RATE = 0.0                    # 이 확인에선 같이 찾아보기 없이 바로 알려 줌
     sp.pending = {"intent": "question", "word": "사과", "age": 0}
     sp.hear("몰라"); ev = sp.maybe_talk(w.screen)
     assert ev["type"] == "teach" and ev["text"] == w.source.page("사과")["text"] and sp.pending is None
-    b.pending_utterance = {"frame": "_ ~는 뭐야", "word": "사과", "option": "answer", "tick": b.lived, "text": "사과는 뭐야?"}
+    b.pending_utterance = {"frame": "_ ~는 뭐야", "word": "사과", "option": "말:몰라", "tick": b.lived, "text": "사과는 뭐야?",
+                           "did": [["_ ~는 뭐야", "말:몰라"]], "source": "simulation"}
     n_before = len(b.heard_answers.get("사과", []))
     b._hear_teaching(ev, "simulation")
     assert b.heard_answers["사과"][-1]["taught"] and len(b.heard_answers["사과"]) == n_before + 1
-    assert b._language()[1].history[-1][2:] == ("answer", True) and not b.pending_utterance
+    assert not b.pending_utterance                 # 알려 줌은 좋다·아니다가 아님(셈 안 함) — 주고받음은 끝
     print("taught when it said it did not know ok", flush=True)
 
     # 13) real files: only inside the allowed folder, read only, nothing written

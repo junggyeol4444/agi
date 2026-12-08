@@ -29,13 +29,13 @@ def main():
     for _ in range(5):
         f.learn_target("_ 파일 열어줘", "file")
         f.learn_form("_ 파일 열어줘", ".txt")
-        f.update("_ 파일 열어줘", "find", True, 1)
+        f.update("_ 파일 열어줘", "찾아보기", True, 1)
     same = "_ ~류 파일 열어줘"
     page = "_ 페이지 열어줘"
     first = (f.target_kind(same), dict(f.form_counts(same)))
     results.append(check(f"빈자리 뒤 말이 모두 같으면 빌려 옴 {first}", first == ("file", {".txt": 5})))
 
-    other = (f.target_kind(page), dict(f.form_counts(page)), round(f.belief(page)["find"], 2))
+    other = (f.target_kind(page), dict(f.form_counts(page)), round(f.belief(page)["찾아보기"], 2))
     results.append(check(f"가르는 말이 다르면 화면·꼬리는 안 빌림 {other[:2]}, 찾기는 끝말이 같은 말투에서 빌림({other[2]})",
                          other[:2] == (None, {}) and other[2] > 0.5))
 

@@ -4,7 +4,7 @@
   2. 다시 읽으면 세진다. 안 쓴 기억은 세지지 않을 뿐 약해지지 않는다.
   3. 여러 기억 중 많이 쓴 것이 더 세다(먼저 떠오르는 쪽). 모르는 말은 0.
   4. 저장·되살리기.
-  5. 엔진: 처음 읽으면 기억 세기 시작. 아주 오래 지나도 읽은 그대로 대답(요지로 줄지 않음), 아는 느낌은 '읽음'.
+  5. 엔진: 처음 읽으면 기억 세기 시작. 아주 오래 지나도 읽은 그대로 말함(요지로 줄지 않음).
      혼자 떠올려 보다가 다시 읽으러 가는 일은 없음. 저장 후에도 그대로, 성장 보기에 '기억 세기'.
 """
 import pathlib
@@ -69,10 +69,9 @@ def main():
         results.append(check("엔진: 처음 읽으면 기억 세기 시작", "고래" in bb._recall().items
                              and bb._recall().items["고래"]["reads"] == 1))
         bb.lived += 10 ** 5                                   # 아주 오래 지난 것처럼
-        said = bb._answer_text("고래")
-        kbin = bb._know_bin("고래", said[1])
-        results.append(check(f"엔진: 아주 오래 지나도 읽은 그대로 대답 {said[1]}, 아는 느낌 '{kbin}'",
-                             said == (bb.read_pages["고래"]["text"], "📖 직접 읽음") and kbin == "읽음"))
+        said = bb._say_content("말:읽은 것", "고래")
+        results.append(check(f"엔진: 아주 오래 지나도 읽은 그대로 말함 {str(said[0])[:20]}",
+                             said[0] == bb.read_pages["고래"]["text"]))
         results.append(check("엔진: 혼자 떠올려 보다가 다시 읽으러 가는 일 없음(꺼내 보기·요지 없음)",
                              not hasattr(bb, "_practice_recall") and not hasattr(bb, "_recall_text")
                              and "읽음·흐림" not in bb._knows()["bins"]))

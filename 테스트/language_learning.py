@@ -15,8 +15,17 @@ from collections import Counter, defaultdict
 import random
 import re
 
-OPTIONS = ("find", "answer", "ignore")
-_PRIOR = {"find": (1.0, 1.0), "answer": (1.0, 1.0), "ignore": (1.0, 2.0)}   # 말투마다 처음 믿음(겪기 전)
+# 사람 말을 들은 뒤 아기가 하는 반응(2026-12-08 사용자가 정함: 정해 둔 '찾기·대답·그냥 듣기' 셋 대신, 몸 동작이나 말 중에서
+# 겪은 결과로 고름). 이름은 그대로 화면·기록에 보인다.
+JUST = "그냥"            # 하던 대로(눈길은 들은 낱말에 둔 채)
+SEEK = "찾아보기"        # 그 낱말을 화면에 띄우러 감 — 그 말투 뒤에 그게 화면에 보일 때 좋아한 걸 겪은 뒤에만 고를 수 있음
+BODY = ("몸:읽기", "몸:누르기", "몸:뒤로", "몸:찾기 칸", "몸:실행", "몸:처음 화면")   # 그 낱말에 몸 동작 하나
+SAY_READ, SAY_HEARD, SAY_ECHO, SAY_ASK, SAY_DUNNO = "말:읽은 것", "말:들은 것", "말:따라", "말:물음", "말:몰라"
+SAYS = (SAY_READ, SAY_HEARD, SAY_ECHO, SAY_ASK, SAY_DUNNO)
+OPTIONS = (JUST, SEEK) + BODY + SAYS
+# 처음 믿음(겪기 전). '그냥'은 결과를 알기 어려워 조금 낮게 — 아기는 들으면 뭐든 해 본다(해 봐야 배운다).
+_PRIOR = {o: ((1.0, 2.0) if o == JUST else (1.0, 1.0)) for o in OPTIONS}
+_OLD_NAMES = {SEEK: "find", SAY_READ: "answer", JUST: "ignore"}   # 예전 기억(찾기·대답·그냥 듣기)을 옮길 때
 MAX_SUFFIX = 3
 _SPLIT = re.compile(r"[\s\.,!?\"'“”‘’()\[\]{}<>:;·…~\-–—/？！]+")
 
@@ -112,8 +121,7 @@ class FrameLearner:
 
     def __init__(self, rng=None):
         self.rng = rng or random.Random()
-        # 틀 -> 선택 -> [성공+1, 실패+1]. '그냥 듣기'는 결과를 알 수 없어 처음부터 조금 낮게:
-        # 아기는 들으면 뭐든 해 본다(해 봐야 배운다).
+        # 말투 -> 반응 -> [좋음+1, 아님+1](반응은 OPTIONS — 몸 동작·말·찾아보기·그냥)
         self.values = defaultdict(lambda: {o: list(v) for o, v in _PRIOR.items()})
         self.heard = Counter()            # 말 조각이 사람 말에 나온 횟수(내용어/기능어 구분용)
         self.tone_words = defaultdict(lambda: [0, 0])   # 단어 -> [좋음과 같이, 아님과 같이]
@@ -126,7 +134,7 @@ class FrameLearner:
         self.sounds = {}                    # 들은 소리(나눈 자리 없이) -> 지금 그 소리를 알아듣는 말투
         self.carries = []                   # 같은 소리를 새로 나눠 듣고 겪은 걸 옮긴 것(최근) [옛 말투, 새 말투]
         self.carried = 0
-        self.tell_endings = Counter()       # 사람이 무엇을 알려 줄 때(모른다고 한 뒤 등) 말끝 소리('야') -> 횟수
+        self.heard_how = defaultdict(lambda: [1.0, 1.0])   # '들은 것'을 말할 때 어떻게 들은 말이었나(대답·알려 줌·그냥 한 말) -> [좋음, 아님]
 
     # 내용어: 사람 말에서 드물게 나오는 조각(자주 나오는 건 '찾아줘' 같은 기능 조각)
     def content_word(self, segs, known, things=None):
@@ -183,16 +191,17 @@ class FrameLearner:
             b_old, b_new = self._backoff(old), self._backoff(new)
             for o in OPTIONS:
                 for i in (0, 1):
-                    net = ov[o][i] - _PRIOR[o][i]
+                    net = ov.get(o, _PRIOR[o])[i] - _PRIOR[o][i]
                     if net <= 0:
                         continue
-                    nv[o][i] += net
-                    if o != "ignore" and b_old != b_new:
+                    nv.setdefault(o, list(_PRIOR[o]))[i] += net
+                    if o != JUST and b_old != b_new:
                         # 비슷한 말투(빈자리 뒤 말이 같은 것)에 빌려주던 몫도 새로 나눈 말투 쪽으로 옮김
                         if b_new is not None:
-                            self.values[b_new][o][i] += net
+                            self.values[b_new].setdefault(o, list(_PRIOR[o]))[i] += net
                         if b_old is not None and b_old in self.values:
-                            self.values[b_old][o][i] = max(_PRIOR[o][i], self.values[b_old][o][i] - net)
+                            row = self.values[b_old].setdefault(o, list(_PRIOR[o]))
+                            row[i] = max(_PRIOR[o][i], row[i] - net)
         k_old, k_new = self._kind_key(old), self._kind_key(new)
         for table in (self.targets, self.forms, self.not_targets):
             moved = table.pop(old, None)
@@ -236,9 +245,10 @@ class FrameLearner:
         own = self.values[frame]
         b = self._backoff(frame)
         if b is None:
-            return {o: list(v) for o, v in own.items()}
+            return {o: list(own.get(o, _PRIOR[o])) for o in OPTIONS}
         other = self.values[b]
-        return {o: [own[o][0] + 0.5 * (other[o][0] - 1.0), own[o][1] + 0.5 * (other[o][1] - 1.0)]
+        g = lambda d, o: d.get(o, _PRIOR[o])
+        return {o: [g(own, o)[0] + 0.5 * (g(other, o)[0] - 1.0), g(own, o)[1] + 0.5 * (g(other, o)[1] - 1.0)]
                 for o in OPTIONS}
 
     def choose(self, frame, allowed=OPTIONS):
@@ -257,75 +267,64 @@ class FrameLearner:
         """이 말투(빈자리에 무엇이 들어가든 같은 말)에 무언가 해 보고(찾기·대답) 사람 반응을 겪은 적이 있나 — 겪어 온
         말투면 부탁·물음 같은 늘 듣는 말이고, 처음 듣는 말이면 무엇에 대해 새로 알려 주는 말일 수 있다."""
         v = self.values.get(self.current(frame))
-        return v is not None and any(v[o][0] + v[o][1] > sum(_PRIOR[o]) for o in ("find", "answer"))
+        return v is not None and any(sum(v.get(o, _PRIOR[o])) > sum(_PRIOR[o]) for o in OPTIONS if o != JUST)
 
     def belief(self, frame):
         frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         c = self._counts(frame)
         return {o: c[o][0] / (c[o][0] + c[o][1]) for o in OPTIONS}
 
-    def evidence(self, frame, option="find"):
+    def evidence(self, frame, option=SEEK):
         """그 말투에 그 행동을 해 보고 좋았던/아니었던 수(비슷한 말투에서 빌려 온 것 포함)."""
         frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         c = self._counts(frame)[option]
         return max(0.0, c[0] - 1.0), max(0.0, c[1] - 1.0)
 
     def update(self, frame, option, success, tick=None):
+        """그 말투에 그 반응을 해 보고 사람 반응이 좋았나/아니었나."""
         frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
-        if option == "ignore":
-            # 그냥 둔 것은 결과를 모른다(아무 반응이 없어도 성공/실패를 알 수 없음).
-            self.history.append((tick, frame, option, None))
+        if option not in OPTIONS:
             return
         v = self.values[frame]
-        v[option][0 if success else 1] += 1.0
+        v.setdefault(option, list(_PRIOR[option]))[0 if success else 1] += 1.0
         self.last[frame] = [option, bool(success)]
         b = self._backoff(frame)
         if b is not None:
-            self.values[b][option][0 if success else 1] += 1.0
-        # 다른 선택이 맞았다면 '그냥 두기'는 틀린 셈이다
-        if success:
-            v["ignore"][1] += 0.5
+            self.values[b].setdefault(option, list(_PRIOR[option]))[0 if success else 1] += 1.0
         self.history.append((tick, frame, option, bool(success)))
+        del self.history[:-2000]
 
-    @staticmethod
-    def ending_of(text):
-        """말끝: 말의 마지막 소리(글자 하나 — 문장부호 빼고). 아이는 말끝 소리를 잘 듣는다. 끝부분을 아직 못 나눈 말
-        ('이룸이야')이어도, 받침에 따라 끝부분이 달라도('…이야'·'…야') 마지막 소리는 같다."""
-        t = _SPLIT.sub(" ", str(text or "")).strip()
-        return t[-1] if t else None
+    def tried(self, frame_values):
+        """그 말투에서 겪은 수(처음 믿음 빼고)."""
+        return sum(a + b - sum(_PRIOR.get(o, (1.0, 1.0))) for o, (a, b) in frame_values.items())
 
-    def learn_telling(self, text):
-        """사람이 무엇을 알려 준 말의 말끝을 겪음 — 이런 말끝은 알려 주는 말에 붙는다는 걸 쌓아 간다."""
-        e = self.ending_of(text)
-        if e:
-            self.tell_endings[e] += 1
+    def learn_heard_how(self, how, success):
+        if how:
+            self.heard_how[how][0 if success else 1] += 1.0
 
-    def sounds_like_telling(self, text, frame):
-        """처음 듣는 말투인데 말끝이 알려 줄 때 늘 듣던 소리면(두 번 넘게 겪음) 알려 주는 말로 들린다."""
-        e = self.ending_of(text)
-        return bool(e) and self.tell_endings.get(e, 0) >= 2 and not self.experienced(frame)
-
-    def learn_ignore(self, frame, success, tick=None):
-        """그냥 두었는데 그 사람이 반응했다('아니야'·'좋아'·👍/👎): 그냥 둔 게 맞았는지 그 반응으로 배운다. 반응이 없거나
-        새 말이 온 건 여전히 모르는 것으로 둔다(update는 그냥 두기를 셈하지 않음)."""
-        frame = self.current(frame)
-        v = self.values[frame]
-        v["ignore"][0 if success else 1] += 1.0
-        self.last[frame] = ["ignore", bool(success)]
-        b = self._backoff(frame)
-        if b is not None:
-            self.values[b]["ignore"][0 if success else 1] += 1.0
-        self.history.append((tick, frame, "ignore", bool(success)))
+    def pick_heard(self, records):
+        """들은 말 가운데 말할 것: 어떻게 들은 말(대답·알려 줌·그냥 한 말)을 말했을 때 좋아했나를 겪은 대로(해 보며 배움)."""
+        if not records:
+            return None
+        best, top = None, -1.0
+        for r in records:
+            a, b = self.heard_how[r.get("how") or "들음"]
+            s = self.rng.betavariate(a, b) + 1e-6 * (r.get("tick") or 0)
+            if s > top:
+                best, top = r, s
+        return best
 
     def question_frames(self):
-        """대답해 줬을 때 사람이 좋아했던 틀 = 남이 나에게 묻던 말투(배운 것)."""
+        """아는 걸 말해 줬을 때(읽은 것·들은 것) 사람이 좋아했던 틀 = 남이 나에게 묻던 말투(배운 것)."""
         out = []
         for key, v in self.values.items():
             if not isinstance(key, str) or "_" not in key.split():
                 continue
-            a, b = v["answer"]
-            if a + b - 2 >= 1 and a / (a + b) > 0.5:
-                out.append(key)
+            for o in (SAY_READ, SAY_HEARD):
+                a, b = v.get(o, _PRIOR[o])
+                if a + b - 2 >= 1 and a / (a + b) > 0.5:
+                    out.append(key)
+                    break
         return out
 
     def choose_question(self):
@@ -458,16 +457,17 @@ class FrameLearner:
                 "not_targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.not_targets.items()},
                 "last": {k: list(v) for k, v in self.last.items() if isinstance(k, str)},
                 "sounds": dict(self.sounds), "carries": [list(c) for c in self.carries], "carried": self.carried,
-                "tell_endings": dict(self.tell_endings)}
+                "heard_how": {k: list(v) for k, v in self.heard_how.items()}}
 
     def restore(self, d):
         if not isinstance(d, dict):
             return
         for k, v in d.get("values", {}).items():
             key = tuple(k.split("\x00")) if "\x00" in k else k
-            self.values[key] = {o: list(v.get(o, [1.0, 2.0] if o == "ignore" else [1.0, 1.0])) for o in OPTIONS}
+            self.values[key] = {o: list(v.get(o) or v.get(_OLD_NAMES.get(o)) or _PRIOR[o]) for o in OPTIONS}
         self.heard = Counter(d.get("heard", {}))
-        self.tell_endings = Counter(d.get("tell_endings", {}))
+        for k, v in d.get("heard_how", {}).items():
+            self.heard_how[k] = list(v)
         for k, v in d.get("tone_words", {}).items():
             self.tone_words[k] = list(v)
         self.history = [tuple(h) for h in d.get("history", [])]
@@ -483,7 +483,8 @@ class FrameLearner:
             key = tuple(k.split("\x00")) if "\x00" in k else k
             self.not_targets[key] = Counter(v)
         if "last" in d:
-            self.last = {k: list(v) for k, v in d["last"].items()}
+            old_to_new = {v: k for k, v in _OLD_NAMES.items()}
+            self.last = {k: [old_to_new.get(v[0], v[0])] + list(v[1:]) for k, v in d["last"].items()}
         else:                                # 예전 기억: 겪은 기록에서 말투마다 마지막 것을 찾음
             self.last = {}
             for h in self.history:
@@ -502,7 +503,7 @@ class FrameLearner:
         groups = defaultdict(list)
         for frame, v in list(self.values.items()):
             if isinstance(frame, str) and "_" in frame.split():
-                n = sum(v[o][i] - _PRIOR[o][i] for o in OPTIONS for i in (0, 1))
+                n = sum(v.get(o, _PRIOR[o])[i] - _PRIOR[o][i] for o in OPTIONS for i in (0, 1))
                 groups[self.sound_of(frame)].append((n, frame))
         for key, rows in groups.items():
             rows.sort(key=lambda r: (-r[0], r[1]))

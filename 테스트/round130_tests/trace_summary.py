@@ -34,18 +34,20 @@ def classify(trace):
             c = "물음: 몰라 → 배움"
         elif not heard_right:
             c = "말을 잘못 들음"
-        elif e["intent"] != "question" and h.get("opt") == "answer":
-            c = "할 일인데 말로 대답"
-        elif h.get("opt") == "find":
+        elif e["intent"] != "question" and str(h.get("opt") or "").startswith("말:"):
+            c = "할 일인데 말로 반응"
+        elif h.get("opt") == "찾아보기":
             c = "찾기 못 함(말은 맞게 들음)"
-        elif h.get("opt") == "ignore":
+        elif str(h.get("opt") or "").startswith("몸:"):
+            c = "몸 동작으로 반응했지만 못 함"
+        elif h.get("opt") == "그냥":
             c = "그냥 둠"
         else:
             c = "물음: 대답 틀림"
         b = h.get("belief") or {}
         out.append({"t": e.get("t"), "intent": e["intent"], "word": e.get("word"), "heard": h.get("word"),
                     "frame": h.get("frame"), "opt": h.get("opt"), "age": end.get("age"), "why": c,
-                    "find_over_answer": b.get("find", 0) > b.get("answer", 0)})
+                    "find_over_answer": b.get("찾아보기", 0) > b.get("말:읽은 것", 0)})
     return out
 
 
@@ -53,7 +55,7 @@ def stuck(trace, at_least=3):
     """같은 말투에서 같은 선택이 잇달아 at_least번 이상 틀린 것(굳은 버릇)."""
     seq = defaultdict(list)
     for e in trace:
-        if e.get("k") == "upd" and isinstance(e.get("frame"), str) and e.get("opt") != "ignore":
+        if e.get("k") == "upd" and isinstance(e.get("frame"), str) and e.get("opt") != "그냥":
             seq[e["frame"]].append((e.get("opt"), e.get("ok")))
     found = {}
     for frame, rows in seq.items():

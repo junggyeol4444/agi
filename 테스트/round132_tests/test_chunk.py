@@ -99,6 +99,7 @@ def main():
         bb._after_computer_step(env, "wait")
         interrupted = bb._chunk_run is None and list(runs) == runs_before
         env.last_event = None
+        bb._body_next, bb.pending_utterance = None, {}     # 그 말에 한 반응·주고받음은 여기서 끝(아래 확인과 섞이지 않게)
         page_screen = env.screen
         env.screen = cw.Screen("page", "다른곳", ["다른곳"], set(), source="x")
         bb._chunk_start(g, "search")

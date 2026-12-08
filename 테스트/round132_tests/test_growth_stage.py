@@ -43,7 +43,7 @@ def main():
         m, f = bb._language()
         for fr in ("_ 찾아줘", "_ 보여줘", "_ 열어줘"):
             for _ in range(4):
-                f.update(fr, "find", True, bb.lived)
+                f.update(fr, "찾아보기", True, bb.lived)
         s2 = baby.stage_for_learning(bb)
         results.append(check("사람 부탁을 처음 해내면 1단계, 여러 말투를 알아들으면 2단계",
                              s1["id"] == 1 and s2["id"] == 2 and s2["name"] == "말 알아듣기"))

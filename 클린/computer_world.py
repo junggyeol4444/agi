@@ -406,6 +406,9 @@ class SimPerson:
     SEEK_SELF_FIND = 0.08    # 여섯 번 넘게 해 본 뒤엔 걸음마다 이 확률로 스스로 찾아냄
     AWAY_RATE = 0.01         # 할 일이 없을 때 걸음마다 이 확률로 잠깐 자리를 비움
     AWAY_STEPS = 12          # 이만큼 있다가 돌아옴
+    # 아기가 '몰라'라고 하면(사용자가 정함 2026-12-08): 할 일 부탁이면 사람이 직접 해 보이고(아기는 보고 배움), 물음이면 가끔
+    # '같이 찾아보자' 하고 찾아서 그 글을 보여 주며 알려 준다(모르면 찾아본다를 보고 배우게 — 자라면 스스로 찾게).
+    DEMO_QUESTION_RATE = 0.3  # 물음에 '몰라'일 때 같이 찾아보는 비율(나머지는 바로 알려 줌) — 정해 둔 값
 
     def __init__(self, source, rng, talk_rate=0.2, wrong_rate=0.1, unknown_rate=0.1):
         self.source, self.rng = source, rng
@@ -425,6 +428,7 @@ class SimPerson:
         self._away_rng = random.Random(hash(_st) ^ 0x2F2F)   # 자리 비우기만 쓰는 주사위
         self.away = 0                 # 자리를 비운 동안 남은 걸음
         self.beliefs = None           # 사람이 아는 파일 자리 {이름(확장자 뺌): 폴더} — 사람이 본 대로(틀릴 수 있음)
+        self.demoing = None           # 사람이 직접 해 보이는 중인 부탁(아기 손 대신 사람 손으로 화면을 움직임)
 
     def answer(self, word):
         """'묻기'(ask) 행동에 대한 대답. 가끔 모름·틀림."""
@@ -586,6 +590,16 @@ class SimPerson:
         if not p["helping"]:
             return None
         return self._give_hint(p, self._next_step(screen, p))
+
+    def demo_next(self, screen):
+        """해 보이는 중이면 이번 걸음에 사람이 할 동작(아기 손 대신): {"as": 동작, "word": 이름}. 아니면 None."""
+        p = self.demoing
+        if p is None or self.pending is not p:
+            self.demoing = None
+            return None
+        q = p if p["intent"] in SATISFIED_BY else {"word": p["word"], "intent": "request"}   # 물음: 그 글을 연다
+        action, name, _kind = self._next_step(screen, q)
+        return {"as": action, "word": name, "demo": True}
 
     def _give_hint(self, p, step):
         if step is None:
@@ -755,23 +769,46 @@ class SimPerson:
             if p["intent"] in SATISFIED_BY:
                 if screen.kind == SATISFIED_BY[p["intent"]] and screen.title == p["word"]:
                     self.pending = None
+                    if p.get("demo"):                # 사람이 해 보여서 됐다(아기가 한 게 아님)
+                        self.demoing = None
+                        self._end_help(p, False)
+                        return {"type": "utter", "text": f"이렇게 하는 거야. {p['word']}", "demo_done": True,
+                                "word": p["word"]}
                     self._end_help(p, True)
                     return self._tone(True)
-                if said is not None and self._asks_help(said, p):
+                if p.get("demo"):
+                    pass                             # 해 보이는 중(오래 걸리면 아래에서 그만둠)
+                elif said is not None and said.strip(" ?.") == "몰라":
+                    # 할 일 부탁에 모른다고 하면 직접 해 보인다(사용자가 정함 2026-12-08 — 아기라서. 자라면 스스로)
+                    p["demo"] = True
+                    self.demoing = p
+                    return {"type": "utter", "text": "내가 해 볼게, 봐"}
+                elif said is not None and self._asks_help(said, p):
                     # 부탁한 그것을 묻는 말투로 되묻는다('시계?') — 어떻게 하는지 묻는 것으로 알아듣고, 지금 화면에서
                     # 다음에 할 것 하나를 알려 준다(아이가 도와 달라고 하면 어른은 돕는다). 부탁은 그대로 기다린다.
                     p["asked"] = p.get("asked", 0) + 1
                     return self._give_hint(p, self._next_step(screen, p))
-                if said is not None:          # 찾아 달랬는데 말만 했다
+                elif said is not None:        # 찾아 달랬는데 말만 했다
                     self.pending = None
                     self._end_help(p, False)
                     return self._tone(False)
-                hint = self._maybe_hint(screen, p)
-                if hint is not None:
-                    return hint
-            elif p["intent"] == "question" and said is not None:
-                self.pending = None
+                else:
+                    hint = self._maybe_hint(screen, p)
+                    if hint is not None:
+                        return hint
+            elif p["intent"] == "question" and p.get("demo"):
                 page = self.source.page(p["word"])
+                if screen.kind == "page" and screen.title == p["word"] and page:
+                    self.pending = None
+                    self.demoing = None
+                    return {"type": "teach", "word": p["word"], "text": page["text"], "demo_done": True}
+            elif p["intent"] == "question" and said is not None:
+                page = self.source.page(p["word"])
+                if said.strip() == "몰라" and page and self.rng.random() < self.DEMO_QUESTION_RATE:
+                    p["demo"] = True                  # '같이 찾아보자' — 찾아서 그 글을 보여 주며 알려 줌
+                    self.demoing = p
+                    return {"type": "utter", "text": "같이 찾아보자"}
+                self.pending = None
                 if said.strip() == "몰라" and page:
                     # 모른다고 하면 사람은 꾸짖지 않고 알려 준다(아기가 배우는 큰 길)
                     return {"type": "teach", "word": p["word"], "text": page["text"]}
@@ -786,9 +823,23 @@ class SimPerson:
                     return {"type": "teach", "word": p["word"], "text": reason}     # 까닭만 알려 준다
                 want = set(split_words(reason or ""))
                 return self._tone(bool(want) and len(want & set(split_words(said))) >= max(2, len(want) // 2))
+            elif p["intent"] == "mention" and said is not None and p["word"] in said:
+                # 그냥 한 말을 아기가 되물었다: 그게 뭔지 알려 준다(사용자가 정함 2026-12-08)
+                page = self.source.page(p["word"])
+                self.pending = None
+                if page:
+                    return {"type": "teach", "word": p["word"], "text": page["text"]}
+                return None
             wait = {"mention": 12, "question": self.QUESTION_PATIENCE, "why": self.QUESTION_PATIENCE}.get(p["intent"], self.PATIENCE)
+            if p.get("demo"):
+                wait = max(wait, self.PATIENCE)       # 해 보이는 동안은 기다림
             if p["age"] >= wait:
                 self.pending = None
+                if p.get("demo"):                 # 해 보이다 못 끝냄(길을 못 찾음): 조용히 그만둠
+                    self.demoing = None
+                    if p["intent"] in SATISFIED_BY:
+                        self._end_help(p, False)
+                    return None
                 if p["intent"] in SATISFIED_BY:
                     self._end_help(p, False)
                 return None if p["intent"] == "mention" else self._tone(False)
@@ -1085,6 +1136,12 @@ class ComputerWorld:
 
     def step(self, action, prev_sit=None, years=None, query=None):
         """엔진 형식: (관측, 보상(항상 0), 들은 단어, 언어)."""
+        self.last_demo = None
+        demo = self.person.demo_next(self.screen) if hasattr(self.person, "demo_next") else None
+        if demo:
+            # 사람이 직접 해 보이는 중: 이번 걸음은 아기 손 대신 사람 손으로 화면을 움직인다(아기는 보고 배움)
+            action, query = demo["as"], demo["word"]
+            self.last_demo = demo
         s = self.screen
         effect = "same"
         self.last_read = None

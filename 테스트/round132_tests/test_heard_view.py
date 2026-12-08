@@ -37,18 +37,20 @@ def main():
         bb.current_goal = {}
         bb.pending_utterance = {}
         fr = fl.frame_of(m.segments(f"{w1} 뭐야?"), w1)
-        fl.last[fr] = ["answer", True]
+        fl.last[fr] = ["말:읽은 것", True]
         bb.chat(f"{w1} 뭐야?")                                  # 몰라
         bb.chat(f"{w1}는 털이 있는 동물이야")                   # 알려 줌
         bb.heard_answers.setdefault(w2, []).append({"text": "몰라", "tick": bb.lived, "from": "simulation"})
         bb.heard_answers[w2].append({"text": "바다에 사는 것", "tick": bb.lived + 1, "from": "simulation",
                                      "matches_reading": False})
-        view = (bb.site_view().get("learned") or {}).get("들어서 안 것") or []
+        allv = (bb.site_view().get("learned") or {}).get("들어서 안 것") or []
+        view = [r for r in allv if r.get("말") in (w1, w2)]    # 앞서 산 동안 들은 다른 말은 빼고 봄(들은 말은 모두 남음)
         first = view[0] if view else {}
         results.append(check(f"배운 것에 '들어서 안 것'(최근 것부터): {view}",
-                             len(view) == 2 and first.get("말") == w2 and first.get("읽어서") is False
+                             len(view) == 3 and first.get("말") == w2 and first.get("읽어서") is False
                              and view[1].get("말") == w1 and view[1].get("누가") == "human" and view[1].get("읽어서") is None
-                             and view[1].get("들은 말") == f"{w1}는 털이 있는 동물이야"))
+                             and view[1].get("들은 말") == f"{w1}는 털이 있는 동물이야"
+                             and view[2].get("들은 말") == f"{w1} 뭐야?"))     # 들은 말은 모두 남김(2026-12-08)
         results.append(check("'몰라'는 안 넣음", all(r.get("들은 말") != "몰라" for r in view)))
     html = (pathlib.Path(__file__).resolve().parent / "index.html").read_text(encoding="utf-8")
     results.append(check("화면에 '사람에게 들어서 안 것' 칸이 있고 밖에서 온 글은 esc로 감쌈",

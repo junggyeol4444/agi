@@ -29,37 +29,37 @@ def main():
     f = ll.FrameLearner(random.Random(3))
     a = f.frame_of(["사과", "찾아줘"], "사과")
     for t in range(3):
-        f.update(a, "find", True, t)
-    f.update(a, "answer", False, 4)
-    f.update(a, "find", True, 5)
+        f.update(a, "찾아보기", True, t)
+    f.update(a, "말:읽은 것", False, 4)
+    f.update(a, "찾아보기", True, 5)
     f.learn_target(a, "page")
     f.learn_form(a, "")
     before = {o: list(v) for o, v in f.values[a].items()}
-    tail_old = list(f.values[("tail", "찾아줘")]["find"])
+    tail_old = list(f.values[("tail", "찾아줘")]["찾아보기"])
     b = f.frame_of(["배", "찾아", "~줘"], "배")
     moved = f.values[b]
     picks = [f.choose(b) for _ in range(100)]
     fresh = ll.FrameLearner(random.Random(3))
     fresh_picks = [fresh.choose("_ 켜 ~줘") for _ in range(100)]
-    results.append(check(f"새로 나눈 말투 '{b}'가 겪은 걸 이어받음: 찾기 {before['find']} → {moved['find']}, 대답 {moved['answer']}, "
-                         f"옛 말투엔 안 남음({a in f.values}), 100번 다 찾기({picks.count('find')}) — 처음 듣는 말투면 "
-                         f"찾기 {fresh_picks.count('find')}번",
-                         b == "_ 찾아 ~줘" and moved["find"] == before["find"] and moved["answer"] == before["answer"]
-                         and a not in f.values and picks.count("find") == 100 and fresh_picks.count("find") < 100))
+    results.append(check(f"새로 나눈 말투 '{b}'가 겪은 걸 이어받음: 찾기 {before['찾아보기']} → {moved['찾아보기']}, 대답 {moved['말:읽은 것']}, "
+                         f"옛 말투엔 안 남음({a in f.values}), 100번 다 찾기({picks.count('찾아보기')}) — 처음 듣는 말투면 "
+                         f"찾기 {fresh_picks.count('찾아보기')}번",
+                         b == "_ 찾아 ~줘" and moved["찾아보기"] == before["찾아보기"] and moved["말:읽은 것"] == before["말:읽은 것"]
+                         and a not in f.values and picks.count("찾아보기") == 100 and fresh_picks.count("찾아보기") < 100))
     results.append(check(f"보여 준 화면·누른 꼬리도 이어받음: 화면 {f.target_kind(b)}, 꼬리 {dict(f.form_counts(b))}, "
-                         f"비슷한 말투 몫도 옮겨 감(빈자리 뒤 '찾아줘' 묶음 찾기 {tail_old} → {f.values[('tail', '찾아줘')]['find']}, "
-                         f"'찾아' 묶음 {f.values[('tail', '찾아')]['find']})",
+                         f"비슷한 말투 몫도 옮겨 감(빈자리 뒤 '찾아줘' 묶음 찾기 {tail_old} → {f.values[('tail', '찾아줘')]['찾아보기']}, "
+                         f"'찾아' 묶음 {f.values[('tail', '찾아')]['찾아보기']})",
                          f.target_kind(b) == "page" and dict(f.form_counts(b)) == {"": 1}
-                         and f.values[("tail", "찾아줘")]["find"] == [1.0, 1.0] and f.values[("tail", "찾아")]["find"] == [5.0, 1.0]))
+                         and f.values[("tail", "찾아줘")]["찾아보기"] == [1.0, 1.0] and f.values[("tail", "찾아")]["찾아보기"] == [5.0, 1.0]))
 
     # 2. 다시 옛날처럼 나눠도 두 번 안 셈, 예전 말투로 적힌 것도 지금 말투로
     c = f.frame_of(["귤", "찾아줘"], "귤")
-    back = list(f.values[c]["find"])
-    f.update(a, "find", True, 6)                 # 예전 말투로 적힌 기다리던 말
-    after = list(f.values[c]["find"])
+    back = list(f.values[c]["찾아보기"])
+    f.update(a, "찾아보기", True, 6)                 # 예전 말투로 적힌 기다리던 말
+    after = list(f.values[c]["찾아보기"])
     results.append(check(f"다시 옛날처럼 나눠 들으면 그대로 돌아감(찾기 {back}, 두 번 안 셈), 예전 말투로 적힌 것도 지금 말투에 셈 "
                          f"{after}, 지금 말투 {f.current(b)}",
-                         c == a and back == before["find"] and after == [before["find"][0] + 1, before["find"][1]]
+                         c == a and back == before["찾아보기"] and after == [before["찾아보기"][0] + 1, before["찾아보기"][1]]
                          and f.current(b) == a and b not in f.values))
 
     # 3. 저장·다시 켜기, 예전 기억 모으기
@@ -67,9 +67,9 @@ def main():
     g.restore(f.snapshot())
     old = ll.FrameLearner(random.Random(1))
     for t in range(2):
-        old.update("_ 파일 열어줘", "find", True, t)
+        old.update("_ 파일 열어줘", "찾아보기", True, t)
     for t in range(3):
-        old.update("_ 파 ~일 열어줘", "find", True, 10 + t)
+        old.update("_ 파 ~일 열어줘", "찾아보기", True, 10 + t)
     snap = old.snapshot()
     snap.pop("sounds")
     snap.pop("carries")
@@ -79,11 +79,11 @@ def main():
     joined = h.current("_ 파일 열어줘")
     h2 = ll.FrameLearner(random.Random(1))
     h2.restore(h.snapshot())
-    results.append(check(f"다시 켜도 그대로({g.current(b) == a and g.values[a]['find'] == f.values[a]['find']}), 예전 기억의 두 말투를 "
-                         f"한 번만 모음: '{joined}' 찾기 {h.values[joined]['find']}, 또 켜도 {h2.values[joined]['find']}",
-                         g.current(b) == a and g.values[a]["find"] == f.values[a]["find"]
-                         and joined == "_ 파 ~일 열어줘" and h.values[joined]["find"] == [6.0, 1.0]
-                         and h2.values[joined]["find"] == [6.0, 1.0] and "_ 파일 열어줘" not in h.values))
+    results.append(check(f"다시 켜도 그대로({g.current(b) == a and g.values[a]['찾아보기'] == f.values[a]['찾아보기']}), 예전 기억의 두 말투를 "
+                         f"한 번만 모음: '{joined}' 찾기 {h.values[joined]['찾아보기']}, 또 켜도 {h2.values[joined]['찾아보기']}",
+                         g.current(b) == a and g.values[a]["찾아보기"] == f.values[a]["찾아보기"]
+                         and joined == "_ 파 ~일 열어줘" and h.values[joined]["찾아보기"] == [6.0, 1.0]
+                         and h2.values[joined]["찾아보기"] == [6.0, 1.0] and "_ 파일 열어줘" not in h.values))
 
     # 4. 엔진
     import baby
@@ -97,8 +97,8 @@ def main():
         m, fl = bb._language()
         fr = fl.frame_of(m.segments("사과 찾아줘"), "사과")
         for t in range(3):
-            fl.update(fr, "find", True, t)
-        bb.pending_utterance = {"frame": fr, "word": "사과", "option": "find", "tick": bb.lived,
+            fl.update(fr, "찾아보기", True, t)
+        bb.pending_utterance = {"frame": fr, "word": "사과", "option": "찾아보기", "tick": bb.lived,
                                 "text": "사과 찾아줘", "source": "simulation"}
         bb.current_goal = {"word": "사과", "since": bb.lived, "from": "simulation", "frame": fr}
         for w in ("찾아", "켜", "열어", "말해", "보여"):           # 끝부분 '줘'를 알게 됨(여러 말 뒤에 붙어 봄)
@@ -114,7 +114,7 @@ def main():
         results.append(check(f"엔진: '찾아줘'를 {new_split[1:]}로 나눠 듣자 전에 하던 대로 {opt}, 기다리던 말·하던 일도 새 말투 "
                              f"'{pend_frame}'·'{goal_frame}', 성장 보기 {gv['이어받은 수']}번, 로그 "
                              f"{[l for l in bb.computer_log if '새로 나눠' in l][-1:]}",
-                             new_split[1:] == ["찾아", "~줘"] and opt == "find" and pend_frame == "_ 찾아 ~줘"
+                             new_split[1:] == ["찾아", "~줘"] and opt == "찾아보기" and pend_frame == "_ 찾아 ~줘"
                              and goal_frame == "_ 찾아 ~줘" and gv["이어받은 수"] >= 1
                              and any("새로 나눠" in l for l in bb.computer_log)))
 

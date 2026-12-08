@@ -80,7 +80,7 @@ def main():
         shape = (b.frame_shapes.get(frame) or [None])[-1]
         results.append(check("아기가 말투마다 답의 모양(설명의 얼마만큼)을 적음", frame and shape is not None and shape < 0.6))
         # 사람이 그 말투로 여러 번 물어 왔다(대답하는 게 맞았던 말투) — 묻는 말투로 배운 상태
-        f.values[frame]["answer"] = [5.0, 1.0]
+        f.values[frame]["말:읽은 것"] = [5.0, 1.0]
         b.frame_shapes[frame] = [0.3, 0.4, 0.35]
         results.append(check("일부만 오던 질문 말투 = 까닭을 묻는 말투(겪어서 앎)", b._why_frames()[:1] == [frame]))
 

@@ -93,7 +93,7 @@ assert sp.recast("불은 뭐야", "불") is None and sp.recast("물가 뭐야", 
 with tempfile.TemporaryDirectory() as td:
     baby.MEMORY_FILE = str(pathlib.Path(td) / "memory.json")
     n = baby.Baby(); m, f = n._language()
-    f.values["_ ~는 뭐야"]["answer"] = [5.0, 1.0]
+    f.values["_ ~는 뭐야"]["말:읽은 것"] = [5.0, 1.0]
     assert n._compose_question("불")[0] == "불는 뭐야"
     n._hear_recast("불은 뭐야", "불")
     assert n._compose_question("불")[0] == "불은 뭐야" and n._compose_question("물")[0] == "물은 뭐야"

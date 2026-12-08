@@ -34,16 +34,16 @@ def main():
         target, other = near[0], [t for t in titles if t != near[0]][0]
 
         # 1. '몰라' → 몰랐던 것
-        bb.pending_utterance = {"frame": "_ 뭐 ~야", "word": other, "option": "answer", "tick": bb.lived,
+        bb.pending_utterance = {"frame": "_ 뭐 ~야", "word": other, "option": "말:몰라", "tick": bb.lived,
                                 "text": f"{other} 뭐야?", "source": "친구"}
-        r1 = bb._say_answer(other, env, "친구")
-        bb.pending_utterance = {"frame": "_ ~이 뭐 ~야", "word": target, "option": "answer", "tick": bb.lived,
+        r1 = (bb._do_response("말:몰라", other, "_ 뭐 ~야", "친구", env),)
+        bb.pending_utterance = {"frame": "_ ~이 뭐 ~야", "word": target, "option": "말:몰라", "tick": bb.lived,
                                 "text": f"{target}이 뭐야?", "source": "simulation"}
-        r2 = bb._say_answer(target, env, "simulation")
+        r2 = (bb._do_response("말:몰라", target, "_ ~이 뭐 ~야", "simulation", env),)
         gaps = dict(bb._knows().get("gaps") or {})
         known = next(iter(bb.read_pages), None)
         if known:
-            bb._say_answer(known, None, "simulation")
+            bb._do_response("말:읽은 것", known, "_ 뭐 ~야", "simulation", None)
         results.append(check(f"'몰라'라고 한 말은 몰랐던 것으로 남김 {[(w, g['who']) for w, g in gaps.items()]}"
                              f" ({r1[0]}, {r2[0]}), 읽은 말은 안 남김",
                              r1[0] == "몰라" and r2[0] == "몰라" and gaps.get(target, {}).get("who") == "simulation"
@@ -70,12 +70,12 @@ def main():
             if target in bb.read_pages:
                 break
         st = bb._knows()
-        ans = bb._answer_text(target)
+        ans = bb._say_content("말:읽은 것", target)
         results.append(check(f"엔진: '{target}'을(를) 찾아 읽음({target in bb.read_pages}) → 몰랐던 것에서 빠짐"
                              f"({target not in (st.get('gaps') or {})}), 알게 됨 {st.get('gap_learned', 0)}, "
-                             f"다음엔 '{ans[1]}'로 대답",
+                             f"다음엔 읽은 것으로 말함",
                              target in bb.read_pages and target not in (st.get("gaps") or {})
-                             and st.get("gap_learned", 0) == 1 and ans[1].startswith("📖")))
+                             and st.get("gap_learned", 0) == 1 and ans[0] == bb.read_pages[target]["text"]))
 
         # 4. 저장·보기
         bb._note_gap("가상의말", "simulation")

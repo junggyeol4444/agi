@@ -4,7 +4,7 @@
 
   1. 내가 시킨 일에서 막혀 물은 'X?'는 /view의 '아기가 나에게 한 말'(said)에 보임(왜 했는지와 함께).
   2. 채팅에 바로 한 대답은 채팅 칸에 이미 보이니 said에 안 넣음. 시뮬 사람에게 한 말도 안 넣음.
-  3. 내가 물은 걸 찾아 보여 줬는데 반응이 없어 말로 알려 준 것은 said에 보임.
+  3. 채팅이 아닌 때 사람에게 스스로 한 말(들은 말에 읽은 것으로 말하기)은 said에 보임.
   4. 화면(index.html)이 said를 채팅 칸에 붙임(물음엔 어떻게 알려 주면 되는지 덧붙이고, 알려 준 말엔 👍/👎).
 """
 import pathlib
@@ -54,26 +54,17 @@ def main():
         results.append(check(f"채팅에 바로 한 대답·시뮬 사람에게 한 말은 안 넣음: {len(said2)}개",
                              len(said2) == 1))
 
-        # 3. 내가 물은 걸 찾아 보여 줬는데 반응이 없어 말로 알려 줌
+        # 3. 채팅이 아닌 때 사람에게 스스로 한 말(들은 말에 읽은 것으로 말하기)도 보임
         page = env.source.page(w3)
         bb.read_pages[w3] = {"text": page["text"], "times": 1, "first_tick": bb.lived, "last_tick": bb.lived}
         m, fl = bb._language()
-        qf = fl.frame_of(m.segments(f"{w3} 뭐야?"), w3)          # 이 사람이 묻던 말투(지금 알아듣는 대로)
-        fl.values[qf]["answer"] = [6.0, 1.0]
-        fl.values[qf]["find"] = [1.0, 3.0]
-        fl.last.pop(qf, None)
-        bb._mind()["present"] = True
-        bb._people_row("human")["react"] = [0, 1, 0]
-        bb.current_goal = {"word": w3, "since": bb.lived, "from": "human", "frame": qf}
-        bb.pending_utterance = {"frame": qf, "word": w3, "option": "find", "tick": bb.lived,
-                                "text": f"{w3} 뭐야?", "source": "human"}
-        env.screen = cw.Screen("page", w3, ["뜻"], source=f"page:{w3}")
-        for _ in range(5):
-            bb.lived += 1
-            bb._quiet_check(env, None, bb.lived)
+        qf = fl.frame_of(m.segments(f"{w3} 뭐야?"), w3)
+        bb.pending_utterance = {"frame": qf, "word": w3, "option": "말:읽은 것", "tick": bb.lived,
+                                "text": f"{w3} 뭐야?", "source": "human", "did": [[qf, "말:읽은 것"]]}
+        bb._do_response("말:읽은 것", w3, qf, "human", env)
         said3 = bb.site_view().get("said") or []
-        results.append(check(f"찾아 보여 줬는데 반응이 없어 말로 알려 준 것도 보임: {said3[-1] if said3 else None}",
-                             len(said3) == 2 and "말로 알려 줌" in (said3[-1].get("why") or "")
+        results.append(check(f"채팅이 아닌 때 사람에게 한 말도 보임: {said3[-1] if said3 else None}",
+                             len(said3) == 2 and "말:읽은 것" in (said3[-1].get("why") or "")
                              and said3[-1]["n"] == said3[0]["n"] + 1))
 
     # 4. 화면이 said를 채팅 칸에 붙임
