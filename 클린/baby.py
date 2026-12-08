@@ -925,8 +925,15 @@ class Baby:
                 for action, forecast in cache[key].items():
                     if not path["steps"] and first_action is not None and action != first_action:
                         continue
-                    # 사람처럼 가능성 높은 몇 가지만 떠올린다(상상 폭 제한).
-                    alternatives = sorted(forecast["alternatives"], key=lambda x: -x["weight"])[:IMAGINE_TOP]
+                    # 사람처럼 가능성 높은 몇 가지만 떠올린다(상상 폭 제한) — 가능성 대부분(PROSPECT_MASS)을 차지하는 것까지만,
+                    # 아주 드문 것은 안 떠올림(다음 걸음 '해 보면 새로울까'와 같게). 2026-12-09: 수백 번 해 봐도 거의 안 되던
+                    # 결과(대답 화면에서 두 번 누르면 폴더가 열림, 2%→0%)를 계획의 끝으로 떠올려 '고쳐 가기'로 같은 걸 되풀이했다
+                    alternatives, mass = [], 0.0
+                    for alt in sorted(forecast["alternatives"], key=lambda x: -x["weight"])[:IMAGINE_TOP]:
+                        alternatives.append(alt)
+                        mass += alt["weight"]
+                        if mass >= PROSPECT_MASS:
+                            break
                     for alternative in alternatives:
                         outcome = list(alternative["signal"])
                         expanded.append({"signal": outcome,
@@ -1261,7 +1268,8 @@ class Baby:
             else:
                 src = cw.SimSource(_sim_entries())
                 person = None
-                files = cw.SimFiles(_sim_entries())
+                # 집 PC의 내 문서는 사전 낱말 일부만(사람 PC처럼) — 사전 페이지(인터넷)는 전부(집_설계안.txt ①)
+                files = cw.SimFiles(cw.home_documents(_sim_entries()))
             env = cw.ComputerWorld(src, person=person, seed=self.lived, files=files)
             if want == "internet":
                 # 진짜 PC 프로그램은 사람이 그걸 부탁했을 때만 실행한다
@@ -1405,9 +1413,9 @@ class Baby:
             if keep:
                 cands = keep                # 눌러 보니 폴더였던 것은 빼고(다 그렇다면 그대로)
             kinds = self._goal_kinds()
-            # 실행해야 하는 부탁이면 파일로 가는 것은 거쳐 가는 길(프로그램 파일을 열어야 실행한다) — 바라는 종류가 아니어도 빼지 않음
-            passing = ("file",) if self._wants_output() else ()
-            wrong = [c for c in cands if self._leads_to(here, c) not in (None,) + tuple(kinds) + passing]
+            # (전엔 '실행해야 하는 부탁이면 파일로 가는 것도 거쳐 가는 길'로 남겼다 — 프로그램 파일을 열고 실행하던 때. 집이
+            # 윈도우처럼 바뀌어 프로그램은 두 번 누르면 바로 켜지므로 뺌, 2026-12-09)
+            wrong = [c for c in cands if self._leads_to(here, c) not in (None,) + tuple(kinds)]
             if wrong and len(wrong) < len(cands):
                 # 눌러 보니 지금 바라는 종류가 아니던 것은 빼고(이번에 반응 없던 종류 등) — 아직 안 눌러 본 건 해 볼 만하다
                 # (전에는 눌러 봐서 아는 것만 골라서, 같은 이름의 프로그램처럼 안 눌러 본 걸 끝내 안 해 봤다)
@@ -1496,21 +1504,16 @@ class Baby:
         return "file" in out or "page" in out
 
     def _reach_action(self, w):
-        """찾던 것에 손을 뻗을 때: 실행해야 하는 부탁이면, 목록에서 바로 실행할 수 있는 곳(진짜 화면: 두 번 누르기)은 실행,
-        아니면 먼저 연다(누르기)."""
-        if self._wants_output() and hasattr(w, "person_steps"):
-            return "run"
-        return "follow"
+        """찾던 것에 손을 뻗을 때 한 번 누를지(follow) 두 번 누를지(run): 이런 화면에서 겪어 본 대로 — 해 보니 뭔가
+        열리던(화면이 바뀌던) 쪽. 아직 모르면 반반으로 해 본다(아이도 눌러 보고 안 되면 두 번 눌러 본다).
+        (전에는 '실행해야 하는 부탁이고 진짜 화면이면 두 번, 아니면 한 번'으로 정해 두었다 — 집이 윈도우처럼 아이콘은 두 번
+        눌러야 열리게 바뀌어(2026-12-09) 겪은 대로 고르게 함)"""
+        effect = self.expected_change(self.experience_forecasts())
+        f, r = effect.get("follow", 1.0), effect.get("run", 1.0)
+        if abs(f - r) < 1e-9:
+            return random.choice(("follow", "run"))
+        return "follow" if f > r else "run"
 
-    def _at_target_file(self, w):
-        """찾던 것을 열어 놓은 화면인가(그 이름의 파일 화면). 이번 일에서 실행해 봤는데 안 된 파일이면 아님
-        (같은 이름의 글 파일 '시계.txt'를 열어 놓고 실행을 되풀이하지 않게)."""
-        g = getattr(self, "current_goal", None) or {}
-        goal = g.get("word")
-        t = w.screen.title or ""
-        if self._file_name(getattr(w.screen, "source", None)) in (g.get("no_run") or []):
-            return False
-        return bool(goal) and w.screen.kind == "file" and (t == goal or t.rsplit(".", 1)[0] == goal)
 
     def _at_no_run_file(self, w):
         """이번 일에서 실행해 봤는데 안 된 파일을 열어 놓은 화면인가."""
@@ -1551,6 +1554,10 @@ class Baby:
         if action != "run":
             return
         name = self._file_name(getattr(self, "_source_before", None))
+        if not name and str(getattr(self, "_node_before", "") or "").split(":", 1)[0] in ("home", "folder"):
+            # 집(윈도우처럼): 아이콘을 두 번 눌렀다 — 끝 이름이 있는 파일 아이콘이면 켜졌나를 센다(폴더·인터넷은 빼고)
+            pressed = getattr(self, "_pressed_before", None)
+            name = pressed if isinstance(pressed, str) and "." in pressed else None
         if not name:
             return
         ran = env.screen.kind == "output" and env.last_effect == "new"
@@ -3045,11 +3052,10 @@ class Baby:
             self._chunk_finish(False, "늘 되던 화면이 아니라 멈춤")
             return None
         act = run["acts"][i]
-        if act == "follow" and not self._sees_what_it_seeks(env):
+        if act in ("follow", "run") and not self._sees_what_it_seeks(env):
+            # 한 번이든 두 번이든 누를 것(찾던 것)이 보여야 한다(전엔 '실행'이 연 파일 화면에서 하는 것이었는데, 집이 윈도우처럼
+            # 바뀌어 두 번 누르기가 됨 — 2026-12-09)
             self._chunk_finish(False, "누를 것이 안 보여 멈춤")
-            return None
-        if act == "run" and not self._at_target_file(env):
-            self._chunk_finish(False, "실행할 것이 안 열려 멈춤")
             return None
         if act == "search":
             env.focus = g["word"]
@@ -3102,7 +3108,7 @@ class Baby:
                 self._clog(f"🧩 몸에 뱀: '{self._chunk_ko(names)}' ({tail[0][1]} 화면에서, {st['seqs'][key]}번 해냄)")
 
     _ACT_KO = {"search": "찾기", "follow": "누르기", "back": "뒤로", "home": "처음 화면", "read": "읽기",
-               "run": "실행", "ask": "묻기", "wait": "기다리기"}
+               "run": "두 번 누르기", "ask": "묻기", "wait": "기다리기"}   # 두 번 누르기 = 열기·켜기(집이 윈도우처럼, 2026-12-09)
 
     def _chunk_ko(self, acts):
         return " → ".join(self._ACT_KO.get(a, a) for a in acts)
@@ -3183,7 +3189,7 @@ class Baby:
                 "자란 때": list(st["log"][-6:])}
 
     # ───────────── 머릿속 지도(어디서 무엇을 봤나) ─────────────
-    MAP_KINDS = ("home", "folder", "page", "file", "results", "output")
+    MAP_KINDS = ("home", "folder", "web", "page", "file", "results", "output")
     MAP_MAX_NODES = 400
 
     def _maps(self):
@@ -3210,7 +3216,7 @@ class Baby:
             mp["visits"][node] = mp["visits"].get(node, 0) + 1
             self._map_visit = vis = (node, mp["visit_id"])
             before = getattr(self, "_node_before", None)
-            if action == "follow" and before and before != node:
+            if action in ("follow", "run") and before and before != node:
                 title = scr.title or ""
                 pressed = getattr(self, "_pressed_before", None)
                 if pressed and (pressed == title or pressed.split(".")[0] == title):
@@ -3220,6 +3226,7 @@ class Baby:
                                   if n == title or n.split(".")[0] == title), None)
                 if label:
                     mp["edges"].setdefault(before, {})[label] = node     # 거기서 이걸 누르면 여기로 온다
+                    mp.setdefault("how", {}).setdefault(before, {})[label] = action   # 한 번 눌러서인지 두 번 눌러서인지
         row = mp["seen"].setdefault(node, {})
         for t in scr.visible():
             n = scr.resolve(t)
@@ -3233,6 +3240,7 @@ class Baby:
                 mp["visits"].pop(k, None)
                 mp["seen"].pop(k, None)
                 mp["edges"].pop(k, None)
+                mp.get("how", {}).pop(k, None)
 
     def _map_route(self, env, target):
         """그걸 본 적 있는 곳까지 머릿속 지도에서 가장 쉬운 길을 찾아 첫걸음을 고른다
@@ -3266,7 +3274,10 @@ class Baby:
             if d > dist.get(node, 1e9) or (best and d >= best[0]):
                 continue
             for name in mp["seen"].get(node, {}):
-                if node == here and (env.screen.title in (target, name) or not here_now(name)):
+                # 지금 그걸 열어 놓은 화면이면 거기 보이는 제목 낱말은 누를 데가 아니다. 목록 화면(바탕화면·폴더·결과·시작
+                # 페이지)은 제목이 찾는 말과 같아도('동물' 폴더 안의 '동물.txt') 안의 것을 누를 수 있다
+                listing = env.screen.kind in ("home", "folder", "results", "web")
+                if node == here and ((not listing and env.screen.title in (target, name)) or not here_now(name)):
                     continue
                 # 이번에 봤는데 없던 곳 · 눌러 보니 찾는 종류가 아니던 곳은 빼고
                 if is_target(name) and node not in looked and not self._leads_elsewhere(node, name):
@@ -3279,20 +3290,22 @@ class Baby:
                     continue
                 nd = d + 1.0 / max(p, 0.05)
                 if nd < dist.get(nxt, 1e9):
-                    dist[nxt], first[nxt] = nd, first[node] or ("follow", name)
+                    # 그때 어떻게 눌러서(한 번·두 번) 갔는지도 떠올린다(모르면 None — 그때 겪은 대로 고름)
+                    dist[nxt], first[nxt] = nd, first[node] or ("press", name, mp.get("how", {}).get(node, {}).get(name))
                     heapq.heappush(heap, (nd, nxt))
             if node != "home:" and d + 1.0 < dist.get("home:", 1e9):
                 dist["home:"], first["home:"] = d + 1.0, first[node] or ("home", None)
                 heapq.heappush(heap, (d + 1.0, "home:"))
         if best is None:
             return None
-        step = first[best[1]] or ("follow", best[2])
+        step = first[best[1]] or ("press", best[2], mp.get("how", {}).get(best[1], {}).get(best[2]))
         if step[0] == "home":
             act = "home"
         else:
             names = [env.screen.resolve(t) for t in env.screen.visible()]
             if step[1] in names:
-                env.focus, act = step[1], "follow"
+                env.focus = step[1]
+                act = step[2] if len(step) > 2 and step[2] in ("follow", "run") else self._reach_action(env)
             elif not at_end:
                 act = "read"                       # 이 화면 아래쪽에 있었다: 더 내려 본다
             else:

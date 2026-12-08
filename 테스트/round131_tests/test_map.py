@@ -3,9 +3,10 @@
   근거: 사람(과 쥐)은 다녀 본 곳의 '머릿속 지도'를 만들고, 늘 다니던 길이 막히면 그 지도로 다른 길을 찾아간다
   (Tolman 1948). 아이도 무엇을 어디서 봤는지 기억해 두었다가 찾아간다.
 
-  1. 다니며 적기: 처음 화면 → 내파일 → 폴더 → 파일을 누르고 가면 '거기서 이걸 누르면 여기로' 길이 적힘.
-  2. 매번 있던 것과 가끔 있던 것: 처음 화면의 '내파일'은 올 때마다 보고(1.0), 처음 화면의 다른 글은 가끔.
-  3. 찾는 게 안 보이면 지도에서 길을 찾아 첫걸음: 다른 페이지에 있으면 처음 화면으로, 거기서 내파일 → 폴더 → 파일.
+  집은 윈도우처럼(2026-12-09): 바탕화면·폴더의 아이콘은 두 번 눌러야 열린다(지도에는 어떻게 눌렀는지도 적음).
+  1. 다니며 적기: 처음 화면 → 내파일 → 폴더 → 파일을 두 번 눌러 가면 '거기서 이걸 (두 번) 누르면 여기로' 길이 적힘.
+  2. 매번 있던 것과 가끔 있던 것: 바탕화면의 '내파일'은 올 때마다 보고(1.0), 브라우저 시작 페이지의 글은 가끔.
+  3. 찾는 게 안 보이면 지도에서 길을 찾아 첫걸음: 다른 페이지에 있으면 처음 화면으로, 거기서 내파일 → 폴더 → 파일(두 번 누르기).
   4. 엔진: 찾기가 막힌 세상(결과 없음)에서 그 파일을 찾는 일을 하면, 가는 길(계획)이 안 떠오르자 지도로 찾아감.
   5. 저장 후에도 그대로, 성장 보기에 '머릿속 지도'.
 """
@@ -47,7 +48,7 @@ def main():
         def open_name(name):
             for _ in range(12):
                 if name in names():
-                    act("follow", name)
+                    act("run", name)                # 아이콘은 두 번 눌러야 열린다
                     return True
                 act("read")
             return False
@@ -62,19 +63,24 @@ def main():
         results.append(check("다니며 적기: 처음 화면 → 내파일 → 폴더 → 파일 길이 적힘",
                              ok_walk and e.get("home:", {}).get(cw.FILES_LINK) == f"folder:{cw.FILES_LINK}"
                              and e.get(f"folder:{cw.FILES_LINK}", {}).get(folder) == f"folder:{folder}"
-                             and e.get(f"folder:{folder}", {}).get(fname) == f"file:{stem}"))
+                             and e.get(f"folder:{folder}", {}).get(fname) == f"file:{stem}"
+                             and mp.get("how", {}).get("home:", {}).get(cw.FILES_LINK) == "run"))
 
         for _ in range(6):
             act("home")
+            act("run", cw.INTERNET_LINK)                        # 브라우저 시작 페이지(올 때마다 글이 다름)
         home_seen = mp["seen"].get("home:", {})
         v = mp["visits"]["home:"]
-        others = [n for n in home_seen if n != cw.FILES_LINK]
-        results.append(check("처음 화면의 '내파일'은 올 때마다 보고, 다른 글은 가끔",
-                             home_seen.get(cw.FILES_LINK, [0])[0] == v
-                             and others and min(home_seen[n][0] for n in others) < v))
+        web = f"web:{cw.INTERNET_LINK}"
+        web_seen = mp["seen"].get(web, {})
+        results.append(check("바탕화면의 '내파일'은 올 때마다 보고, 시작 페이지의 글은 가끔",
+                             home_seen.get(cw.FILES_LINK, [0])[0] == v and web_seen
+                             and min(r[0] for r in web_seen.values()) < mp["visits"][web]))
 
-        page = next(n for n in names() if n and n != cw.FILES_LINK and n != stem)
+        page = next(n for n in names() if n and n != stem)
         act("follow", page)                                     # 아무 페이지에 가 있음
+        # 그 파일을 찾는 중(폴더 이름이 파일 이름과 같아도 — '동물' 폴더의 '동물.txt' — 폴더는 찾는 그것이 아님을 지도로 앎)
+        bb.current_goal = {"word": stem, "since": bb.lived, "from": "self", "methods": {}}
         firsts, path = [], []
         for _ in range(25):
             if env.screen.kind == "file" and env.screen.title == stem:
@@ -83,8 +89,9 @@ def main():
             if a is None:
                 break
             firsts.append(a)
-            path.append(env.focus if a == "follow" else a)
+            path.append(env.focus if a in ("follow", "run") else a)
             act(a)
+        bb.current_goal = {}
         follows = [p for p in path if p not in ("home", "read")]
         results.append(check("안 보이면 지도로: 처음 화면 → 내파일 → 폴더 → 파일 차례로 감",
                              firsts[:1] == ["home"] and env.screen.kind == "file" and env.screen.title == stem
@@ -94,7 +101,8 @@ def main():
         env.source.search = lambda target: []
         env.files.find = lambda query, limit=3: []
         act("home")
-        act("follow", next(n for n in names() if n and n != cw.FILES_LINK and n != stem))
+        act("run", cw.INTERNET_LINK)
+        act("follow", next(n for n in names() if n and n != stem))
         baby.SELF_GOAL_PROB = 0.0
         baby.REVISIT_PROB = 0.0
         bb.HYPO_TEST_PROB = 0.0

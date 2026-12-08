@@ -1,6 +1,6 @@
 """프로그램 실행 부탁 해내기 — 막히던 곳을 고친 것 시험(시뮬 세상, 임시 기억, 인터넷 없음).
 
-  2. 그 말로 시작하는 게 하나뿐('시계.exe')이면 그걸 마음에 둔다.
+  2. 그 말로 시작하는 게 하나뿐('시계.exe' — 바탕화면의 프로그램 바로가기)이면 그걸 마음에 둔다.
   3. 찾기 결과 화면 제목이 찾는 말이어도 '이미 열었다'로 착각하지 않고 손을 뻗는다.
   4. 말 속에 내가 아는 '것'의 이름이 있으면 그게 말하려는 것이다('나무에 대해 말해줘' → '나무', '대해'가 아님).
   (물어봐도 소용없으면 더 묻지 않고 직접 찾기, 실행 결과를 보여 줘야 하는 부탁이면 연 프로그램을 실행하기 — 정해 둔 차례라
@@ -31,11 +31,16 @@ def main():
         m, fl = b._language()
         fl.learn_target("_ 실행해줘", "output")
         b.current_goal = {"word": "시계", "since": b.lived, "from": "simulation", "frame": "_ 실행해줘"}
-        env.step("search", query="시계.exe")
+        env.screen = env._home()                       # 바탕화면: 프로그램 바로가기 '시계.exe'(집이 윈도우처럼, 2026-12-09)
         b._computer_focus(env)
         results.append(check("그 말로 시작하는 게 하나뿐이면 그걸 마음에 둠", env.focus == "시계.exe"))
-        results.append(check("찾기 결과 제목이 찾는 말이어도 손을 뻗음", env.screen.kind == "results"
-                             and env.screen.title == "시계.exe" and b._sees_what_it_seeks(env)))
+        w = sorted(env.source.titles())[0]           # 인터넷(사전)에 있는 말
+        b.current_goal = {"word": w, "since": b.lived, "from": "simulation", "frame": "_ 찾아줘"}
+        env.screen = env._web_home()
+        env.step("search", query=w)                   # 브라우저에서 웹 검색 → 결과 화면 제목도 그 말
+        b._computer_focus(env)
+        results.append(check(f"찾기 결과 제목이 찾는 말('{w}')이어도 손을 뻗음", env.screen.kind == "results"
+                             and env.screen.title == w and b._sees_what_it_seeks(env)))
 
     import language_learning as ll
     fl2 = ll.FrameLearner(random.Random(2))

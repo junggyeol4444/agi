@@ -137,7 +137,10 @@ with tempfile.TemporaryDirectory() as td:
     src = cw.RealSource(fetch=fetch, seed_titles=["사과"])
     src.MIN_INTERVAL = 0
     w = cw.ComputerWorld(src, person=cw.RealPerson(), seed=1)
-    assert w.screen.kind == "home" and w.screen.words == ["사과"]
+    # 집은 윈도우처럼(2026-12-09): 바탕화면엔 인터넷 아이콘, 두 번 누르면 브라우저 시작 페이지(링크)
+    assert w.screen.kind == "home" and w.screen.words == [cw.INTERNET_LINK]
+    w.focus = cw.INTERNET_LINK; w.step("follow"); assert w.screen.kind == "home", "one click only selects an icon"
+    w.step("run"); assert w.screen.kind == "web" and w.screen.words == ["사과"]
     w.focus = "사과"; obs, *_ = w.step("follow")
     assert w.screen.kind == "page" and w.screen.source.startswith("https://") and "match:yes" in obs
     w.choose_focus(); w.step("read"); w.focus = "과일"; w.step("follow")
@@ -152,11 +155,11 @@ with tempfile.TemporaryDirectory() as td:
     E = baby._sim_entries()
     w = cw.ComputerWorld(cw.SimSource(E), files=cw.SimFiles(E), seed=1)
     def go(name):
-        for _ in range(20):                       # scroll until the link is on screen
+        for _ in range(20):                       # scroll until the icon is on screen
             if name in w.screen.visible():
                 break
             w.step("read")
-        w.focus = name; w.step("follow")
+        w.focus = name; w.step("run")             # 아이콘은 두 번 눌러야 열린다(윈도우처럼)
         assert w.screen.title == name.rsplit(".", 1)[0] or w.screen.title == name, (name, w.screen.title)
     assert cw.FILES_LINK in w.screen.words
     go(cw.FILES_LINK); assert w.screen.kind == "folder"
@@ -164,21 +167,22 @@ with tempfile.TemporaryDirectory() as td:
     go(folder); name = w.screen.words[0]; go(name)
     path = f"{folder}/{name}"
     assert w.screen.kind == "file" and w.screen.text == w.files.read(path) and w.last_read["kind"] == "file"
-    w.step("run"); assert w.screen.kind == "file", "a text file must not run"
-    w.step("back"); w.step("back"); go("프로그램"); go("시계.exe")
-    assert w.screen.kind == "file"
+    w.step("run"); assert w.screen.kind == "file", "double-clicking text in notepad does nothing"
+    w.step("back"); w.step("back"); go("프로그램")
+    w.focus = "시계.exe"; w.step("follow"); assert w.screen.kind == "folder" and w.selected == "시계.exe"
     w.run_guard = lambda p: False
-    w.step("run"); assert w.screen.kind == "file", "run guard ignored"
+    w.step("run"); assert w.screen.kind == "folder", "run guard ignored"
     w.run_guard = lambda p: True
-    w.step("run"); assert w.screen.kind == "output" and "걸음째" in w.screen.text
-    # search finds files and programs too, like a computer search; the extension does not break 'match'
-    w.focus = "시계"; obs, *_ = w.step("search")
-    assert w.screen.kind == "results" and "시계.exe" in w.screen.words and w.screen.targets["시계.exe"][0] == "file"
-    w.focus = "시계.exe"
-    while "시계.exe" not in w.screen.visible():
-        w.step("read")
-    obs, *_ = w.step("follow")
-    assert w.screen.kind == "file" and w.screen.title == "시계" and "match:yes" in obs
+    w.step("run"); assert w.screen.kind == "output" and "걸음째" in w.screen.text   # 두 번 누르면 바로 켜짐
+    # start search (Win, type, Enter) opens the exact match at once — the program first; the extension does not break 'match'
+    w.step("home"); w.focus = "시계"; obs, *_ = w.step("search")
+    assert w.screen.kind == "output" and w.screen.title == "시계" and "match:yes" in obs
+    w.step("home"); w.focus = name.rsplit(".", 1)[0]; obs, *_ = w.step("search")
+    assert w.screen.kind == "file" and w.screen.title == name.rsplit(".", 1)[0] and "match:yes" in obs
+    # in the browser, search is a web search (pages only)
+    w.step("home"); w.focus = cw.INTERNET_LINK; w.step("run"); assert w.screen.kind == "web"
+    word = E[0]["word"]; w.focus = word; w.step("search")
+    assert w.screen.kind == "results" and w.screen.words[0] == word and not w.screen.targets
     print("sim files and programs ok", flush=True)
 
     # 12b) saying "몰라" to a question gets taught, not scolded; the baby keeps it as heard

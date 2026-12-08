@@ -45,6 +45,8 @@
   나. 부탁받은 일 하기
     - 부탁을 '목표'로 잡고 '찾아서 보여 주면 끝'으로 정해 둔 짜임(어떤 화면을 보여 줄지는 겪은 대로 배우지만 짜임은 내가 정함:
       _goal_kinds · _shown_kind · _wants_output · _reach_action), 찾던 게 보이면 누르는 끌림(REACH_PROB 0.8).
+      (_reach_action의 '실행 부탁이고 진짜 화면이면 두 번 누르기'는 2026-12-09 집이 윈도우처럼 바뀌며 '그 화면에서 겪어 본 대로
+       — 뭔가 바뀌던 쪽'으로 바꿈. 진행기록 105)
     - 보여 줬는데 조용하면 다른 걸 보여 주기·말로 알려 주기(_quiet_check · _tell_instead · _note_react).
     - 오래 걸려 '아니야'면 못 끝낸 것으로 보기(_find_unfinished).
     - 일을 끝내는 조건과 내려놓는 시간(_finish_goal을 부르는 조건, GOAL_PATIENCE 300).

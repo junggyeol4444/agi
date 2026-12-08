@@ -33,11 +33,21 @@ def main():
                         if (env.source.page(t) or {}).get("text") and t not in bb.read_pages and not bb.heard_answers.get(t))
         w1, w2 = titles[:2]
         m.add_names([w1, w2])
+        # 토씨 '는'을 끝부분으로 알 만큼 들어 둠('개는' → '개'+'~는'). 전에는 바탕화면에 사전 낱말이 떠 있어 20걸음 안에 글을
+        # 많이 읽어 저절로 알았는데, 집이 윈도우처럼 바뀐 뒤(2026-12-09)엔 덜 읽어서 '개는'을 통째로 들었다
+        for t in titles[:8]:
+            for e in ("는", "가", "를"):
+                m.observe(t + e)
         bb.current_goal = {}
         bb.pending_utterance = {}
         fr = fl.frame_of(m.segments(f"{w1} 뭐야?"), w1)
         fl.last[fr] = ["말:읽은 것", True]
+        # 이 물음엔 읽은 것으로 대답하게(안 읽어서 '몰라') — 무엇으로 반응할지는 겪은 대로 뽑혀서, 세상이 조금만 달라져도
+        # 몸 동작이 나와 시험이 운에 걸렸다(2026-12-09 집이 바뀌며 드러남). 이 시험은 화면에 보이는 것을 봄
+        choose = fl.choose
+        fl.choose = lambda frame, allowed=None: "말:읽은 것" if frame == fr else choose(frame, allowed=allowed)
         bb.chat(f"{w1} 뭐야?")                                  # 몰라
+        fl.choose = choose
         bb.chat(f"{w1}는 털이 있는 동물이야")                   # 알려 줌
         bb.heard_answers.setdefault(w2, []).append({"text": "몰라", "tick": bb.lived, "from": "simulation"})
         bb.heard_answers[w2].append({"text": "바다에 사는 것", "tick": bb.lived + 1, "from": "simulation",

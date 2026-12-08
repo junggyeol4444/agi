@@ -11,8 +11,16 @@
                 가끔 부탁한다("X 찾아줘").
   RealPerson  : 진짜 사람(화면 채팅). 시뮬처럼 스스로 말하지 않는다.
 
+집(시뮬)은 밖(사용자의 윈도우 PC, screen_world.py)을 작게 본뜬 PC다 — 같은 몸짓은 집에서도 밖에서와 같은 일을 한다
+(집_설계안.txt, 2026-12-09):
+  follow = 한 번 클릭(바탕화면·폴더의 아이콘은 골라지기만, 링크는 그리로 감)
+  run    = 두 번 클릭(아이콘을 연다 — 폴더 창·메모장 창·프로그램이 켜짐·브라우저, 링크는 그리로 감)
+  search = 브라우저 창이면 웹 검색, 아니면 시작 검색(이름이 딱 맞는 프로그램·파일·폴더가 바로 열림, 없으면 웹 검색)
+  home   = 바탕화면(Win+D), back = 앞 화면(Alt+←)
+
 한 걸음(= 아기의 하루)에 보는 것은 작게 유지한다(엔진 속도 때문).
-  scr:<화면 종류>   home / page / results / error / answer
+  scr:<화면 종류>   home(바탕화면) / folder / file(메모장) / output(켜진 프로그램) / web(브라우저 시작 페이지) /
+                    page / results / error / answer
   chg:<변화>        new(새 화면) / more(다음 부분) / end(더 없음) / same(안 바뀜)
   link:yes|no       지금 보이는 부분에 누를 수 있는 단어가 있나
   who:spoke|quiet   사람이 이번에 말했나
@@ -26,7 +34,7 @@ import zlib
 
 ACTIONS = ["read", "follow", "back", "search", "ask", "wait", "run", "home"]
 CHUNK = 4            # 한 번에 보이는 단어 수
-HOME_LINKS = 8       # 시작 화면에 보이는 링크 수
+HOME_LINKS = 8       # 브라우저 시작 페이지에 보이는 링크 수(바탕화면엔 아이콘만)
 MAX_RESULTS = 6
 
 _PUNCT = re.compile(r"[\s\.,!?\"'“”‘’()\[\]{}<>:;·…~\-–—/]+")
@@ -210,7 +218,37 @@ class RealSource:
 
 # ───────────────────────── 파일·프로그램(자비스) ─────────────────────────
 FILES_LINK = "내파일"
+INTERNET_LINK = "인터넷"            # 바탕화면의 브라우저 아이콘(두 번 누르면 시작 페이지)
+ICON_KINDS = ("home", "folder")     # 이 화면의 이름은 아이콘: 한 번 누르면 골라지고 두 번 누르면 열린다(윈도우 기본처럼)
+BROWSER_KINDS = ("web", "page", "results")   # 브라우저 창 화면(여기서 찾기 = 웹 검색)
 TEXT_EXT = (".txt", ".md", ".py", ".csv", ".json", ".log", ".ini", ".html")
+
+
+def in_browser(screen):
+    """지금 앞 창이 브라우저인가(웹 검색이 실패한 화면·없는 페이지 화면도 브라우저 안)."""
+    kind = getattr(screen, "kind", None)
+    return kind in BROWSER_KINDS or (kind == "error" and getattr(screen, "source", None) in ("search", None))
+
+
+def start_match(files, query):
+    """시작 검색(윈도우 키 → 이름 → Enter)에 바로 열리는 것: 이름이 딱 맞는 프로그램 → 파일 → 폴더. 없으면 None.
+    ("file", 경로) 또는 ("folder", 경로)."""
+    if files is None or not query or not hasattr(files, "find"):
+        return None
+    try:
+        found = files.find(query, limit=10)
+    except Exception:
+        found = []
+    hits = [p for p in found if p.split("/")[-1] == query or p.split("/")[-1].rsplit(".", 1)[0] == query]
+    progs = [p for p in hits if files.is_program(p)]
+    if progs:
+        return ("file", progs[0])
+    full = [p for p in hits if p.split("/")[-1] == query]
+    if full or hits:
+        return ("file", (full or hits)[0])
+    if "/" not in query and files.list(query) is not None:
+        return ("folder", query)
+    return None
 
 
 class SimFiles:
@@ -383,7 +421,10 @@ SATISFIED_BY = {"request": "page", "file_request": "file", "run_request": "outpu
 # 도와주는 말(귀띔): 아기가 부탁을 못 하고 헤매면 지금 화면에서 다음에 할 것 하나를 말해 준다
 HINT_SAYINGS = {"follow": [lambda x: f"{x} 눌러 봐", lambda x: f"{x} 눌러 볼래?"],
                 "search": [lambda x: f"{x} 찾아봐", lambda x: f"{x} 검색해 봐"],
-                "run": [lambda x: f"{x} 실행해 봐", lambda x: f"{x} 켜 봐"]}
+                "run": [lambda x: f"{x} 실행해 봐", lambda x: f"{x} 켜 봐"],              # 프로그램 아이콘
+                "open": [lambda x: f"{x} 열어 봐", lambda x: f"{x} 두 번 눌러 봐"],       # 폴더·파일·인터넷 아이콘
+                "home": [lambda x: "바탕화면으로 가 봐", lambda x: "처음 화면으로 가 봐"],
+                "read": [lambda x: "아래로 내려 봐", lambda x: "더 내려 봐"]}
 GOOD_SAYINGS = ["고마워", "맞아", "잘했어", "그래 그거야"]
 BAD_SAYINGS = ["아니야", "그거 말고", "됐어"]
 
@@ -605,23 +646,26 @@ class SimPerson:
         if step is None:
             return None
         action, name, kind = step
-        text = self.rng.choice(HINT_SAYINGS[action])(name)
+        say = "open" if action == "run" and kind != "output" else action     # 두 번 누르기: 프로그램은 '켜 봐', 그 밖은 '열어 봐'
+        text = self.rng.choice(HINT_SAYINGS[say])(name)
         p["hint"] = {"action": action, "name": name, "kind": kind, "text": text, "times": 1, "checked": False}
         p["hints"] = p.get("hints", 0) + 1
         return {"type": "utter", "text": text}
 
     def _did(self, screen, h):
         """귀띔한 걸 했나(화면을 보고 안다)."""
-        name, act = h["name"], h["action"]
+        name, act, kind = h["name"], h["action"], h.get("kind", "page")
+        if act == "home":
+            return screen.kind == "home"
+        if act == "read":
+            return any(screen.resolve(t) == name for t in screen.visible())     # 내려서 그게 보인다
         stem = name.rsplit(".", 1)[0]
-        if act == "search":
+        if act == "search" and kind == "results":
             return screen.kind in ("results", "error") and screen.title == name
-        if act == "run":
-            return screen.kind == "output" and screen.title in (name, stem)
         opened = (getattr(screen, "targets", None) or {}).get("__path__", (None, None))[1]
-        if h.get("kind") == "file" and opened and "." in name and opened.split("/")[-1] != name:
+        if kind == "file" and opened and "." in name and opened.split("/")[-1] != name:
             return False                  # 같은 이름의 다른 파일을 열었다('시계.exe' 대신 '시계.txt')
-        return screen.kind == h.get("kind", "page") and screen.title in (name, stem)     # 눌러서 그것을 열었다
+        return screen.kind == kind and screen.title in (name, stem)     # 누르거나 찾아서 그것을 열었다·켰다
 
     def _path_of(self, word, intent):
         if self.files is None:
@@ -642,34 +686,50 @@ class SimPerson:
         return bool(self.files.is_program(path)) == (intent == "run_request")
 
     def _next_step(self, screen, p):
-        """사람이 아는 길: 지금 화면에서 부탁한 것 쪽으로 한 걸음(누르기·찾기·실행 중 하나).
-        전에는 이름 앞부분만 보고 골라서, '시계 켜줘'에 '시계.txt 눌러 봐' → 그 글에서 '시계 실행해 봐'로 틀린 길을 알려 줬다."""
+        """사람이 아는 길: 지금 화면에서 부탁한 것 쪽으로 한 걸음(한 번 누르기·두 번 누르기·찾기·바탕화면 중 하나).
+        집은 윈도우처럼 움직인다(집_설계안.txt ①): 아이콘은 두 번 눌러야 열리고, 링크는 한 번, 찾기는 브라우저에선 웹 검색,
+        그 밖에선 시작 검색(이름이 딱 맞는 프로그램·파일이 바로 열림). 사람은 이걸 안다(아기는 모름).
+        전에는 이름 앞부분만 보고 골라서, '시계 켜줘'에 '시계.txt 눌러 봐' 같은 틀린 길을 알려 줬다."""
         word, intent = p["word"], p["intent"]
         targets = getattr(screen, "targets", None) or {}
-        if (intent == "run_request" and screen.kind == "file" and screen.title == word
-                and self._right_file(targets.get("__path__", (None, None))[1], intent)):
-            return ("run", word, "output")
         names = [n for n in (screen.resolve(t) for t in screen.visible()) if n]
+        icons = screen.kind in ICON_KINDS
+        browser = in_browser(screen)
+        if intent == "request":
+            if word in names and not icons:
+                return ("follow", word, "page")
+            if browser:
+                return ("search", word, "results")
+            if start_match(self.files, word) is not None:
+                # 시작 검색이면 같은 이름의 내 파일·프로그램이 열린다 — 인터넷에서 찾으려면 브라우저를 열어야
+                if screen.kind == "home" and INTERNET_LINK in names:
+                    return ("run", INTERNET_LINK, "web")
+                return ("home", None, "home")
+            return ("search", word, "results")     # 내 PC에 없으면 시작 검색이 웹 검색으로 이어짐
+        want = "output" if intent == "run_request" else "file"
         for n in names:
             kind, path = (tuple(targets.get(n) or ("page",)) + (None,))[:2]
-            if intent == "request" and n == word and kind == "page":
-                return ("follow", n, "page")
-            if (intent != "request" and kind == "file" and n.rsplit(".", 1)[0] == word
-                    and self._right_file(path, intent)):
-                return ("follow", n, "file")
-        if intent != "request":
-            path = self._path_of(word, intent)
-            if path:
-                if screen.kind == "home" and FILES_LINK in names:
-                    return ("follow", FILES_LINK, "folder")
-                src = screen.source or ""
-                if screen.kind == "folder" and src.startswith("files:"):
-                    cur = src.split(":", 1)[1]
-                    want = path.split("/")[:-1]
-                    have = cur.split("/") if cur else []
-                    if want[:len(have)] == have and len(want) > len(have) and want[len(have)] in names:
-                        return ("follow", want[len(have)], "folder")
-        return ("search", word, "results")
+            if icons and kind == "file" and n.rsplit(".", 1)[0] == word and self._right_file(path, intent):
+                return ("run", n, want)
+        path = self._path_of(word, intent)
+        if path and not browser and start_match(self.files, word) == ("file", path):
+            return ("search", word, want)          # 시작 검색으로 바로 열린다·켜진다
+        if path:
+            if screen.kind == "home" and FILES_LINK in names:
+                return ("run", FILES_LINK, "folder")
+            src = screen.source or ""
+            if screen.kind == "folder" and src.startswith("files:"):
+                cur = src.split(":", 1)[1]
+                parts = path.split("/")
+                have = cur.split("/") if cur else []
+                if parts[:len(have)] == have and len(parts) > len(have):
+                    nxt = parts[len(have)]          # 다음에 열 폴더(그 파일이면 위에서 이미 '열어 봐')
+                    if nxt in names:
+                        return ("run", nxt, "folder")
+                    return ("read", nxt, "folder")  # 이 폴더 아래쪽에 있다
+            if screen.kind != "home":
+                return ("home", None, "home")
+        return ("search", word, want)
 
     @staticmethod
     def _asks_help(said, p):
@@ -1027,6 +1087,7 @@ class ComputerWorld:
         self.history = []
         self.screen = self._home()
         self.focus = None
+        self.selected = None          # 한 번 눌러 골라 둔 아이콘(화면에는 안 보임 — 밖에서도 글자는 그대로)
         self.last_event = None        # 이번 걸음에 사람이 한 말
         self.last_read = None         # 이번 걸음에 읽은 부분 {"title","words","text","source"}
         self.last_effect = "new"
@@ -1063,13 +1124,52 @@ class ComputerWorld:
 
     # 화면 만들기
     def _home(self):
+        """바탕화면: 아이콘 — 내파일(폴더), 프로그램 바로가기, 인터넷(브라우저). 사전 낱말은 인터넷에 있다."""
+        shown, targets = [], {}
+        if self.files is not None:
+            shown.append(FILES_LINK)
+            targets[FILES_LINK] = ("folder", "")
+            if getattr(self.files, "kind", None) == "simulation":
+                for path in sorted(getattr(self.files, "programs", ()) or ()):
+                    name = path.split("/")[-1]
+                    shown.append(name)
+                    targets[name] = ("file", path)
+        shown.append(INTERNET_LINK)
+        targets[INTERNET_LINK] = ("web", "")
+        return Screen("home", None, shown, shown, source="home", targets=targets)
+
+    def _web_home(self):
+        """브라우저 시작 페이지: 사전(인터넷) 낱말 링크 몇 개(포털 첫 화면처럼)."""
         titles = self.source.titles()
         shown = self.rng.sample(titles, min(HOME_LINKS, len(titles))) if titles else []
-        targets = {}
-        if self.files is not None:
-            shown = [FILES_LINK] + shown
-            targets[FILES_LINK] = ("folder", "")
-        return Screen("home", None, shown, shown, source="home", targets=targets)
+        return Screen("web", INTERNET_LINK, shown, shown, source="web")
+
+    def _launch(self, path):
+        """프로그램을 켠다(두 번 누르기·시작 검색). 켜지면 그 창(output), 못 켜면 None."""
+        if self.files is None or not self.run_guard(path):
+            return None
+        out = self.files.run(path, self.tick, self.rng)
+        if out is None:
+            return None
+        title = path.split("/")[-1].rsplit(".", 1)[0]
+        return Screen("output", title, split_words(out), (), source=f"run:{path}", text=out)
+
+    def _open_path(self, kind, path):
+        """두 번 누르기·시작 검색으로 연다: 폴더는 폴더 창, 프로그램은 켜고, 그 밖의 파일은 메모장 창, 인터넷은 브라우저."""
+        if kind == "web":
+            return self._web_home()
+        if kind == "folder":
+            return self._open_folder(path)
+        if self.files is not None and self.files.is_program(path):
+            return self._launch(path)
+        return self._open_file(path)
+
+    def _web_results(self, query):
+        """웹 검색 결과(브라우저): 그 말의 페이지들."""
+        found = list(self.source.search(query))
+        if found:
+            return Screen("results", query, found, found, source="search")
+        return Screen("error", query, [query], (), source="search")
 
     def _open_folder(self, path):
         entries = self.files.list(path)
@@ -1093,9 +1193,7 @@ class ComputerWorld:
                       targets={"__path__": ("file", path)})
 
     def _open(self, title):
-        target = self.screen.targets.get(title) if getattr(self, "screen", None) else None
-        if target is not None and self.files is not None:
-            return self._open_folder(target[1]) if target[0] == "folder" else self._open_file(target[1])
+        """링크를 누르면 그 페이지(브라우저). 아이콘은 _open_path로 연다."""
         # 같은 글자의 링크가 사이트마다 다른 곳을 가리킬 수 있어서, 지금 보는 페이지의 링크를 먼저 쓴다
         frm = getattr(self.screen, "source", None) if getattr(self, "screen", None) else None
         page_from = getattr(self.source, "page_from", None)
@@ -1154,12 +1252,23 @@ class ComputerWorld:
                 effect = "more"
             else:
                 effect = "end"
-        elif action == "follow":
+        elif action in ("follow", "run"):
+            # 한 번 누르기(follow)·두 번 누르기(run) — 밖(screen_world)의 클릭·더블클릭과 같게
             shown = [s.resolve(w) for w in s.visible()]
             shown = [w for w in shown if w]
             pick = target if target in shown else (shown[0] if shown else None)
-            if pick is not None:
-                self.history.append(s)
+            if pick is not None and s.kind in ICON_KINDS:
+                if action == "follow":
+                    self.selected = pick           # 아이콘을 한 번 누르면 골라지기만 한다(화면은 그대로)
+                else:
+                    t = s.targets.get(pick)
+                    nxt = self._open_path(t[0], t[1]) if t is not None else None
+                    if nxt is not None:
+                        self.history.append(s)
+                        self.screen = nxt
+                        effect = "new"
+            elif pick is not None:
+                self.history.append(s)             # 링크는 한 번이든 두 번이든 그리로 간다
                 self.screen = self._open(pick)
                 effect = "new"
         elif action == "home":
@@ -1174,23 +1283,12 @@ class ComputerWorld:
                 effect = "new"
         elif action == "search":
             if target:
-                found = list(self.source.search(target))
-                targets = {}
-                if self.files is not None and hasattr(self.files, "find"):
-                    # 컴퓨터 검색처럼 이름이 맞는 파일·프로그램도 나온다
-                    for path in self.files.find(target):
-                        name = path.split("/")[-1]
-                        if name not in targets and name not in found:
-                            targets[name] = ("file", path)
-                            found.append(name)
-                # 실제 컴퓨터 검색처럼 이름이 딱 맞는 것(페이지든 파일이든)을 맨 앞에
-                stem = lambda n: n.rsplit(".", 1)[0] if n in targets else n
-                found = sorted(found, key=lambda n: 0 if stem(n) == target else 1)
+                # 브라우저 창이면 웹 검색. 아니면 시작 검색: 이름이 딱 맞는 프로그램·파일·폴더가 바로 열리고(프로그램 먼저),
+                # 없으면 웹 검색 결과가 브라우저로 뜬다(윈도우처럼)
+                hit = None if in_browser(s) else start_match(self.files, target)
+                nxt = self._open_path(*hit) if hit else None
                 self.history.append(s)
-                if found:
-                    self.screen = Screen("results", target, found, found, source="search", targets=targets)
-                else:
-                    self.screen = Screen("error", target, [target], (), source="search")
+                self.screen = nxt if nxt is not None else self._web_results(target)
                 effect = "new"
         elif action == "ask":
             if target:
@@ -1226,16 +1324,7 @@ class ComputerWorld:
                                      source="person", text=ans["text"])
                 self.last_answer = ans
                 effect = "new"
-        elif action == "run":
-            # 지금 보는 파일이 실행해도 되는 프로그램일 때만(허락 목록)
-            path = s.targets.get("__path__", (None, None))[1] if s.kind == "file" else None
-            if (path and self.files is not None and self.files.is_program(path)
-                    and self.run_guard(path)):
-                out = self.files.run(path, self.tick, self.rng)
-                if out is not None:
-                    self.history.append(s)
-                    self.screen = Screen("output", s.title, split_words(out), (), source=f"run:{path}", text=out)
-                    effect = "new"
+        # (전엔 '연 프로그램 파일 화면에서 실행'이 따로 있었다 — 이제 프로그램은 두 번 누르거나 시작 검색하면 바로 켜진다)
         # wait: 아무것도 안 바뀜
         if len(self.history) > 50:
             self.history = self.history[-50:]
@@ -1287,8 +1376,10 @@ class ComputerWorld:
         if not isinstance(d, dict):
             return
         try:
-            self.screen = Screen.restore(d["screen"])
-            self.history = [Screen.restore(h) for h in d.get("history", [])]
+            # 바탕화면은 이 PC의 것으로 다시 만든다(예전 기억의 바탕화면엔 사전 낱말 링크가 떠 있었음 — 2026-12-09 집이 바뀜)
+            desk = lambda h: self._home() if (h or {}).get("kind") == "home" else Screen.restore(h)
+            self.screen = desk(d["screen"])
+            self.history = [desk(h) for h in d.get("history", [])]
             self.focus = d.get("focus")
             self.last_effect = d.get("last_effect", "new")
             if hasattr(self.person, "waiting_for"):
@@ -1322,3 +1413,20 @@ def sim_entries_from_dictionary(levels=("초급", "중급"), pos=None, limit=300
     import dict_loader
     words = dict_loader.load_words(levels=levels, pos_filter=pos, limit=limit, save=False)
     return [w for w in words if w.get("definition")]
+
+
+def home_documents(entries, every=10):
+    """집 PC의 내 문서: 사전 낱말마다 파일을 두지 않는다(3000개는 사람 PC가 아님 — 집_설계안.txt ① 5). 낱말 약 1/every만,
+    갈래 폴더마다 적어도 하나(이름 순 첫 낱말). 낱말 글자로 정하므로 늘 같은 것이 고른다."""
+    by_cat = {}
+    for e in entries:
+        if not e.get("word"):
+            continue
+        cat = (e.get("category") or "기타").split(">")[-1].strip() or "기타"
+        by_cat.setdefault(cat, []).append(e)
+    keep = []
+    for cat in sorted(by_cat):
+        es = sorted(by_cat[cat], key=lambda e: e["word"])
+        picked = [e for e in es if zlib.crc32(e["word"].encode("utf-8")) % every == 0]
+        keep += picked or es[:1]
+    return keep

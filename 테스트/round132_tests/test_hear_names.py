@@ -62,7 +62,8 @@ def main():
         for w in ("세계", "관계", "단계", "세계가", "관계는", "단계를", "시", "세", "관", "단"):
             lm.observe(w)
         bb.pending_utterance = {}
-        bb._hear_utterance("시계 켜줘", "simulation", env)
+        bb._maps()["seen"].clear()                    # 아직 아무 화면도 기억에 없을 때(바탕화면에 '시계.exe' 아이콘이 있어서
+        bb._hear_utterance("시계 켜줘", "simulation", env)   # 몇 걸음만 살아도 본 이름이 된다 — 2026-12-09 집이 윈도우처럼)
         unseen = (bb.pending_utterance or {}).get("word")
         bb.pending_utterance = {}
         bb.current_goal = {}
