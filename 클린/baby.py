@@ -36,6 +36,11 @@ SETTINGS = {
                            # (⚙설정에서 끌 수 있음. playwright 없으면 자동으로 못 켜짐)
 }
 
+# 집의 부모 자리(2026-12-09 사용자가 정함): True면 사용자(사이트에서 말하는 사람), 사용자가 없을 땐 이 PC의
+# 올라마(parent.py). False면 코드로 만든 가짜 부모(SimPerson) — 개발·시험·재기에만 쓴다(실제로 쓸 땐 안 씀).
+# server.py가 켤 때 True로 바꾼다.
+PARENT_SEAT = False
+
 def set_setting(key, value):
     """화면 버튼이 부르는 함수. 설정을 켜고/끄고, 관련 캐시를 비워 새로 받게 한다."""
     if key not in SETTINGS:
@@ -1267,7 +1272,8 @@ class Baby:
                     print("허락한 폴더를 못 엶:", e)
             else:
                 src = cw.SimSource(_sim_entries())
-                person = None
+                # 부모 자리: 실제로 쓸 땐 사용자·올라마(parent.py), 개발·시험엔 코드로 만든 가짜 부모(None → SimPerson)
+                person = self._parent_seat(src) if PARENT_SEAT else None
                 # 집 PC의 내 문서는 사전 낱말 일부만(사람 PC처럼) — 사전은 전부, 집 PC의 '사전' 프로그램으로(인터넷 아님 —
                 # 인터넷은 밖, 2026-12-09)
                 files = cw.SimFiles(cw.home_documents(_sim_entries()))
@@ -1288,6 +1294,44 @@ class Baby:
             if getattr(self, "_lang", None) is not None:
                 self._lang[0].add_prior(getattr(src, "vocab", ()))
         return env
+
+    def _parent_seat(self, src):
+        """집의 부모 자리: 사이트의 사용자, 사용자가 없을 땐 이 PC의 올라마(2026-12-09 사용자가 정함)."""
+        import computer_world as cw
+        import parent
+        try:
+            ollama = parent.OllamaParent(parent.OllamaClient(), source=src)
+        except ValueError as e:
+            print("올라마를 부모 자리에 못 씀:", e)
+            ollama = None
+        seat = parent.ParentSeat(cw.RealPerson(), ollama)
+        if getattr(self, "_user_seen_at", None) is not None:
+            seat.note_user(self._user_seen_at)
+        return seat
+
+    def note_user_here(self):
+        """사용자가 사이트에서 말하기·👍👎·대답하기를 했다(곁에 있음) — 그동안 부모 자리는 사용자."""
+        self._user_seen_at = time.time()
+        seat = getattr(getattr(self, "_env", None), "person", None)
+        if hasattr(seat, "note_user"):
+            seat.note_user(self._user_seen_at)
+
+    def _seat_think(self):
+        """걸음 사이: 부모 자리의 올라마가 생각한다(아기 잠금 밖 — 생각하는 동안에도 사이트·채팅이 안 멈추게).
+        아기가 물은 것에 대답했으면 사용자가 사이트에서 대답한 것과 같은 길로 아기에게 간다."""
+        seat = getattr(getattr(self, "_env", None), "person", None)
+        if not hasattr(seat, "think"):
+            return
+        try:
+            seat.think()
+        except Exception as e:
+            print("부모 자리(올라마) 문제:", type(e).__name__, str(e)[:80])
+        for word, text, understood in seat.take_answers():
+            self.answer_question(word, text or "", understood, who=getattr(seat.ollama, "kind", "ollama"), save=False)
+
+    def _seat_wants_thought(self):
+        seat = getattr(getattr(self, "_env", None), "person", None)
+        return bool(hasattr(seat, "wants_to_think") and seat.wants_to_think())
 
     def _make_screen_world(self, want):
         """진짜 화면 세상. want == "internet"이면 브라우저 창을 띄워 인터넷도 화면으로 읽는다(사람처럼).
@@ -1900,7 +1944,7 @@ class Baby:
         return rec
 
     SURPRISE_AT = 0.5        # 이만큼 자신 있던 예측이 틀리면 '놀람'
-    PERSON_SOURCES = ("human", "simulation")   # 사람이 준 부탁(진짜 사람·시뮬 사람)
+    PERSON_SOURCES = ("human", "simulation", "ollama")   # 사람(진짜 사람·시뮬 사람·부모 자리의 올라마)
     SURPRISE_EXTRA = 2       # 놀란 일은 이만큼 더 세게 배운다(겪은 횟수에 더함)
 
     def _notice_surprise(self, w, action, forecast, agreement, actual, key):
@@ -2456,7 +2500,13 @@ class Baby:
                 words = list(scr.visible()) if hasattr(scr, "visible") else []
                 screen = {"kind": scr.kind, "title": scr.title,
                           "text": str(getattr(scr, "text", "") or " ".join(words[:40]))[:300],
-                          "links": [n for n in (scr.resolve(t) for t in words) if n][:12]}
+                          "links": [n for n in (scr.resolve(t) for t in words) if n][:12],
+                          # 집 화면을 사이트에도(2026-12-09 ②): 아이콘·목록 화면은 화면에 있는 이름 전부, 아기 눈이 간 곳, 골라 둔 것
+                          "names": ([str(w) for w in (getattr(scr, "words", None) or []) if str(w) != str(scr.title)][:30]
+                                    if scr.kind in ("home", "folder", "results", "dict") else []),
+                          "seen": [str(w) for w in words],
+                          "selected": getattr(env, "selected", None)}
+            seat = getattr(env, "person", None) if env is not None else None
             g = self.current_goal or {}
             now = self._growth_stage()
             return {
@@ -2479,6 +2529,7 @@ class Baby:
                                          "어떻게": r.get("how"), "누가": r.get("from")} for r in reqs[::-1]]},
                 "questions": self.questions_for_person(),
                 "said": list(getattr(self, "said_log", None) or [])[-10:],     # 아기가 나에게 스스로 한 말
+                "parent": seat.view() if hasattr(seat, "view") else None,     # 부모 자리(사용자·올라마)
             }
 
     def _heard_view(self, k=10):
@@ -3468,9 +3519,11 @@ class Baby:
         return [{"word": w, "asked": v.get("asked"), "tick": v.get("tick")}
                 for w, v in sorted(q.items(), key=lambda x: x[1].get("tick") or 0)]
 
-    def answer_question(self, word, text="", understood=True):
-        """사람이 화면에서 아기 질문에 대답했다(또는 '못 알아듣겠어').
-        대답은 들은 것으로 기억하고(읽어서 확인), 그 말투가 통했는지 배운다."""
+    def answer_question(self, word, text="", understood=True, who="human", save=True):
+        """사람이 화면에서 아기 질문에 대답했다(또는 '못 알아듣겠어'). who: 대답한 사람(사이트의 사용자 'human',
+        부모 자리의 올라마 'ollama' — 2026-12-09). 대답은 들은 것으로 기억하고(읽어서 확인), 그 말투가 통했는지 배운다.
+        save=False: 걸음 사이에 올라마가 한 대답 — 저장은 live가 끝날 때 한 번에(대답마다 기억 파일을 다시 쓰지 않게)."""
+        name = "올라마" if who == "ollama" else "사람"
         with self.lock:
             q = (getattr(self, "open_questions", None) or {}).pop(word, None)
             if q is None:
@@ -3478,8 +3531,9 @@ class Baby:
             m, f = self._language()
             f.learn_ask(q.get("frame"), bool(understood))
             if not understood:
-                self._clog(f"🤔 '{q.get('asked')}' — 사람이 못 알아들음")
-                self.save()
+                self._clog(f"🤔 '{q.get('asked')}' — " + ("올라마가" if who == "ollama" else "사람이") + " 못 알아들음")
+                if save:
+                    self.save()
                 return {"applied": True, "word": word, "understood": False}
             text = (text or "").strip() or "몰라"
             m.observe(text)
@@ -3487,15 +3541,16 @@ class Baby:
                 for sent in re.split(r"[.!?]\s*", text):
                     if sent.strip():
                         self._speech.observe(m.segments(sent))
-            rec = {"text": text, "tick": self.lived, "from": "human", "asked": q.get("asked"), "understood": True}
+            rec = {"text": text, "tick": self.lived, "from": who, "asked": q.get("asked"), "understood": True}
             page = self.read_pages.get(word)
             if page and text != "몰라":
                 rec["matches_reading"] = (text == page.get("text"))
             self.heard_answers.setdefault(word, []).append(rec)
             self._note_answer_shape(q.get("frame"), word, text)
             self._heard_why(word, text)
-            self._clog(f"👂 '{word}' 사람에게 들음: {text[:40]}")
-            self.save()
+            self._clog(f"👂 '{word}' {name}에게 들음: {text[:40]}")
+            if save:
+                self.save()
             return {"applied": True, "word": word, "understood": True, "heard": text}
 
     def _hear_tone(self, text, good):
@@ -4384,21 +4439,33 @@ class Baby:
 
 
     def live(self, steps):
-        with self.lock:
-            evs=[]
-            durable = bool(getattr(self, "_ledger_identity", None))
-            for n in range(steps):
-                try:
-                    evs.append(self.live_one())
-                    if durable:
-                        # Commit each completed experience, not only the batch.
-                        self._save_general_durable()
-                except BaseException:
-                    if durable:
-                        self._durable_failed = True
-                    raise
-            self.save()
-            return evs
+        evs = []
+        n = 0
+        while True:
+            with self.lock:
+                durable = bool(getattr(self, "_ledger_identity", None))
+                while n < steps:
+                    try:
+                        evs.append(self.live_one())
+                        if durable:
+                            # Commit each completed experience, not only the batch.
+                            self._save_general_durable()
+                    except BaseException:
+                        if durable:
+                            self._durable_failed = True
+                        raise
+                    n += 1
+                    if self._seat_wants_thought():
+                        break                    # 부모 자리(올라마)가 생각할 차례 — 잠금을 풀고 생각하게
+                wants = self._seat_wants_thought()
+                if not wants:
+                    self.save()
+                    return evs
+            self._seat_think()                   # 아기 잠금 밖(올라마에 묻는 동안 사이트·채팅이 안 멈추게) — 걸음마다 한 번까지
+            if n >= steps:
+                with self.lock:
+                    self.save()
+                return evs
 
     def stats(self):
         rate=(self.hits/self.chances*100) if self.chances else None

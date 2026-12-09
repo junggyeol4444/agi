@@ -126,6 +126,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path=="/feedback":
             # 사람 반응(👍/👎) — 목소리의 좋음/아님처럼 타고난 신호로 받는다
             b=baby.get_baby()
+            b.note_user_here()      # 사용자가 곁에 있다 — 그동안 집의 부모 자리는 사용자(parent.py)
             self._json({"ok":True,"learned":b.feedback(bool(data.get("good")), (data.get("text") or "").strip())})
         elif self.path=="/growth":
             self._json({"ok":True,"growth":baby.get_baby().growth_view()})
@@ -135,6 +136,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok":True,**baby.get_baby().answer_screen_permission(bool(data.get("yes")))})
         elif self.path=="/answer":
             # 아기가 물어본 것에 사람이 대답(또는 '못 알아듣겠어')
+            baby.get_baby().note_user_here()
             self._json({"ok":True,**baby.get_baby().answer_question((data.get("word") or "").strip(),
                         data.get("text") or "", bool(data.get("understood", True)))})
         elif self.path=="/meaning":
@@ -144,6 +146,7 @@ class Handler(BaseHTTPRequestHandler):
             # 채팅: 아는 건 배운 걸로 답, 모르는 건 인터넷 검색해서 알려줌
             text=(data.get("text") or data.get("word") or "").strip()
             b=baby.get_baby()
+            b.note_user_here()
             self._json({"ok":True,"heard":text,"reply":b.chat(text)})
         else: self._json({"error":"not found"},404)
 
@@ -152,6 +155,9 @@ def main():
     import sys, code_lock
     if not code_lock.startup_check(HERE):
         sys.exit(1)
+    # 집의 부모 자리: 사용자, 사용자가 없을 땐 이 PC의 올라마(2026-12-09 사용자가 정함). 코드로 만든 가짜 부모는 시험에만.
+    baby.PARENT_SEAT = True
+    baby.get_baby()._env = None      # 다음 걸음에 부모 자리가 있는 집으로 다시 만든다
     srv=ThreadingHTTPServer(("127.0.0.1",PORT),Handler)
     print("─"*50)
     print(f" 아기가 깨어났다.  http://localhost:{PORT}")
