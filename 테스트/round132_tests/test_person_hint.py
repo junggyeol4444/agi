@@ -10,7 +10,7 @@
   2. 파일 부탁: 시작 검색은 같은 이름의 프로그램을 켜므로 내파일 → 그 폴더 → '시계.txt'를 차례로 두 번 누르라고 함.
   3. '시계.exe 켜 봐'라고 했는데 '시계.txt'를 열었으면 한 걸로 안 침(제목은 둘 다 '시계').
   4. 이름이 겹치지 않는 것: 파일 부탁은 바로 찾으라고(시작 검색으로 열림), 페이지 부탁은 같은 이름의 내 파일이 있으면
-     인터넷을 열라고, 브라우저에 그 링크가 보이면 누르라고 함.
+     사전을 열라고(집엔 인터넷이 없음 — 2026-12-09), 사전 창에 그 낱말이 보이면 누르라고 함.
 """
 import random
 
@@ -56,10 +56,10 @@ def main():
     # 이름이 겹치지 않는 것
     g = p._next_step(desk, {"intent": "file_request", "word": "사과", "age": 5})
     h = p._next_step(desk, {"intent": "request", "word": "사과", "age": 5})
-    start = cw.Screen("web", cw.INTERNET_LINK, ["사과", "시계"], ["사과", "시계"], source="web")
+    start = cw.Screen("dict", "사전", ["사과", "시계"], ["사과", "시계"], source="dict")    # 집 사전 첫 화면(2026-12-09)
     i = p._next_step(start, {"intent": "request", "word": "사과", "age": 5})
     results.append(check(f"겹치지 않는 이름: 파일 {g[:2]}, 페이지(바탕화면) {h[:2]}, 페이지(시작 페이지) {i[:2]}",
-                         g[:2] == ("search", "사과") and h[:2] == ("run", cw.INTERNET_LINK)
+                         g[:2] == ("search", "사과") and h[:2] == ("run", cw.DICT_PROGRAM)
                          and i[:2] == ("follow", "사과")))
 
     print(f"{sum(results)}/{len(results)} 통과")

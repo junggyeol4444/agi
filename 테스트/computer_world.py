@@ -11,18 +11,22 @@
                 가끔 부탁한다("X 찾아줘").
   RealPerson  : 진짜 사람(화면 채팅). 시뮬처럼 스스로 말하지 않는다.
 
-집(시뮬)은 밖(사용자의 윈도우 PC, screen_world.py)을 작게 본뜬 PC다 — 같은 몸짓은 집에서도 밖에서와 같은 일을 한다
-(집_설계안.txt, 2026-12-09):
+집(시뮬)은 아기가 자라는 PC다. 몸(누르기·두 번 누르기·찾기·글자 치기)은 밖(사용자의 윈도우 PC, screen_world.py)과 같게,
+집 안 물건은 밖보다 적고 쉽게, 인터넷은 없다 — 인터넷은 밖이다(사용자 2026-12-09 "시뮬이 집이고 인터넷이 밖").
+사전은 집 PC의 '사전' 프로그램이다(아기 자기 사전 — 컴퓨터의 강점, 아기_성장_조사와_재설계안.txt 3-2·3-5):
   follow = 한 번 클릭(바탕화면·폴더의 아이콘은 골라지기만, 링크는 그리로 감)
-  run    = 두 번 클릭(아이콘을 연다 — 폴더 창·메모장 창·프로그램이 켜짐·브라우저, 링크는 그리로 감)
-  search = 브라우저 창이면 웹 검색, 아니면 시작 검색(이름이 딱 맞는 프로그램·파일·폴더가 바로 열림, 없으면 웹 검색)
+  run    = 두 번 클릭(아이콘을 연다 — 폴더 창·메모장 창·프로그램이 켜짐·사전, 링크는 그리로 감)
+  search = 사전 창이면 사전에서 찾기, 아니면 시작 검색(이름이 딱 맞는 프로그램·파일·폴더가 바로 열림, 없으면 사전에서
+           찾은 것이 사전 창으로 — 밖에서 시작 검색에 없으면 웹 결과가 브라우저로 뜨는 자리. 집엔 인터넷이 없어 사전).
+           (ComputerWorld를 인터넷으로 쓸 때(화면 장치가 없을 때)는 예전처럼 브라우저 창이면 웹 검색, 시작 검색이 없으면 웹 검색)
   home   = 바탕화면(Win+D), back = 앞 화면(Alt+←)
   type   = 글자 치기(키보드): 앞 창이 메모장이면 마음에 둔 말을 치고 Enter. 바탕화면·폴더에선 그 이름의 아이콘이 골라짐
            (윈도우의 '치면 그 이름으로 가기'), 그 밖엔 글자를 받을 칸이 없어 그대로. (밖에서 글자 치기는 사용자 허락 전까지 안 함)
 
 한 걸음(= 아기의 하루)에 보는 것은 작게 유지한다(엔진 속도 때문).
-  scr:<화면 종류>   home(바탕화면) / folder / file(메모장) / output(켜진 프로그램) / web(브라우저 시작 페이지) /
-                    page / results / error / answer
+  scr:<화면 종류>   home(바탕화면) / folder / file(메모장) / output(켜진 프로그램) / dict(사전 첫 화면) /
+                    page(사전 뜻풀이) / results(사전에서 찾은 것) / error / answer
+                    (인터넷으로 쓸 때: web(브라우저 시작 페이지) / page / results)
   chg:<변화>        new(새 화면) / more(다음 부분) / end(더 없음) / same(안 바뀜)
   link:yes|no       지금 보이는 부분에 누를 수 있는 단어가 있나
   who:spoke|quiet   사람이 이번에 말했나
@@ -222,7 +226,8 @@ class RealSource:
 
 # ───────────────────────── 파일·프로그램(자비스) ─────────────────────────
 FILES_LINK = "내파일"
-INTERNET_LINK = "인터넷"            # 바탕화면의 브라우저 아이콘(두 번 누르면 시작 페이지)
+INTERNET_LINK = "인터넷"            # 바탕화면의 브라우저 아이콘 — ComputerWorld를 인터넷으로 쓸 때만(집엔 없음)
+DICT_PROGRAM = "사전.exe"           # 집 PC의 사전 프로그램: 아기 자기 사전(인터넷이 아님 — 인터넷은 밖, 2026-12-09)
 EDITORS = ("메모장.exe",)           # 켜면 글을 쓸 수 있는 빈 창이 뜨는 프로그램
 NEW_NOTE = "제목 없음"              # 새 메모장 창의 이름(윈도우 메모장처럼)
 ICON_KINDS = ("home", "folder")     # 이 화면의 이름은 아이콘: 한 번 누르면 골라지고 두 번 누르면 열린다(윈도우 기본처럼)
@@ -230,8 +235,17 @@ BROWSER_KINDS = ("web", "page", "results")   # 브라우저 창 화면(여기서
 TEXT_EXT = (".txt", ".md", ".py", ".csv", ".json", ".log", ".ini", ".html")
 
 
+def in_dict(screen):
+    """지금 앞 창이 집 PC의 사전 프로그램인가(첫 화면·찾은 것·뜻풀이·못 찾음). 사전 창에서 찾기 = 사전에서 찾기."""
+    kind = getattr(screen, "kind", None)
+    src = str(getattr(screen, "source", None) or "")
+    return (kind in ("dict", "results", "error") and src == "dict") or (kind == "page" and src.startswith("sim:"))
+
+
 def in_browser(screen):
-    """지금 앞 창이 브라우저인가(웹 검색이 실패한 화면·없는 페이지 화면도 브라우저 안)."""
+    """지금 앞 창이 브라우저인가(웹 검색이 실패한 화면·없는 페이지 화면도 브라우저 안). 집 사전 창은 브라우저가 아님."""
+    if in_dict(screen):
+        return False
     kind = getattr(screen, "kind", None)
     return kind in BROWSER_KINDS or (kind == "error" and getattr(screen, "source", None) in ("search", None))
 
@@ -273,9 +287,9 @@ class SimFiles:
             name = e["word"] + ".txt"
             self.tree[folder].append(name)
             self.files[folder + "/" + name] = e.get("definition") or ""
-        self.tree["프로그램"] = ["메모장.exe", "시계.exe", "주사위.exe"]
+        self.tree["프로그램"] = ["메모장.exe", "사전.exe", "시계.exe", "주사위.exe"]
         self.tree[""].append("프로그램")
-        self.programs = {"프로그램/메모장.exe", "프로그램/시계.exe", "프로그램/주사위.exe"}
+        self.programs = {"프로그램/메모장.exe", "프로그램/사전.exe", "프로그램/시계.exe", "프로그램/주사위.exe"}
         self.desktop = ["프로그램/메모장.exe", "프로그램/시계.exe"]   # 바탕화면 바로가기가 있는 것(사람 PC처럼 몇 개만)
 
     def list(self, path):
@@ -431,7 +445,7 @@ SATISFIED_BY = {"request": "page", "file_request": "file", "run_request": "outpu
 HINT_SAYINGS = {"follow": [lambda x: f"{x} 눌러 봐", lambda x: f"{x} 눌러 볼래?"],
                 "search": [lambda x: f"{x} 찾아봐", lambda x: f"{x} 검색해 봐"],
                 "run": [lambda x: f"{x} 실행해 봐", lambda x: f"{x} 켜 봐"],              # 프로그램 아이콘
-                "open": [lambda x: f"{x} 열어 봐", lambda x: f"{x} 두 번 눌러 봐"],       # 폴더·파일·인터넷 아이콘
+                "open": [lambda x: f"{x} 열어 봐", lambda x: f"{x} 두 번 눌러 봐"],       # 폴더·파일·사전 아이콘
                 "home": [lambda x: "바탕화면으로 가 봐", lambda x: "처음 화면으로 가 봐"],
                 "read": [lambda x: "아래로 내려 봐", lambda x: "더 내려 봐"],
                 "type": [lambda x: f"{x} 쳐 봐", lambda x: f"{x} 써 봐"]}
@@ -715,7 +729,8 @@ class SimPerson:
         targets = getattr(screen, "targets", None) or {}
         names = [n for n in (screen.resolve(t) for t in screen.visible()) if n]
         icons = screen.kind in ICON_KINDS
-        browser = in_browser(screen)
+        dictwin = in_dict(screen)                 # 사전 창에선 '찾기'가 사전에서 찾기(시작 검색이 아님)
+        browser = dictwin or in_browser(screen)   # 시작 검색이 안 되는 창
         if intent == "write_request":
             # 적어 달라는 부탁: 메모장 창이면 그 말을 치고, 아니면 메모장을 켠다(바탕화면 바로가기 또는 시작 검색)
             if screen.kind == "file":
@@ -727,16 +742,18 @@ class SimPerson:
                 return ("search", EDITORS[0].rsplit(".", 1)[0], "file")
             return ("home", None, "home")
         if intent == "request":
+            # 찾아 달라는 말: 집에선 사전에서 찾는다(집엔 인터넷이 없음 — 2026-12-09). 사전 창이면 거기서 찾고, 아니면
+            # 시작 검색(같은 이름의 내 파일·프로그램이 없으면 사전에서 찾은 것이 뜬다)
             if word in names and not icons:
                 return ("follow", word, "page")
-            if browser:
+            if dictwin:
                 return ("search", word, "results")
             if start_match(self.files, word) is not None:
-                # 시작 검색이면 같은 이름의 내 파일·프로그램이 열린다 — 인터넷에서 찾으려면 브라우저를 열어야
-                if screen.kind == "home" and INTERNET_LINK in names:
-                    return ("run", INTERNET_LINK, "web")
+                # 시작 검색이면 같은 이름의 내 파일·프로그램이 열린다 — 사전에서 찾으려면 사전을 열어야
+                if screen.kind == "home" and DICT_PROGRAM in names:
+                    return ("run", DICT_PROGRAM, "dict")
                 return ("home", None, "home")
-            return ("search", word, "results")     # 내 PC에 없으면 시작 검색이 웹 검색으로 이어짐
+            return ("search", word, "results")     # 내 PC에 같은 이름이 없으면 시작 검색이 사전에서 찾은 것으로 이어짐
         want = "output" if intent == "run_request" else "file"
         for n in names:
             kind, path = (tuple(targets.get(n) or ("page",)) + (None,))[:2]
@@ -1121,6 +1138,8 @@ class ComputerWorld:
         self.friend_event = None
         self.ask_to = None                    # 아기가 이번에 누구에게 묻나(없으면 늘 곁에 있는 사람)
         self.history = []
+        # 집(시뮬): 인터넷이 없고 사전 프로그램이 있다. 인터넷으로 쓸 때(화면 장치가 없을 때)만 브라우저
+        self.sim = getattr(source, "kind", None) == "simulation"
         self.screen = self._home()
         self.focus = None
         self.selected = None          # 한 번 눌러 골라 둔 아이콘(화면에는 안 보임 — 밖에서도 글자는 그대로)
@@ -1160,19 +1179,39 @@ class ComputerWorld:
 
     # 화면 만들기
     def _home(self):
-        """바탕화면: 아이콘 — 내파일(폴더), 인터넷(브라우저), 프로그램 바로가기 몇 개. 사전 낱말은 인터넷에 있다."""
+        """바탕화면: 아이콘 — 내파일(폴더), 사전(집 PC의 사전 프로그램), 프로그램 바로가기 몇 개. 집엔 인터넷이 없다
+        (인터넷은 밖 — 2026-12-09). ComputerWorld를 인터넷으로 쓸 때만 사전 자리에 인터넷(브라우저) 아이콘."""
         shown, targets = [], {}
         if self.files is not None:
             shown.append(FILES_LINK)
             targets[FILES_LINK] = ("folder", "")
-        shown.append(INTERNET_LINK)
-        targets[INTERNET_LINK] = ("web", "")
+        if getattr(self, "sim", False):
+            shown.append(DICT_PROGRAM)
+            targets[DICT_PROGRAM] = ("dict", "")
+        else:
+            shown.append(INTERNET_LINK)
+            targets[INTERNET_LINK] = ("web", "")
         if self.files is not None and getattr(self.files, "kind", None) == "simulation":
             for path in getattr(self.files, "desktop", None) or sorted(getattr(self.files, "programs", ()) or ()):
                 name = path.split("/")[-1]
+                if name in targets:
+                    continue
                 shown.append(name)
                 targets[name] = ("file", path)
         return Screen("home", None, shown, shown, source="home", targets=targets)
+
+    def _dict_home(self):
+        """사전 프로그램 첫 화면: 낱말 몇 개(오늘의 낱말처럼). 낱말을 누르면 뜻풀이, 찾기는 사전에서 찾기."""
+        titles = self.source.titles()
+        shown = self.rng.sample(titles, min(HOME_LINKS, len(titles))) if titles else []
+        return Screen("dict", DICT_PROGRAM.rsplit(".", 1)[0], shown, shown, source="dict")
+
+    def _dict_results(self, query):
+        """사전에서 찾은 것: 그 말이 표제어이거나 뜻풀이에 든 낱말들. 없으면 못 찾음."""
+        found = list(self.source.search(query))
+        if found:
+            return Screen("results", query, found, found, source="dict")
+        return Screen("error", query, [query], (), source="dict")
 
     def _web_home(self):
         """브라우저 시작 페이지: 사전(인터넷) 낱말 링크 몇 개(포털 첫 화면처럼)."""
@@ -1184,6 +1223,8 @@ class ComputerWorld:
         """프로그램을 켠다(두 번 누르기·시작 검색). 켜지면 그 창(output — 메모장은 글 쓰는 빈 창), 못 켜면 None."""
         if self.files is None or not self.run_guard(path):
             return None
+        if getattr(self, "sim", False) and path.split("/")[-1] == DICT_PROGRAM:
+            return self._dict_home()
         if path.split("/")[-1] in EDITORS:
             return Screen("file", NEW_NOTE, [NEW_NOTE], (), source="note:", text="")
         out = self.files.run(path, self.tick, self.rng)
@@ -1193,7 +1234,10 @@ class ComputerWorld:
         return Screen("output", title, split_words(out), (), source=f"run:{path}", text=out)
 
     def _open_path(self, kind, path):
-        """두 번 누르기·시작 검색으로 연다: 폴더는 폴더 창, 프로그램은 켜고, 그 밖의 파일은 메모장 창, 인터넷은 브라우저."""
+        """두 번 누르기·시작 검색으로 연다: 폴더는 폴더 창, 프로그램은 켜고, 그 밖의 파일은 메모장 창, 사전은 사전 창
+        (인터넷으로 쓸 때는 브라우저)."""
+        if kind == "dict":
+            return self._dict_home()
         if kind == "web":
             return self._web_home()
         if kind == "folder":
@@ -1237,7 +1281,7 @@ class ComputerWorld:
         page_from = getattr(self.source, "page_from", None)
         p = page_from(title, frm) if (page_from is not None and frm) else self.source.page(title)
         if not p:
-            return Screen("error", title, [title], (), source=None)
+            return Screen("error", title, [title], (), source="dict" if getattr(self, "sim", False) else None)
         return Screen("page", title, p["words"], p["links"], source=p["source"], text=p["text"])
 
     def agent_say(self, text, to=None):
@@ -1321,12 +1365,18 @@ class ComputerWorld:
                 effect = "new"
         elif action == "search":
             if target:
-                # 브라우저 창이면 웹 검색. 아니면 시작 검색: 이름이 딱 맞는 프로그램·파일·폴더가 바로 열리고(프로그램 먼저),
-                # 없으면 웹 검색 결과가 브라우저로 뜬다(윈도우처럼)
-                hit = None if in_browser(s) else start_match(self.files, target)
-                nxt = self._open_path(*hit) if hit else None
+                # 집: 사전 창이면 사전에서 찾기. 아니면 시작 검색 — 이름이 딱 맞는 프로그램·파일·폴더가 바로 열리고
+                # (프로그램 먼저), 없으면 사전에서 찾은 것이 사전 창으로(밖에서 웹 결과가 브라우저로 뜨는 자리 — 집엔 인터넷이
+                # 없다, 2026-12-09). 인터넷으로 쓸 때: 브라우저 창이면 웹 검색, 시작 검색에 없으면 웹 검색 결과(윈도우처럼).
+                if self.sim and in_dict(s):
+                    nxt = self._dict_results(target)
+                else:
+                    hit = None if (not self.sim and in_browser(s)) else start_match(self.files, target)
+                    nxt = self._open_path(*hit) if hit else None
+                    if nxt is None:
+                        nxt = self._dict_results(target) if self.sim else self._web_results(target)
                 self.history.append(s)
-                self.screen = nxt if nxt is not None else self._web_results(target)
+                self.screen = nxt
                 effect = "new"
         elif action == "ask":
             if target:
@@ -1429,7 +1479,16 @@ class ComputerWorld:
             return
         try:
             # 바탕화면은 이 PC의 것으로 다시 만든다(예전 기억의 바탕화면엔 사전 낱말 링크가 떠 있었음 — 2026-12-09 집이 바뀜)
-            desk = lambda h: self._home() if (h or {}).get("kind") == "home" else Screen.restore(h)
+            def desk(h):
+                h = h or {}
+                if h.get("kind") == "home":
+                    return self._home()
+                if self.sim and h.get("kind") == "web":
+                    return self._dict_home()          # 예전 집의 브라우저 시작 페이지 → 사전 첫 화면(2026-12-09 집에서 인터넷 뺌)
+                scr = Screen.restore(h)
+                if self.sim and scr.kind in ("results", "error") and scr.source in ("search", None):
+                    scr.source = "dict"               # 예전 집의 웹 검색 결과 → 사전에서 찾은 것
+                return scr
             self.screen = desk(d["screen"])
             self.history = [desk(h) for h in d.get("history", [])]
             self.focus = d.get("focus")

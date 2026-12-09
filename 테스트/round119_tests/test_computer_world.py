@@ -179,10 +179,16 @@ with tempfile.TemporaryDirectory() as td:
     assert w.screen.kind == "output" and w.screen.title == "시계" and "match:yes" in obs
     w.step("home"); w.focus = name.rsplit(".", 1)[0]; obs, *_ = w.step("search")
     assert w.screen.kind == "file" and w.screen.title == name.rsplit(".", 1)[0] and "match:yes" in obs
-    # in the browser, search is a web search (pages only)
-    w.step("home"); w.focus = cw.INTERNET_LINK; w.step("run"); assert w.screen.kind == "web"
+    # 집엔 인터넷이 없다(2026-12-09): 바탕화면엔 사전 아이콘, 두 번 누르면 사전 첫 화면, 사전 창에서 찾기 = 사전에서 찾기
+    w.step("home"); assert cw.INTERNET_LINK not in w.screen.words and cw.DICT_PROGRAM in w.screen.words
+    w.focus = cw.DICT_PROGRAM; w.step("run"); assert w.screen.kind == "dict" and w.screen.source == "dict"
     word = E[0]["word"]; w.focus = word; w.step("search")
-    assert w.screen.kind == "results" and w.screen.words[0] == word and not w.screen.targets
+    assert w.screen.kind == "results" and w.screen.source == "dict" and w.screen.words[0] == word and not w.screen.targets
+    # 시작 검색에 같은 이름의 내 것이 없으면 사전에서 찾은 것이 사전 창으로(밖에서 웹 결과가 뜨는 자리)
+    w2 = cw.ComputerWorld(cw.SimSource(E), files=cw.SimFiles(cw.home_documents(E)), seed=1)
+    nofile = next(e["word"] for e in E if cw.start_match(w2.files, e["word"]) is None and w2.source.search(e["word"]))
+    w2.focus = nofile; w2.step("search")
+    assert w2.screen.kind == "results" and w2.screen.source == "dict" and w2.screen.words[0] == nofile
     print("sim files and programs ok", flush=True)
 
     # 12b) saying "몰라" to a question gets taught, not scolded; the baby keeps it as heard

@@ -34,7 +34,8 @@ def main():
         if getattr(env, "friend", None) is not None:
             env.friend.VISIT_RATE = 0.0
         files = env.files
-        files.tree["프로그램"].append("시계.txt")               # 같은 이름의 글 파일이 프로그램 옆에 있는 PC
+        _progs = files.tree["프로그램"]
+        _progs.insert(_progs.index("시계.exe") + 1, "시계.txt")   # 프로그램 바로 옆(한 화면에 함께 보이게 — 사전.exe가 늘어 끝에 두면 안 보임)               # 같은 이름의 글 파일이 프로그램 옆에 있는 PC
         files.files["프로그램/시계.txt"] = "시간을 나타내는 기계"
         m, fl = bb._language()
         fr = "_ 켜줘"

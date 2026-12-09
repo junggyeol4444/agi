@@ -1268,7 +1268,8 @@ class Baby:
             else:
                 src = cw.SimSource(_sim_entries())
                 person = None
-                # 집 PC의 내 문서는 사전 낱말 일부만(사람 PC처럼) — 사전 페이지(인터넷)는 전부(집_설계안.txt ①)
+                # 집 PC의 내 문서는 사전 낱말 일부만(사람 PC처럼) — 사전은 전부, 집 PC의 '사전' 프로그램으로(인터넷 아님 —
+                # 인터넷은 밖, 2026-12-09)
                 files = cw.SimFiles(cw.home_documents(_sim_entries()))
             env = cw.ComputerWorld(src, person=person, seed=self.lived, files=files)
             if want == "internet":
@@ -3193,7 +3194,7 @@ class Baby:
                 "자란 때": list(st["log"][-6:])}
 
     # ───────────── 머릿속 지도(어디서 무엇을 봤나) ─────────────
-    MAP_KINDS = ("home", "folder", "web", "page", "file", "results", "output")
+    MAP_KINDS = ("home", "folder", "dict", "web", "page", "file", "results", "output")
     MAP_MAX_NODES = 400
 
     def _maps(self):
@@ -3280,7 +3281,7 @@ class Baby:
             for name in mp["seen"].get(node, {}):
                 # 지금 그걸 열어 놓은 화면이면 거기 보이는 제목 낱말은 누를 데가 아니다. 목록 화면(바탕화면·폴더·결과·시작
                 # 페이지)은 제목이 찾는 말과 같아도('동물' 폴더 안의 '동물.txt') 안의 것을 누를 수 있다
-                listing = env.screen.kind in ("home", "folder", "results", "web")
+                listing = env.screen.kind in ("home", "folder", "results", "dict", "web")
                 if node == here and ((not listing and env.screen.title in (target, name)) or not here_now(name)):
                     continue
                 # 이번에 봤는데 없던 곳 · 눌러 보니 찾는 종류가 아니던 곳은 빼고

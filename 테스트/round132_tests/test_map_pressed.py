@@ -33,7 +33,8 @@ def main():
         env.person.AWAY_RATE = 0.0
         if getattr(env, "friend", None) is not None:
             env.friend.VISIT_RATE = 0.0
-        env.files.tree["프로그램"].append("시계.txt")             # 같은 이름의 글이 프로그램 옆에 있는 PC
+        _progs = env.files.tree["프로그램"]
+        _progs.insert(_progs.index("시계.exe") + 1, "시계.txt")   # 프로그램 바로 옆(한 화면에 함께 보이게 — 사전.exe가 늘어 끝에 두면 안 보임)             # 같은 이름의 글이 프로그램 옆에 있는 PC
         env.files.files["프로그램/시계.txt"] = "시간을 나타내는 기계"
         env.screen = env._open_folder("프로그램")
         names = [n for n in (env.screen.resolve(x) for x in env.screen.visible()) if n]

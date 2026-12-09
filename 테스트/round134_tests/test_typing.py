@@ -64,7 +64,7 @@ def main():
                          "메모장.exe" in desk and note == ("file", cw.NEW_NOTE, "note:") and typed == ["바다"]
                          and "바다" in w.screen.visible() and obs[1] == "chg:new"))
     w.step("home")
-    w.focus = cw.INTERNET_LINK
+    w.focus = cw.DICT_PROGRAM                     # 집엔 인터넷이 없고 사전이 있다(2026-12-09)
     w.step("run")
     w.focus = "사과"
     w.step("follow")

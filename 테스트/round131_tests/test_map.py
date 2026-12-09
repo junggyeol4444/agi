@@ -5,7 +5,7 @@
 
   집은 윈도우처럼(2026-12-09): 바탕화면·폴더의 아이콘은 두 번 눌러야 열린다(지도에는 어떻게 눌렀는지도 적음).
   1. 다니며 적기: 처음 화면 → 내파일 → 폴더 → 파일을 두 번 눌러 가면 '거기서 이걸 (두 번) 누르면 여기로' 길이 적힘.
-  2. 매번 있던 것과 가끔 있던 것: 바탕화면의 '내파일'은 올 때마다 보고(1.0), 브라우저 시작 페이지의 글은 가끔.
+  2. 매번 있던 것과 가끔 있던 것: 바탕화면의 '내파일'은 올 때마다 보고(1.0), 사전 첫 화면의 낱말은 가끔.
   3. 찾는 게 안 보이면 지도에서 길을 찾아 첫걸음: 다른 페이지에 있으면 처음 화면으로, 거기서 내파일 → 폴더 → 파일(두 번 누르기).
   4. 엔진: 찾기가 막힌 세상(결과 없음)에서 그 파일을 찾는 일을 하면, 가는 길(계획)이 안 떠오르자 지도로 찾아감.
   5. 저장 후에도 그대로, 성장 보기에 '머릿속 지도'.
@@ -68,10 +68,10 @@ def main():
 
         for _ in range(6):
             act("home")
-            act("run", cw.INTERNET_LINK)                        # 브라우저 시작 페이지(올 때마다 글이 다름)
+            act("run", cw.DICT_PROGRAM)                         # 사전 첫 화면(올 때마다 낱말이 다름 — 집엔 인터넷 없음)
         home_seen = mp["seen"].get("home:", {})
         v = mp["visits"]["home:"]
-        web = f"web:{cw.INTERNET_LINK}"
+        web = f"dict:{cw.DICT_PROGRAM.rsplit('.', 1)[0]}"
         web_seen = mp["seen"].get(web, {})
         results.append(check("바탕화면의 '내파일'은 올 때마다 보고, 시작 페이지의 글은 가끔",
                              home_seen.get(cw.FILES_LINK, [0])[0] == v and web_seen
@@ -101,7 +101,7 @@ def main():
         env.source.search = lambda target: []
         env.files.find = lambda query, limit=3: []
         act("home")
-        act("run", cw.INTERNET_LINK)
+        act("run", cw.DICT_PROGRAM)
         act("follow", next(n for n in names() if n and n != stem))
         baby.SELF_GOAL_PROB = 0.0
         baby.REVISIT_PROB = 0.0

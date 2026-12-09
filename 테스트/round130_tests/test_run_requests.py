@@ -34,9 +34,9 @@ def main():
         env.screen = env._home()                       # 바탕화면: 프로그램 바로가기 '시계.exe'(집이 윈도우처럼, 2026-12-09)
         b._computer_focus(env)
         results.append(check("그 말로 시작하는 게 하나뿐이면 그걸 마음에 둠", env.focus == "시계.exe"))
-        w = sorted(env.source.titles())[0]           # 인터넷(사전)에 있는 말
+        w = sorted(env.source.titles())[0]           # 사전에 있는 말
         b.current_goal = {"word": w, "since": b.lived, "from": "simulation", "frame": "_ 찾아줘"}
-        env.screen = env._web_home()
+        env.screen = env._dict_home()            # 집 사전 첫 화면(집엔 인터넷이 없음 — 2026-12-09)
         env.step("search", query=w)                   # 브라우저에서 웹 검색 → 결과 화면 제목도 그 말
         b._computer_focus(env)
         results.append(check(f"찾기 결과 제목이 찾는 말('{w}')이어도 손을 뻗음", env.screen.kind == "results"
