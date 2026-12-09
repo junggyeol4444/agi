@@ -17,6 +17,8 @@
   run    = 두 번 클릭(아이콘을 연다 — 폴더 창·메모장 창·프로그램이 켜짐·브라우저, 링크는 그리로 감)
   search = 브라우저 창이면 웹 검색, 아니면 시작 검색(이름이 딱 맞는 프로그램·파일·폴더가 바로 열림, 없으면 웹 검색)
   home   = 바탕화면(Win+D), back = 앞 화면(Alt+←)
+  type   = 글자 치기(키보드): 앞 창이 메모장이면 마음에 둔 말을 치고 Enter. 바탕화면·폴더에선 그 이름의 아이콘이 골라짐
+           (윈도우의 '치면 그 이름으로 가기'), 그 밖엔 글자를 받을 칸이 없어 그대로. (밖에서 글자 치기는 사용자 허락 전까지 안 함)
 
 한 걸음(= 아기의 하루)에 보는 것은 작게 유지한다(엔진 속도 때문).
   scr:<화면 종류>   home(바탕화면) / folder / file(메모장) / output(켜진 프로그램) / web(브라우저 시작 페이지) /
@@ -32,7 +34,7 @@ import random
 import re
 import zlib
 
-ACTIONS = ["read", "follow", "back", "search", "ask", "wait", "run", "home"]
+ACTIONS = ["read", "follow", "back", "search", "ask", "wait", "run", "home", "type"]
 CHUNK = 4            # 한 번에 보이는 단어 수
 HOME_LINKS = 8       # 브라우저 시작 페이지에 보이는 링크 수(바탕화면엔 아이콘만)
 MAX_RESULTS = 6
@@ -70,6 +72,7 @@ class Screen:
         self.source = source
         self.text = text
         self.cursor = 0
+        self.typed = []                      # 이 창(메모장)에 아기가 쳐 넣은 말들
 
     def visible(self):
         return self.words[self.cursor:self.cursor + CHUNK]
@@ -83,7 +86,7 @@ class Screen:
     def snapshot(self):
         return {"kind": self.kind, "title": self.title, "words": self.words,
                 "links": sorted(self.links), "source": self.source,
-                "text": self.text, "cursor": self.cursor,
+                "text": self.text, "cursor": self.cursor, "typed": list(self.typed),
                 "targets": {k: list(v) for k, v in self.targets.items()}}
 
     @classmethod
@@ -92,6 +95,7 @@ class Screen:
                 d.get("source"), d.get("text"),
                 {k: tuple(v) for k, v in (d.get("targets") or {}).items()})
         s.cursor = int(d.get("cursor", 0))
+        s.typed = list(d.get("typed") or [])
         return s
 
 
@@ -219,6 +223,8 @@ class RealSource:
 # ───────────────────────── 파일·프로그램(자비스) ─────────────────────────
 FILES_LINK = "내파일"
 INTERNET_LINK = "인터넷"            # 바탕화면의 브라우저 아이콘(두 번 누르면 시작 페이지)
+EDITORS = ("메모장.exe",)           # 켜면 글을 쓸 수 있는 빈 창이 뜨는 프로그램
+NEW_NOTE = "제목 없음"              # 새 메모장 창의 이름(윈도우 메모장처럼)
 ICON_KINDS = ("home", "folder")     # 이 화면의 이름은 아이콘: 한 번 누르면 골라지고 두 번 누르면 열린다(윈도우 기본처럼)
 BROWSER_KINDS = ("web", "page", "results")   # 브라우저 창 화면(여기서 찾기 = 웹 검색)
 TEXT_EXT = (".txt", ".md", ".py", ".csv", ".json", ".log", ".ini", ".html")
@@ -267,9 +273,10 @@ class SimFiles:
             name = e["word"] + ".txt"
             self.tree[folder].append(name)
             self.files[folder + "/" + name] = e.get("definition") or ""
-        self.tree["프로그램"] = ["시계.exe", "주사위.exe"]
+        self.tree["프로그램"] = ["메모장.exe", "시계.exe", "주사위.exe"]
         self.tree[""].append("프로그램")
-        self.programs = {"프로그램/시계.exe", "프로그램/주사위.exe"}
+        self.programs = {"프로그램/메모장.exe", "프로그램/시계.exe", "프로그램/주사위.exe"}
+        self.desktop = ["프로그램/메모장.exe", "프로그램/시계.exe"]   # 바탕화면 바로가기가 있는 것(사람 PC처럼 몇 개만)
 
     def list(self, path):
         return self.tree.get(path)
@@ -413,18 +420,21 @@ QUESTION_SAYINGS = [lambda x: f"{_josa(x, ('이', '가'))} 뭐야?", lambda x: f
 MENTION_SAYINGS = [lambda x: f"{x} 봤어", lambda x: f"{x} 좋다", lambda x: f"{x} 얘기 들었어"]
 FILE_SAYINGS = [lambda x: f"{x} 파일 열어줘", lambda x: f"{x} 파일 좀 보여줘"]
 RUN_SAYINGS = [lambda x: f"{x} 실행해줘", lambda x: f"{x} 켜줘"]
+WRITE_SAYINGS = [lambda x: f"{x} 적어 줘", lambda x: f"메모장에 {x} 써 줘", lambda x: f"{x} 메모해 줘"]
 # 까닭을 묻는 말투(세상 쪽). 뜻풀이에 까닭이 들어 있는 말에 대해서만 묻는다.
 WHY_SAYINGS = [lambda x: f"{_josa(x, ('은', '는'))} 왜 그래?", lambda x: f"{x} 왜 그런 거야?", lambda x: f"왜 {x}야?"]
 REASON_MARKS = ("때문", "위해", "해서", "므로", "인해", "라서", "니까")
 # 부탁이 이뤄졌다고 사람이 느끼는 화면(세상 쪽 사정 — 아기는 겪어서 배운다)
-SATISFIED_BY = {"request": "page", "file_request": "file", "run_request": "output"}
+SATISFIED_BY = {"request": "page", "file_request": "file", "run_request": "output",
+                "write_request": "file"}        # 적어 달라는 부탁: 메모장 창에 그 말을 아기가 쳐 넣었을 때
 # 도와주는 말(귀띔): 아기가 부탁을 못 하고 헤매면 지금 화면에서 다음에 할 것 하나를 말해 준다
 HINT_SAYINGS = {"follow": [lambda x: f"{x} 눌러 봐", lambda x: f"{x} 눌러 볼래?"],
                 "search": [lambda x: f"{x} 찾아봐", lambda x: f"{x} 검색해 봐"],
                 "run": [lambda x: f"{x} 실행해 봐", lambda x: f"{x} 켜 봐"],              # 프로그램 아이콘
                 "open": [lambda x: f"{x} 열어 봐", lambda x: f"{x} 두 번 눌러 봐"],       # 폴더·파일·인터넷 아이콘
                 "home": [lambda x: "바탕화면으로 가 봐", lambda x: "처음 화면으로 가 봐"],
-                "read": [lambda x: "아래로 내려 봐", lambda x: "더 내려 봐"]}
+                "read": [lambda x: "아래로 내려 봐", lambda x: "더 내려 봐"],
+                "type": [lambda x: f"{x} 쳐 봐", lambda x: f"{x} 써 봐"]}
 GOOD_SAYINGS = ["고마워", "맞아", "잘했어", "그래 그거야"]
 BAD_SAYINGS = ["아니야", "그거 말고", "됐어"]
 
@@ -652,6 +662,13 @@ class SimPerson:
         p["hints"] = p.get("hints", 0) + 1
         return {"type": "utter", "text": text}
 
+    def _satisfied(self, screen, p):
+        """부탁이 이뤄졌나(사람이 화면을 보고 안다): 그 종류의 화면에 그것이 열렸다. 적어 달라는 부탁은 메모장 창에
+        아기가 그 말을 쳐 넣었을 때(이미 있던 글에 그 말이 들어 있는 건 아님)."""
+        if p["intent"] == "write_request":
+            return screen.kind == "file" and p["word"] in (getattr(screen, "typed", None) or [])
+        return screen.kind == SATISFIED_BY[p["intent"]] and screen.title == p["word"]
+
     def _did(self, screen, h):
         """귀띔한 걸 했나(화면을 보고 안다)."""
         name, act, kind = h["name"], h["action"], h.get("kind", "page")
@@ -659,7 +676,11 @@ class SimPerson:
             return screen.kind == "home"
         if act == "read":
             return any(screen.resolve(t) == name for t in screen.visible())     # 내려서 그게 보인다
+        if act == "type":
+            return screen.kind == "file" and name in (getattr(screen, "typed", None) or [])   # 메모장에 쳐 넣었다
         stem = name.rsplit(".", 1)[0]
+        if name in EDITORS or name + ".exe" in EDITORS:
+            return screen.kind == "file" and str(getattr(screen, "source", "") or "").startswith("note:")  # 메모장이 켜졌다
         if act == "search" and kind == "results":
             return screen.kind in ("results", "error") and screen.title == name
         opened = (getattr(screen, "targets", None) or {}).get("__path__", (None, None))[1]
@@ -695,6 +716,16 @@ class SimPerson:
         names = [n for n in (screen.resolve(t) for t in screen.visible()) if n]
         icons = screen.kind in ICON_KINDS
         browser = in_browser(screen)
+        if intent == "write_request":
+            # 적어 달라는 부탁: 메모장 창이면 그 말을 치고, 아니면 메모장을 켠다(바탕화면 바로가기 또는 시작 검색)
+            if screen.kind == "file":
+                return ("type", word, "file")
+            editor = next((n for n in names if n in EDITORS), None)
+            if icons and editor:
+                return ("run", editor, "file")
+            if not browser:
+                return ("search", EDITORS[0].rsplit(".", 1)[0], "file")
+            return ("home", None, "home")
         if intent == "request":
             if word in names and not icons:
                 return ("follow", word, "page")
@@ -827,7 +858,7 @@ class SimPerson:
         if p is not None:
             p["age"] += 1
             if p["intent"] in SATISFIED_BY:
-                if screen.kind == SATISFIED_BY[p["intent"]] and screen.title == p["word"]:
+                if self._satisfied(screen, p):
                     self.pending = None
                     if p.get("demo"):                # 사람이 해 보여서 됐다(아기가 한 게 아님)
                         self.demoing = None
@@ -915,10 +946,14 @@ class SimPerson:
         intents = ["request", "question", "mention"]
         if self.files is not None and getattr(self.files, "files", None):
             intents += ["file_request", "run_request"]
+            if any(p.split("/")[-1] in EDITORS for p in getattr(self.files, "programs", ()) or ()):
+                intents.append("write_request")     # 메모장이 있는 PC면 적어 달라고도 함
         if self.reason_of(word):
             intents.append("why")       # 까닭이 있는 말이면 '왜'도 묻는다
         intent = self.rng.choice(intents)
-        if intent == "file_request":
+        if intent == "write_request":
+            pass                            # 아무 말이나 적어 달라고 함(사전 낱말)
+        elif intent == "file_request":
             word = self.rng.choice(sorted(self.files.files)).split("/")[-1].rsplit(".", 1)[0]
         elif intent == "run_request":
             progs = sorted(getattr(self.files, "programs", ()))
@@ -926,7 +961,8 @@ class SimPerson:
                 return None
             word = self.rng.choice(progs).split("/")[-1].rsplit(".", 1)[0]
         sayings = {"request": REQUEST_SAYINGS, "question": QUESTION_SAYINGS, "mention": MENTION_SAYINGS,
-                   "file_request": FILE_SAYINGS, "run_request": RUN_SAYINGS, "why": WHY_SAYINGS}[intent]
+                   "file_request": FILE_SAYINGS, "run_request": RUN_SAYINGS, "why": WHY_SAYINGS,
+                   "write_request": WRITE_SAYINGS}[intent]
         self.pending = {"intent": intent, "word": word, "age": 0}
         return {"type": "utter", "text": self.rng.choice(sayings)(word)}
 
@@ -1124,18 +1160,18 @@ class ComputerWorld:
 
     # 화면 만들기
     def _home(self):
-        """바탕화면: 아이콘 — 내파일(폴더), 프로그램 바로가기, 인터넷(브라우저). 사전 낱말은 인터넷에 있다."""
+        """바탕화면: 아이콘 — 내파일(폴더), 인터넷(브라우저), 프로그램 바로가기 몇 개. 사전 낱말은 인터넷에 있다."""
         shown, targets = [], {}
         if self.files is not None:
             shown.append(FILES_LINK)
             targets[FILES_LINK] = ("folder", "")
-            if getattr(self.files, "kind", None) == "simulation":
-                for path in sorted(getattr(self.files, "programs", ()) or ()):
-                    name = path.split("/")[-1]
-                    shown.append(name)
-                    targets[name] = ("file", path)
         shown.append(INTERNET_LINK)
         targets[INTERNET_LINK] = ("web", "")
+        if self.files is not None and getattr(self.files, "kind", None) == "simulation":
+            for path in getattr(self.files, "desktop", None) or sorted(getattr(self.files, "programs", ()) or ()):
+                name = path.split("/")[-1]
+                shown.append(name)
+                targets[name] = ("file", path)
         return Screen("home", None, shown, shown, source="home", targets=targets)
 
     def _web_home(self):
@@ -1145,9 +1181,11 @@ class ComputerWorld:
         return Screen("web", INTERNET_LINK, shown, shown, source="web")
 
     def _launch(self, path):
-        """프로그램을 켠다(두 번 누르기·시작 검색). 켜지면 그 창(output), 못 켜면 None."""
+        """프로그램을 켠다(두 번 누르기·시작 검색). 켜지면 그 창(output — 메모장은 글 쓰는 빈 창), 못 켜면 None."""
         if self.files is None or not self.run_guard(path):
             return None
+        if path.split("/")[-1] in EDITORS:
+            return Screen("file", NEW_NOTE, [NEW_NOTE], (), source="note:", text="")
         out = self.files.run(path, self.tick, self.rng)
         if out is None:
             return None
@@ -1324,13 +1362,27 @@ class ComputerWorld:
                                      source="person", text=ans["text"])
                 self.last_answer = ans
                 effect = "new"
+        elif action == "type":
+            # 글자 치기(키보드): 앞 창이 메모장(글 창)이면 마음에 둔 말을 치고 Enter(한 줄). 바탕화면·폴더에선 그 이름의
+            # 아이콘이 골라진다(윈도우의 '치면 그 이름으로 가기'). 그 밖(브라우저 글·프로그램 창)엔 글자를 받을 칸이 없다.
+            if target and s.kind == "file":
+                s.text = (s.text + "\n" + target) if s.text else target
+                s.typed.append(target)
+                s.words = [s.title] + split_words(s.text)
+                s.cursor = max(0, len(s.words) - CHUNK)    # 친 곳이 보이게(커서 있는 끝)
+                effect = "new"
+            elif target and s.kind in ICON_KINDS:
+                names = [n for n in s.words if n == target or n.rsplit(".", 1)[0] == target]
+                if names:
+                    self.selected = names[0]
         # (전엔 '연 프로그램 파일 화면에서 실행'이 따로 있었다 — 이제 프로그램은 두 번 누르거나 시작 검색하면 바로 켜진다)
         # wait: 아무것도 안 바뀜
         if len(self.history) > 50:
             self.history = self.history[-50:]
         self.last_effect = effect
         self.tick += 1
-        if self.screen.kind in ("page", "answer", "file", "output") and effect in ("new", "more"):
+        if (self.screen.kind in ("page", "answer", "file", "output") and effect in ("new", "more")
+                and not str(self.screen.source or "").startswith("note:")):     # 새 메모장(내가 친 것뿐)은 읽을 글이 아님
             self.last_read = {"title": self.screen.title, "kind": self.screen.kind,
                               "words": self.screen.visible(), "text": self.screen.text,
                               "source": self.screen.source,

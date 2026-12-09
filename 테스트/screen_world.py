@@ -463,7 +463,7 @@ class ScreenWorld(ComputerWorld):
                                      source="person", text=ans.get("text"))
                 self.last_answer = ans
                 effect = "new"
-        else:  # wait: 다시 보기만
+        else:  # wait: 다시 보기만. type(글자 치기)도 밖(사용자 PC)에선 사용자 허락 전까지 치지 않고 보기만(2026-12-09)
             look = self._look()
             if look.words != before or look.title != s.title:
                 self.screen, effect = look, "new"

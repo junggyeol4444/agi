@@ -1929,7 +1929,11 @@ class Baby:
         if frames and about:
             self._why_next = {"word": about, "frame": frames[0], "record": len(st["log"]) - 1}
         g = getattr(self, "current_goal", None) or {}
-        if where and g.get("from") not in self.PERSON_SOURCES:
+        rt = getattr(self, "_retest", None)
+        # 지금 이 걸음이 바로 그 '다시 해 보기'였다: 결과가 또 놀라워도 다시 해 보기를 새로 세우지 않는다 — 그 결과는
+        # 다시 해 본 결과('이번엔 달랐음')로 적힌다(전엔 새로 세운 다시 해 보기가 하던 것을 덮어 결과가 안 적혔다)
+        retesting = bool(rt and rt.get("armed") and rt.get("where") == where and rt.get("redo") == action)
+        if where and g.get("from") not in self.PERSON_SOURCES and not retesting:
             # 놀란 그 자리에서 바로 다시 해 본다(아기가 이상하게 움직인 물건을 그 자리에서 두드려 보듯).
             # 자리를 떠나면 그만둔다(찾아다니지 않음).
             self._retest = {"where": where, "focus": focus, "redo": action, "expect": list(actual),
@@ -2556,7 +2560,7 @@ class Baby:
     # 모두에 그 결과를 나눠 준다(결과가 늦게 와도 그 사이 한 것들이 배움). 좋아할 때 그 낱말이 화면에 있었으면 그 말투에
     # '찾아보기'가 통한 것으로도 겪는다(무엇이 좋았는지 알아챔).
     BODY_ACTIONS = {"몸:읽기": "read", "몸:누르기": "follow", "몸:뒤로": "back", "몸:찾기 칸": "search",
-                    "몸:실행": "run", "몸:처음 화면": "home"}
+                    "몸:실행": "run", "몸:처음 화면": "home", "몸:글자 치기": "type"}
 
     def _hear_utterance(self, text, source, env=None):
         """사람 말을 듣는다: 조각으로 나누고, 말투를 알아보고, 그 말 속 낱말로 눈길이 가고, 반응을 고른다(배운 만큼)."""
@@ -3108,7 +3112,7 @@ class Baby:
                 self._clog(f"🧩 몸에 뱀: '{self._chunk_ko(names)}' ({tail[0][1]} 화면에서, {st['seqs'][key]}번 해냄)")
 
     _ACT_KO = {"search": "찾기", "follow": "누르기", "back": "뒤로", "home": "처음 화면", "read": "읽기",
-               "run": "두 번 누르기", "ask": "묻기", "wait": "기다리기"}   # 두 번 누르기 = 열기·켜기(집이 윈도우처럼, 2026-12-09)
+               "run": "두 번 누르기", "ask": "묻기", "wait": "기다리기", "type": "글자 치기"}   # 두 번 누르기 = 열기·켜기(집이 윈도우처럼, 2026-12-09)
 
     def _chunk_ko(self, acts):
         return " → ".join(self._ACT_KO.get(a, a) for a in acts)
