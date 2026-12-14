@@ -4665,6 +4665,12 @@ class Baby:
     def live(self, steps):
         evs = []
         n = 0
+        # 부모 자리(올라마)가 닿는지 아직 모르면 첫 걸음 전에 먼저 알아본다 — 모르는 채로 아기가 물으면 그 물음이
+        # 비어 있는 자리로 가서 사이트에만 남았음(round135 '아기와 함께'가 가끔 실패한 까닭, 2026-12-14 고침)
+        with self.lock:
+            self._active_world()
+        if self._seat_wants_thought():
+            self._seat_think()
         while True:
             with self.lock:
                 durable = bool(getattr(self, "_ledger_identity", None))

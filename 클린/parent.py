@@ -404,6 +404,7 @@ class ParentSeat:
             return None
         if o.needs_check(self.clock()):
             o.check(self.clock())
+            self.holder = self._decide()        # 닿는지 알았으니 지금 앉을 사람을 바로 정한다(다음 걸음의 물음이 빈 자리로 안 가게)
         if self.holder == "ollama" and o.available() and o.wants_to_think():
             return o.think()
         return None
