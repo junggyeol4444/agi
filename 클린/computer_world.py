@@ -105,15 +105,22 @@ class Screen:
 
 # ───────────────────────── 세상 내용(페이지) ─────────────────────────
 class SimSource:
-    """사전 항목으로 만든 작은 백과사전. 인터넷 안 씀."""
+    """사전 항목으로 만든 작은 백과사전. 인터넷 안 씀.
+    foreign: 다른 나라 말 항목(영어·일본어 낱말, 번역 — 컴퓨터 강점, 재설계안 3-5). 집 '사전' 프로그램에서 펴 보고 찾을 수
+    있다(12-14 사용자 "이어 줘"). 사람(보호자)이 고르는 낱말(titles)은 그대로 한국어 표제어만."""
     kind = "simulation"
 
-    def __init__(self, entries):
+    def __init__(self, entries, foreign=()):
         self.entries = {}
         for e in entries:
             w, d = e.get("word"), e.get("definition")
             if w and d and w not in self.entries:
                 self.entries[w] = {"definition": d, "category": e.get("category")}
+        self._native = sorted(self.entries)
+        for e in foreign or ():
+            w, d = e.get("word"), e.get("definition")
+            if w and d and w not in self.entries:
+                self.entries[w] = {"definition": d, "category": e.get("category"), "lang": e.get("lang")}
         self.vocab = set(self.entries)
         self._index = {}
         self._pages = {}
@@ -129,7 +136,17 @@ class SimSource:
             self._pages[title] = (words, links)
 
     def titles(self):
+        """한국어 표제어(사람이 말할 때 고르는 낱말)."""
+        return list(self._native)
+
+    def all_titles(self):
+        """사전에 든 것 전부 — 다른 나라 말 항목까지."""
         return sorted(self.entries)
+
+    def foreign_titles(self):
+        """다른 나라 말 항목만."""
+        native = set(self._native)
+        return [t for t in sorted(self.entries) if t not in native]
 
     def page(self, title):
         if title not in self._pages:
@@ -228,6 +245,7 @@ class RealSource:
 FILES_LINK = "내파일"
 INTERNET_LINK = "인터넷"            # 바탕화면의 브라우저 아이콘 — ComputerWorld를 인터넷으로 쓸 때만(집엔 없음)
 DICT_PROGRAM = "사전.exe"           # 집 PC의 사전 프로그램: 아기 자기 사전(인터넷이 아님 — 인터넷은 밖, 2026-12-09)
+DICT_FOREIGN_SHOWN = 2               # 사전 첫 화면에 같이 보이는 다른 나라 말 낱말 수(정해 둔 값 — 바꿔도 됨)
 EDITORS = ("메모장.exe",)           # 켜면 글을 쓸 수 있는 빈 창이 뜨는 프로그램
 NEW_NOTE = "제목 없음"              # 새 메모장 창의 이름(윈도우 메모장처럼)
 ICON_KINDS = ("home", "folder")     # 이 화면의 이름은 아이콘: 한 번 누르면 골라지고 두 번 누르면 열린다(윈도우 기본처럼)
@@ -1204,6 +1222,13 @@ class ComputerWorld:
         """사전 프로그램 첫 화면: 낱말 몇 개(오늘의 낱말처럼). 낱말을 누르면 뜻풀이, 찾기는 사전에서 찾기."""
         titles = self.source.titles()
         shown = self.rng.sample(titles, min(HOME_LINKS, len(titles))) if titles else []
+        foreign = getattr(self.source, "foreign_titles", lambda: [])()
+        if foreign:
+            # 다른 나라 말 낱말도 몇 개 같이(사전에 든 것이니까). 뒤에 붙이고 따로 고른다 — 한국어 낱말 고르기는 그대로
+            rng = getattr(self, "_dict_rng", None)
+            if rng is None:
+                rng = self._dict_rng = random.Random(hash(self.rng.getstate()) + 2)
+            shown = shown + rng.sample(foreign, min(DICT_FOREIGN_SHOWN, len(foreign)))
         return Screen("dict", DICT_PROGRAM.rsplit(".", 1)[0], shown, shown, source="dict")
 
     def _dict_results(self, query):

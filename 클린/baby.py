@@ -396,6 +396,38 @@ def _sim_entries():
     return _SIM_ENTRIES_CACHE
 
 
+_FOREIGN_ENTRIES_CACHE = []
+def _foreign_entries(limit_ja=400):
+    """집 '사전' 프로그램에 같이 넣는 다른 나라 말 항목(컴퓨터 강점 — 재설계안 3-5, 12-14 사용자 "이어 줘").
+       - 번역 잇기(link_translations_into와 같은 곳): 영어 낱말 하나에 여러 나라 말. 뜻풀이 자리에 그 말들을 적는다
+         ('사과 · リンゴ · …'). 사전에서 '사과'를 찾으면 'apple'이 같이 나오고, apple을 펴면 '사과'로 이어진다.
+       - 일본어 기초사전(dict_loader_ja): 낱말과 영어 뜻. 사전 파일이 없으면(이 PC에서 받기 전·시험) 건너뜀.
+       영어 기초사전(Longman)은 뜻풀이가 없어 따로 넣지 않는다(번역이 붙은 영어 낱말만 들어감)."""
+    if _FOREIGN_ENTRIES_CACHE:
+        return _FOREIGN_ENTRIES_CACHE
+    out = []
+    w = World()
+    try:
+        link_translations_into(w, list(_SAMPLE_TRANSLATIONS.keys()))
+    except Exception as e:
+        print("집 사전: 번역 못 이음:", e)
+    for ew, names in w.objects.items():
+        others = [names[c] for c in ("ko", "ja") if names.get(c)]
+        others += [v for c, v in sorted(names.items()) if c not in ("ko", "ja", "en") and v]
+        if others:
+            out.append({"word": ew, "definition": " · ".join(others), "category": "영어", "lang": "en"})
+    try:
+        import dict_loader_ja
+        got = dict_loader_ja.load_words(pos_filter=("명사", "동사"), limit=limit_ja)
+    except Exception:
+        got = []                                  # 일본어 사전 파일이 없음(받기 전·시험) — 건너뜀
+    for e in got:
+        if e.get("word") and e.get("definition"):
+            out.append({"word": e["word"], "definition": e["definition"], "category": "일본어", "lang": "ja"})
+    _FOREIGN_ENTRIES_CACHE.extend(out)
+    return _FOREIGN_ENTRIES_CACHE
+
+
 def link_translations_into(world, eng_words, want_langs=None):
     """영어 단어들의 번역을 받아 한 사물에 여러 언어를 단다.
        사과=apple=リンゴ 처럼 한 사물을 여러 언어로 알게 된다.
@@ -1271,7 +1303,7 @@ class Baby:
                 except Exception as e:
                     print("허락한 폴더를 못 엶:", e)
             else:
-                src = cw.SimSource(_sim_entries())
+                src = cw.SimSource(_sim_entries(), foreign=_foreign_entries())   # 사전엔 다른 나라 말·번역도(컴퓨터 강점)
                 # 부모 자리: 실제로 쓸 땐 사용자·올라마(parent.py), 개발·시험엔 코드로 만든 가짜 부모(None → SimPerson)
                 person = self._parent_seat(src) if PARENT_SEAT else None
                 # 집 PC의 내 문서는 사전 낱말 일부만(사람 PC처럼) — 사전은 전부, 집 PC의 '사전' 프로그램으로(인터넷 아님 —

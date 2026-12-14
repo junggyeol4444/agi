@@ -8,6 +8,8 @@
   2. 흐려지지 않음: 오래 지나도 기억 세기 그대로, 안 쓴 기억은 약해지지 않음.
   3. 사전이 집에 있음: 바탕화면의 사전 프로그램, 사전에서 찾기(집엔 인터넷 없음).
   4. 번역 잇기: 한 사물에 여러 언어 이름(사과=apple=リンゴ). 한국어·영어·일본어 사전 읽는 곳이 그대로 있음.
+     집 사전 프로그램에서 다른 나라 말도 펴 보고 찾음(12-14 사용자 "이어 줘"): '사과'를 찾으면 apple이 같이 나오고,
+     apple을 펴면 사과·リンゴ로 이어짐. 사람(보호자)이 고르는 낱말은 그대로 한국어 표제어만.
   5. 손이 빠름: 사람처럼 느리게 움직이기는 꺼져 있음(config.HUMAN_LIKE = False).
   6. 지치지 않음: 걸음마다 쉬지 않고 행동함, 피곤·지루함·집중 시간 칸이 없음.
   7. 잠은 멈춤이 아님: 잠이 걸음을 건너뛰거나 실제 시간을 기다리지 않음, 잠 뒤에 바로 이어 삶.
@@ -105,6 +107,52 @@ def main():
                          got == 2 and world.objects["apple"].get("ko") == "사과"
                          and world.objects["apple"].get("ja") == "リンゴ" and world.objects["apple"].get("en") == "apple"
                          and {"en", "ko", "ja"} <= set(world.active_langs)))
+    F = baby._foreign_entries()
+    src = cw.SimSource(E, foreign=F)
+    hw = cw.ComputerWorld(src, files=cw.SimFiles(cw.home_documents(E)), seed=3)
+    hw.step("home")
+    hw.focus = cw.DICT_PROGRAM
+    hw.step("run")
+    hw.focus = "사과"
+    hw.step("search")
+    found = list(hw.screen.words)
+    page = src.page("apple") or {}
+    results.append(check(f"집 사전: '사과'를 찾으면 apple도 나옴 {found}",
+                         hw.screen.kind == "results" and found[:1] == ["사과"] and "apple" in found))
+    results.append(check(f"집 사전: apple을 펴면 사과·リンゴ로 이어짐 ({page.get('text', '')[:20]})",
+                         "사과" in page.get("links", ()) and "リンゴ" in page.get("text", "")))
+    def dict_home(source):
+        x = cw.ComputerWorld(source, files=cw.SimFiles(cw.home_documents(E)), seed=4)
+        x.step("home")
+        x.focus = cw.DICT_PROGRAM
+        x.step("run")
+        return list(x.screen.words)
+    home_words, plain_words = dict_home(src), dict_home(cw.SimSource(E))
+    results.append(check(f"집 사전: 첫 화면엔 한국어 낱말 뒤에 다른 나라 말 {cw.DICT_FOREIGN_SHOWN}개, 한국어 낱말 고르기는 그대로 "
+                         f"{list(home_words[-cw.DICT_FOREIGN_SHOWN:])}",
+                         home_words[:-cw.DICT_FOREIGN_SHOWN] == plain_words
+                         and set(home_words[-cw.DICT_FOREIGN_SHOWN:]) <= set(src.foreign_titles())))
+    results.append(check("집 사전: 사람(보호자)이 고르는 낱말은 그대로 한국어 표제어만",
+                         set(src.all_titles()) >= {"apple", "water"} and "apple" not in src.titles()
+                         and src.titles() == cw.SimSource(E).titles()))
+    # 일본어 사전: 여기엔 받은 사전 파일이 없어(인터넷 안 씀) 가짜 로더로 길만 확인
+    import sys
+    import types
+    fake = types.ModuleType("dict_loader_ja")
+    fake.load_words = lambda pos_filter=None, limit=None, **k: [
+        {"word": "水", "pos": "명사", "definition": "water", "category": None},
+        {"word": "食べる", "pos": "동사", "definition": "to eat", "category": None}]
+    sys.modules["dict_loader_ja"] = fake
+    baby._FOREIGN_ENTRIES_CACHE.clear()
+    try:
+        src2 = cw.SimSource(E, foreign=baby._foreign_entries())
+    finally:
+        del sys.modules["dict_loader_ja"]
+        baby._FOREIGN_ENTRIES_CACHE.clear()
+    p2 = src2.page("水") or {}
+    results.append(check("집 사전: 일본어 낱말(영어 뜻)도 펴 보고, 뜻의 영어 낱말로 이어짐(水 → water → 물)",
+                         p2.get("text") == "water" and "water" in p2.get("links", ())
+                         and "물" in (src2.page("water") or {}).get("links", ()) and "食べる" in src2.all_titles()))
     root = pathlib.Path(baby.__file__).resolve().parent
     lsrc = inspect.getsource(baby.load_dictionary_into)
     results.append(check("세 언어 사전: 한국어·영어·일본어 사전을 읽는 곳이 그대로 있음",
