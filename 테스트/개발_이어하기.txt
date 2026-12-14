@@ -91,7 +91,8 @@
       "만들어 지금" — 이번엔 예약이 아니라 이 채팅에서 바로 만든다(21:07의 '예약으로만'을 이번에 바꿈).
     · 다시 짜기 만든 것(설계안 4장 순서): ⓪ 글자 치기 마무리(진행기록 106), ① 집에서 가짜 인터넷 빼기·사전 프로그램(107),
       ② 부모 자리(108 — parent.py: 사용자 / 이 PC의 올라마 / 비어 있음. server.py로 켤 때만 쓰고, 시험·재기는 코드로 만든
-      가짜 부모 SimPerson). ⑨ 강점 확인도 끝(12-14, 진행기록 109·110). 10단계(⓪~⑨) 중 4개 끝, 남은 것 ③~⑧ 6개.
+      가짜 부모 SimPerson). ⑨ 강점 확인도 끝(12-14, 진행기록 109·110). ⑤ 글자 치기는 아기 손 쪽만 함(12-14, 진행기록 111 — '적어 줘'를
+      늦추는 가짜 부모 쪽은 ③이 올라온 뒤에). 10단계(⓪~⑨) 중 4개 끝·1개 반, 남은 것 ③④⑥⑦⑧과 ⑤의 가짜 부모 쪽.
     · ③ 주고받기 하는 중(12-14 이어 함, 아직 커밋 없음). 만들 것:
       - 아기: _take_turn(알게 되면 한 번 더 말하기) 빼기. 아기 차례 바로 뒤(2걸음 안)에 보호자가 그 이야깃거리를 받아
         말하면 그 차례는 '받아 줌'으로 바로 배운다(좋음). 주고받음이 끝날 땐 아직 결과를 못 받은 차례만 셈한다.
@@ -161,7 +162,7 @@
   concepts.py          묶어서 생각하기: 설명·쓰임이 닮은 것끼리 스스로 무리로, 같이 가진 것, 안 읽은 말 짐작
   hypotheses.py        가설 세우고 확인하기: 짐작을 가설로 적고, 찾아가 읽거나 물어서 확인, 반례면 '모두'는 깨짐
   server.py / index.html / 실행_윈도우.bat  (index.html = 한 화면: 가르치기·지금 하는 것·배운 것, 자료는 /view)
-  round118~120, 127~136_tests 시험(round136은 strengths — 컴퓨터 강점이 깎이지 않았나, python round1xx_tests/run_round1xx*.py, round133은 respond(들은 말에 반응하기), round129는 web·concepts·engine 3개(methods는 12-08에 뺌),
+  round118~120, 127~137_tests 시험(round137은 scribble — 글자 치기는 끄적이기부터, round136은 strengths — 컴퓨터 강점이 깎이지 않았나, python round1xx_tests/run_round1xx*.py, round133은 respond(들은 말에 반응하기), round129는 web·concepts·engine 3개(methods는 12-08에 뺌),
                        round130은 browser·watch·recall·sleep·surprise·lp·why·run 8개)
   round130_tests/measure_requests.py  부탁 해내기 재기(씨앗·걸음 수·잴 코드 폴더): 부탁 종류마다 해냄/받음.
                        MEASURE_DICT=1 사전 세상, MEASURE_TRACE=파일 따라가 보기(들은 말·잡은 말·고른 것·결과·행동),

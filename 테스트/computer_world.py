@@ -246,6 +246,94 @@ FILES_LINK = "내파일"
 INTERNET_LINK = "인터넷"            # 바탕화면의 브라우저 아이콘 — ComputerWorld를 인터넷으로 쓸 때만(집엔 없음)
 DICT_PROGRAM = "사전.exe"           # 집 PC의 사전 프로그램: 아기 자기 사전(인터넷이 아님 — 인터넷은 밖, 2026-12-09)
 DICT_FOREIGN_SHOWN = 2               # 사전 첫 화면에 같이 보이는 다른 나라 말 낱말 수(정해 둔 값 — 바꿔도 됨)
+
+
+# ───────────────────────── 키보드(컴퓨터 쪽) ─────────────────────────
+# 집 PC의 키보드: 글쇠 하나를 누르면 글자 하나가 나온다. 한글은 두벌식(표준 배열)으로 닿소리·홀소리 하나씩 나오고, 컴퓨터가
+# 그것을 모아 글자로 만든다(입력기). 아기는 어느 글쇠가 무슨 글자인지 모른 채 시작해서 눌러 보고 화면에 나온 것을 보며 익힌다
+# (다시 짜기 ⑤, 2026-12-14). 한/영 전환은 아직 없어서 한글 글쇠(ko:)와 영문 글쇠(en:)를 따로 둔 글쇠로 친다.
+_DUBEOLSIK = {"q": "ㅂ", "w": "ㅈ", "e": "ㄷ", "r": "ㄱ", "t": "ㅅ", "y": "ㅛ", "u": "ㅕ", "i": "ㅑ", "o": "ㅐ", "p": "ㅔ",
+              "a": "ㅁ", "s": "ㄴ", "d": "ㅇ", "f": "ㄹ", "g": "ㅎ", "h": "ㅗ", "j": "ㅓ", "k": "ㅏ", "l": "ㅣ",
+              "z": "ㅋ", "x": "ㅌ", "c": "ㅊ", "v": "ㅍ", "b": "ㅠ", "n": "ㅜ", "m": "ㅡ",
+              "Q": "ㅃ", "W": "ㅉ", "E": "ㄸ", "R": "ㄲ", "T": "ㅆ", "O": "ㅒ", "P": "ㅖ"}
+KEYBOARD = {**{"ko:" + k: v for k, v in _DUBEOLSIK.items()},
+            **{"en:" + c: c for c in "abcdefghijklmnopqrstuvwxyz"},
+            **{c: c for c in "0123456789.,?!"}, "space": " "}
+_INITIAL = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+_MEDIAL = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
+_FINAL = ["", "ㄱ", "ㄲ", "ㄳ", "ㄴ", "ㄵ", "ㄶ", "ㄷ", "ㄹ", "ㄺ", "ㄻ", "ㄼ", "ㄽ", "ㄾ", "ㄿ", "ㅀ", "ㅁ", "ㅂ", "ㅄ",
+          "ㅅ", "ㅆ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ"]
+_VOWEL_PAIRS = {("ㅗ", "ㅏ"): "ㅘ", ("ㅗ", "ㅐ"): "ㅙ", ("ㅗ", "ㅣ"): "ㅚ", ("ㅜ", "ㅓ"): "ㅝ", ("ㅜ", "ㅔ"): "ㅞ",
+                ("ㅜ", "ㅣ"): "ㅟ", ("ㅡ", "ㅣ"): "ㅢ"}
+_FINAL_PAIRS = {("ㄱ", "ㅅ"): "ㄳ", ("ㄴ", "ㅈ"): "ㄵ", ("ㄴ", "ㅎ"): "ㄶ", ("ㄹ", "ㄱ"): "ㄺ", ("ㄹ", "ㅁ"): "ㄻ",
+                ("ㄹ", "ㅂ"): "ㄼ", ("ㄹ", "ㅅ"): "ㄽ", ("ㄹ", "ㅌ"): "ㄾ", ("ㄹ", "ㅍ"): "ㄿ", ("ㄹ", "ㅎ"): "ㅀ",
+                ("ㅂ", "ㅅ"): "ㅄ"}
+_SPLIT = {v: list(k) for k, v in list(_VOWEL_PAIRS.items()) + list(_FINAL_PAIRS.items())}
+
+
+def jamo_seq(text):
+    """글을 글쇠 하나에 나오는 글자들로 나눈다(한글 글자 → 닿소리·홀소리, 겹홀소리·겹받침은 둘로). 그 밖의 글자는 그대로."""
+    out = []
+    for ch in str(text or ""):
+        n = ord(ch) - 0xAC00
+        if 0 <= n < 11172:
+            parts = [_INITIAL[n // 588], _MEDIAL[(n % 588) // 28]] + ([_FINAL[n % 28]] if n % 28 else [])
+        else:
+            parts = [ch]
+        for x in parts:
+            out.extend(_SPLIT.get(x, [x]))
+    return out
+
+
+def compose(chars):
+    """두벌식 입력기: 글쇠에서 나온 글자들을 차례로 모아 글로 만든다."""
+    out, cur = [], [None, None, None]          # 지금 모으는 글자 [첫소리, 가운뎃소리, 받침]
+
+    def flush():
+        l, v, f = cur
+        if l and v:
+            out.append(chr(0xAC00 + (_INITIAL.index(l) * 21 + _MEDIAL.index(v)) * 28 + _FINAL.index(f or "")))
+        else:
+            out.extend(x for x in (l, v) if x)
+        cur[:] = [None, None, None]
+
+    for c in chars:
+        if c in _MEDIAL:
+            l, v, f = cur
+            if f:
+                pair = _SPLIT.get(f)
+                if pair:
+                    cur[2] = pair[0]
+                    flush()
+                    cur[:] = [pair[1], c, None]
+                else:
+                    cur[2] = None
+                    flush()
+                    cur[:] = [f, c, None]
+            elif v and (v, c) in _VOWEL_PAIRS:
+                cur[1] = _VOWEL_PAIRS[(v, c)]
+            elif l and not v:
+                cur[1] = c
+            else:
+                flush()
+                cur[:] = [None, c, None]
+        elif c in _INITIAL or c in _FINAL:
+            l, v, f = cur
+            if l and v and not f and c in _FINAL:
+                cur[2] = c
+            elif l and v and f and (f, c) in _FINAL_PAIRS:
+                cur[2] = _FINAL_PAIRS[(f, c)]
+            else:
+                flush()
+                if c in _INITIAL:
+                    cur[0] = c
+                else:
+                    out.extend(_SPLIT.get(c, [c]))
+        else:
+            flush()
+            out.append(c)
+    flush()
+    return "".join(out)
 EDITORS = ("메모장.exe",)           # 켜면 글을 쓸 수 있는 빈 창이 뜨는 프로그램
 NEW_NOTE = "제목 없음"              # 새 메모장 창의 이름(윈도우 메모장처럼)
 ICON_KINDS = ("home", "folder")     # 이 화면의 이름은 아이콘: 한 번 누르면 골라지고 두 번 누르면 열린다(윈도우 기본처럼)
@@ -1340,11 +1428,18 @@ class ComputerWorld:
             self.focus = max(vis, key=lambda w: (interest(w), -vis.index(w)))
         return self.focus
 
+    def keyboard_keys(self):
+        """키보드에 있는 글쇠들(아기 손이 누를 수 있는 것 — 무엇이 나오는지는 눌러 봐야 앎)."""
+        return sorted(KEYBOARD)
+
     def step(self, action, prev_sit=None, years=None, query=None):
         """엔진 형식: (관측, 보상(항상 0), 들은 단어, 언어)."""
         self.last_demo = None
+        self.last_typed = None
+        keys, self.type_keys = getattr(self, "type_keys", None), None     # 아기 손이 이번 걸음에 누른 글쇠(글자 치기)
         demo = self.person.demo_next(self.screen) if hasattr(self.person, "demo_next") else None
         if demo:
+            keys = None                     # 사람 손이 치는 걸음
             # 사람이 직접 해 보이는 중: 이번 걸음은 아기 손 대신 사람 손으로 화면을 움직인다(아기는 보고 배움)
             action, query = demo["as"], demo["word"]
             self.last_demo = demo
@@ -1440,6 +1535,12 @@ class ComputerWorld:
         elif action == "type":
             # 글자 치기(키보드): 앞 창이 메모장(글 창)이면 마음에 둔 말을 치고 Enter(한 줄). 바탕화면·폴더에선 그 이름의
             # 아이콘이 골라진다(윈도우의 '치면 그 이름으로 가기'). 그 밖(브라우저 글·프로그램 창)엔 글자를 받을 칸이 없다.
+            # 아기 손이 글쇠를 눌렀으면 나오는 건 그 글쇠들의 글자(키보드·입력기)다 — 마음에 둔 말이 아니라(⑤, 2026-12-14).
+            if keys is not None:
+                came = compose([KEYBOARD[k] for k in keys if k in KEYBOARD])
+                target = came.strip()
+                if s.kind == "file" and target:            # 글 창에서만 친 글자가 화면에 보인다(그 밖엔 안 보임)
+                    self.last_typed = {"keys": [k for k in keys if k in KEYBOARD], "text": came}
             if target and s.kind == "file":
                 s.text = (s.text + "\n" + target) if s.text else target
                 s.typed.append(target)

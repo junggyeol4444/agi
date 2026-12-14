@@ -8,7 +8,7 @@
      페이지에서 치면 아무 일 없음, 바탕화면에서 치면 그 아이콘이 골라짐.
   2. 사람: '적어 줘' 부탁의 길 — 바탕화면이면 메모장을 열라고, 메모장이면 그 말을 치라고. 메모장에 그 말을 쳐야 이뤄진 것
      (이미 있던 글에 그 말이 든 문서를 연 건 아님).
-  3. 아기: 들은 말에 '몸:글자 치기'로 반응하면 그 말을 친다 → 사람이 고마워함.
+  3. 아기: 들은 말에 '몸:글자 치기'로 반응하면 그 말을 친다 → 사람이 고마워함(그 말의 글쇠를 끄적이며 익힌 뒤 — ⑤).
   4. 밖: 글자 치기는 키보드를 쓰지 않음(허락 전).
 """
 import pathlib
@@ -102,6 +102,16 @@ def main():
         if getattr(env, "friend", None) is not None:
             env.friend.VISIT_RATE = 0.0
         word = sorted(env.source.titles())[0]
+        env.screen = env._launch("프로그램/메모장.exe")
+        # 손은 처음엔 글쇠를 모른다(⑤ 끄적이기, 2026-12-14): 메모장에서 끄적여 그 말의 글자들을 익힌 뒤에 본다
+        need = set(cw.jamo_seq(word))
+        for _ in range(3000):
+            if need <= set(bb._known_keys()):
+                break
+            env.type_keys = bb._hand_keys_for(None, env)
+            env.focus = None
+            env.step("type")
+            bb._learn_hand(env, None)
         env.screen = env._launch("프로그램/메모장.exe")
         m, fl = bb._language()
         m.add_names([word])

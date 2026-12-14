@@ -94,6 +94,7 @@ ACTIONS=list(_computer_world.ACTIONS)   # 몸이 할 수 있는 것 = 컴퓨터 
 IMAGINE_TOP=3   # 컴퓨터 세상에서 행동 하나당 떠올리는 결과 수
 PROSPECT_MASS=0.9   # 컴퓨터 세상: '해 보면 새로울까'를 볼 때 떠올리는 결과(가능성 합이 이만큼 될 때까지)
 REACH_PROB=0.8   # 컴퓨터 세상: 부탁받은 게 화면에 보이면 누르는 끌림(나머지는 평소처럼 고름)
+SCRIBBLE_MAX=4   # 마음에 둔 말 없이 글자 치기를 하면 글쇠를 1~이만큼 마구 누른다(끄적이기, 정해 둔 값 — 바꿔도 됨)
 # 끈질긴 궁금증(사용자 요청): 못 풀면 잊지 않고 남겼다가, 시간이 지나면 안 해 본 방법으로 다시 해 본다
 SELF_GOAL_CURIOSITY=5   # 이만큼 자꾸 마주친 모르는 것은 스스로 '알아낼 것'으로 정한다
 SELF_GOAL_PROB=0.05     # 할 일이 없을 때 한 걸음마다 스스로 목표를 세울 확률
@@ -488,6 +489,7 @@ class Baby:
         self.concept_state={}     # 묶어서 생각한 무리(concepts.ConceptMemory)
         self.hypothesis_state={}  # 세운 가설과 확인한 것(hypotheses.HypothesisBook)
         self.imitation_state={}   # 사람이 하는 걸 보고 배운 것(person_watch.Imitation)
+        self.hand_state={}        # 손: 글쇠마다 눌렀을 때 화면에 나온 글자 {글쇠: {글자: 횟수}} — 눌러 보고 익힌 것
         self.recall_state={}      # 기억 세기(recall_practice.RecallPractice) — 쓸수록 세지고 흐려지지 않음
         self.sleep_state={}       # 잠: 마지막으로 잔 걸음, 잔 횟수, 잠 기록
         self.surprise_state={}    # 놀란 것: 기록과 다시 해 본 결과
@@ -1865,6 +1867,56 @@ class Baby:
             self._why_after_wrong(h)
 
     IMITATE_PROB = 0.3       # 사람이 이 화면에서 했던 게 있으면 이 확률로 따라 해 본다
+
+    # ───────────── 손: 글자 치기(다시 짜기 ⑤, 2026-12-14 사용자 "손 쪽만 먼저") ─────────────
+    # 사람 아이는 18개월에 끄적이고, 글자는 한참 뒤에 쓴다. 아기도 처음엔 어느 글쇠가 무슨 글자인지 모른다: 마음에 둔 말이
+    # 있어도 모르는 글자는 아무 글쇠나 누르고(끄적이기), 누른 뒤 화면에 나온 글자를 보며 그 글쇠를 익힌다. 익힌 글자로 된
+    # 말만 제대로 쳐진다. 익힌 건 잊지 않는다(컴퓨터 강점 — 안 잊음). 말하기(묻기)는 이 손을 거치지 않는다(따로 — ③ 쪽).
+    def _known_keys(self):
+        """글자 → 그 글자가 나온 글쇠(가장 많이 나온 것)."""
+        best = {}
+        for key, seen in (getattr(self, "hand_state", None) or {}).items():
+            if not seen:
+                continue
+            ch = max(sorted(seen), key=seen.get)
+            if ch not in best or seen[ch] > best[ch][1]:
+                best[ch] = (key, seen[ch])
+        return {ch: k for ch, (k, _) in best.items()}
+
+    def _hand_keys_for(self, word, env):
+        """이번 글자 치기에 누를 글쇠들. 마음에 둔 말이 있으면 그 글자들을 치려 하고(아는 글자는 그 글쇠, 모르면 아무 글쇠),
+        없으면 끄적인다."""
+        keys = list(env.keyboard_keys()) if hasattr(env, "keyboard_keys") else []
+        if not keys:
+            return None
+        import computer_world as cw
+        r = getattr(self, "_hand_rng", None)
+        if r is None:       # 손의 난수는 따로(다른 걸음의 난수 흐름을 안 바꾸게)
+            r = self._hand_rng = random.Random(hash(random.getstate()) + 5)
+        if not word:
+            return [r.choice(keys) for _ in range(r.randint(1, SCRIBBLE_MAX))]
+        known = self._known_keys()
+        return [known.get(ch) or r.choice(keys) for ch in cw.jamo_seq(word)]
+
+    def _learn_hand(self, env, word):
+        """누른 글쇠와 화면에 나온 글자를 맞춰 본다(글쇠 하나에 글자 하나가 나옴을 본다)."""
+        typed = getattr(env, "last_typed", None)
+        if not typed:
+            return
+        import computer_world as cw
+        keys, came = typed.get("keys") or [], cw.jamo_seq(typed.get("text") or "")
+        if len(keys) != len(came):
+            return
+        hs = self.hand_state if isinstance(getattr(self, "hand_state", None), dict) else {}
+        self.hand_state = hs
+        for k, ch in zip(keys, came):
+            seen = hs.setdefault(k, {})
+            seen[ch] = seen.get(ch, 0) + 1
+        text = (typed.get("text") or "").strip()
+        if word:
+            self._clog(f"⌨ '{word}' 치려 함 → '{text}'" + (" (그대로 나옴)" if text == word else ""))
+        else:
+            self._clog(f"⌨ 끄적임 → '{text}'")
 
     def _imitation(self):
         im = getattr(self, "_imit", None)
@@ -3755,9 +3807,13 @@ class Baby:
                 w.ask_text, self._asked_frame = self._compose_question(w.focus, frame=why["frame"])
             else:
                 w.ask_text, self._said_self = self._speak_self(w.focus)
+        elif action == "type" and hasattr(w, "keyboard_keys"):
+            w.type_keys = self._hand_keys_for(w.focus, w)      # 손이 누를 글쇠(아는 글자만 제대로)
         actual,reward,heard_word,heard_lang=w.step(action, prev, years)
         actual = tuple(actual)
         demo_ = getattr(w, "last_demo", None)
+        if action == "type" and not demo_ and getattr(w, "last_typed", None):
+            self._learn_hand(w, w.focus)
         if demo_:
             # 사람이 직접 해 보이는 걸음: 내 손 대신 사람 손으로 화면이 움직였다 — 그 동작으로 화면이 어떻게 바뀌는지를 본다.
             # 내가 세운 계획은 해 보지 못했으니 맞았는지 틀렸는지로 치지 않는다.
@@ -4524,7 +4580,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "concept_state", "hypothesis_state", "imitation_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "social_state", "map_state", "milestone_state", "plan_state", "chunk_state", "know_state", "run_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "concept_state", "hypothesis_state", "imitation_state", "hand_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "social_state", "map_state", "milestone_state", "plan_state", "chunk_state", "know_state", "run_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
