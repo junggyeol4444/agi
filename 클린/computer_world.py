@@ -538,6 +538,10 @@ REQUEST_SAYINGS = [lambda x: f"{x} 찾아줘", lambda x: f"{x} 좀 보여줘",
 QUESTION_SAYINGS = [lambda x: f"{_josa(x, ('이', '가'))} 뭐야?", lambda x: f"{_josa(x, ('은', '는'))} 뭐야?",
                     lambda x: f"{x} 알아?", lambda x: f"{x}에 대해 말해줘"]
 MENTION_SAYINGS = [lambda x: f"{x} 봤어", lambda x: f"{x} 좋다", lambda x: f"{x} 얘기 들었어"]
+# 아기가 건 말을 받아 주는 말(세상 쪽, 다시 짜기 ③ 2026-12-14). 아기는 이 목록을 모른다.
+REPLY_SAYINGS = [lambda x: f"응, {x}", lambda x: f"{x}?", lambda x: f"그래, {x}"]
+# 이야기하던 그것을 아기가 찾아 보였을 때 받아 주는 말(③ — 아기가 하면 곧바로 말로 받기). 아기는 이 목록을 모른다.
+FOUND_SAYINGS = [lambda x: f"{x} 찾았네", lambda x: f"그래, {x}", lambda x: f"응, 그게 {x}"]
 FILE_SAYINGS = [lambda x: f"{x} 파일 열어줘", lambda x: f"{x} 파일 좀 보여줘"]
 RUN_SAYINGS = [lambda x: f"{x} 실행해줘", lambda x: f"{x} 켜줘"]
 WRITE_SAYINGS = [lambda x: f"{x} 적어 줘", lambda x: f"메모장에 {x} 써 줘", lambda x: f"{x} 메모해 줘"]
@@ -580,6 +584,11 @@ class SimPerson:
     # 아기가 '몰라'라고 하면(사용자가 정함 2026-12-08): 할 일 부탁이면 사람이 직접 해 보이고(아기는 보고 배움), 물음이면 가끔
     # '같이 찾아보자' 하고 찾아서 그 글을 보여 주며 알려 준다(모르면 찾아본다를 보고 배우게 — 자라면 스스로 찾게).
     DEMO_QUESTION_RATE = 0.3  # 물음에 '몰라'일 때 같이 찾아보는 비율(나머지는 바로 알려 줌) — 정해 둔 값
+    # 주고받기(다시 짜기 ③, 설계안 3-1): 아기가 먼저 말을 걸어도 바로 말로 받는다(알아들을 낱말이 있으면 그 말로 받고
+    # 이어서 기다림, 없으면 되묻기). 물음·왜에 대답이 오면 맞아/아니야로 끝내지 않고 그 뜻을 말해 주고 이어서 기다린다.
+    # (바로 받기 — Goldstein 2003·Gratier 2015·Zhang 2024, 되묻기 — Dingemanse 2013) 사람 쪽 사정, 아기는 모른다.
+    REPAIR = "뭐라고?"
+    ENDINGS = ("이야", "야", "요", "네", "지")    # 사람이 아기 말을 알아들을 때 떼어 보는 끝(사람 쪽 사정)
 
     def __init__(self, source, rng, talk_rate=0.2, wrong_rate=0.1, unknown_rate=0.1):
         self.source, self.rng = source, rng
@@ -597,6 +606,7 @@ class SimPerson:
         _st = rng.getstate()[1]
         self._seek_rng = random.Random(hash(_st))
         self._away_rng = random.Random(hash(_st) ^ 0x2F2F)   # 자리 비우기만 쓰는 주사위
+        self._talk_rng = random.Random(hash(_st) ^ 0x5A5A)   # 아기 말을 받아 주는 말 고르기만 쓰는 주사위
         self.away = 0                 # 자리를 비운 동안 남은 걸음
         self.beliefs = None           # 사람이 아는 파일 자리 {이름(확장자 뺌): 폴더} — 사람이 본 대로(틀릴 수 있음)
         self.demoing = None           # 사람이 직접 해 보이는 중인 부탁(아기 손 대신 사람 손으로 화면을 움직임)
@@ -902,6 +912,33 @@ class SimPerson:
         self.help[it] = round(h, 3)
         self.hint_log = (self.hint_log + [[it, n, bool(ok), p.get("asked", 0)]])[-1000:]
 
+    def _topic_of(self, said, screen):
+        """아기 말에서 알아들을 낱말(이야깃거리): 지금 화면에 있는 이름 먼저, 아니면 사전에 있는 말(토씨 하나 떼어 봄).
+        사람 쪽 사정 — 아기는 이 규칙을 모른다."""
+        names = set()
+        for w in list(getattr(screen, "words", None) or []) + [getattr(screen, "title", None) or ""]:
+            w = str(w or "")
+            if w:
+                names.update((w, w.rsplit(".", 1)[0]))
+        found = None
+        for tok in split_words(said):
+            for t in (tok,) + tuple(tok[:-len(e)] for e in self.ENDINGS if tok.endswith(e) and len(tok) > len(e)):
+                base = strip_josa(t, names)
+                if base in names:
+                    return base
+                base = strip_josa(t, self.source.vocab)
+                if found is None and base in self.source.vocab:
+                    found = base
+        return found
+
+    def _reply_to(self, said, screen):
+        """아기가 건 말을 받는다(③): 알아들을 낱말이 있으면 그 말로 받고 이어서 기다리고, 없으면 되묻는다."""
+        w = self._topic_of(said, screen)
+        if w is None:
+            return {"type": "utter", "text": self.REPAIR}
+        self.pending = {"intent": "mention", "word": w, "age": 0, "reply": True}
+        return {"type": "utter", "text": self._talk_rng.choice(REPLY_SAYINGS)(w)}
+
     def _tone(self, good):
         return {"type": "tone", "good": good,
                 "text": self.rng.choice(GOOD_SAYINGS if good else BAD_SAYINGS)}
@@ -1026,17 +1063,38 @@ class SimPerson:
                 if said.strip() == "몰라" and page:
                     # 모른다고 하면 사람은 꾸짖지 않고 알려 준다(아기가 배우는 큰 길)
                     return {"type": "teach", "word": p["word"], "text": page["text"]}
+                if (page and self._asks_help(said, p) and not self._answer_ok(p["word"], said)
+                        and not self._short_ok(p["word"], said)):
+                    # 물은 그것을 되물었다('사과?'): 몰라서 묻는 것으로 듣고 알려 준다 — 채점하지 않음(③)
+                    return {"type": "teach", "word": p["word"], "text": page["text"]}
+                if (not p.get("repaired") and self._topic_of(said, screen) is None
+                        and not self._answer_ok(p["word"], said) and not self._short_ok(p["word"], said)):
+                    p["repaired"] = True                  # 무슨 말인지 모르겠다: 한 번 되묻고 그대로 기다린다(③)
+                    p["age"] = 0
+                    self.pending = p
+                    return {"type": "utter", "text": self.REPAIR}
                 if page and not self._answer_ok(p["word"], said) and self._short_ok(p["word"], said):
                     # 한두 낱말로 맞힌 말: 맞다고 하고 길게 늘려 다시 말해 준다(어른이 아이 말을 늘려 주듯)
-                    return dict(self._tone(True), expand=page["text"], word=p["word"])
-                return self._tone(self._answer_ok(p["word"], said))
+                    ev = dict(self._tone(True), expand=page["text"], word=p["word"])
+                else:
+                    ev = self._tone(self._answer_ok(p["word"], said))
+                if page:
+                    # 맞아/아니야로 끝내지 않는다(③): 그 뜻을 말해 주고, 아기가 이어 받으면 또 받는다
+                    ev = dict(ev, expand=ev.get("expand") or page["text"], word=p["word"])
+                    self.pending = {"intent": "mention", "word": p["word"], "age": 0, "cont": True}
+                return ev
             elif p["intent"] == "why" and said is not None:
                 self.pending = None
                 reason = self.reason_of(p["word"])
                 if said.strip() == "몰라" and reason:
                     return {"type": "teach", "word": p["word"], "text": reason}     # 까닭만 알려 준다
                 want = set(split_words(reason or ""))
-                return self._tone(bool(want) and len(want & set(split_words(said))) >= max(2, len(want) // 2))
+                ev = self._tone(bool(want) and len(want & set(split_words(said))) >= max(2, len(want) // 2))
+                if reason:
+                    # 맞아/아니야로 끝내지 않는다(③): 까닭을 말해 주고 이어서 기다린다
+                    ev = dict(ev, expand=reason, word=p["word"])
+                    self.pending = {"intent": "mention", "word": p["word"], "age": 0, "cont": True}
+                return ev
             elif p["intent"] == "mention" and said is not None and p["word"] in said:
                 # 그냥 한 말을 아기가 되물었다: 그게 뭔지 알려 준다(사용자가 정함 2026-12-08)
                 page = self.source.page(p["word"])
@@ -1044,6 +1102,15 @@ class SimPerson:
                 if page:
                     return {"type": "teach", "word": p["word"], "text": page["text"]}
                 return None
+            elif p["intent"] == "mention" and said is not None:
+                self.pending = None
+                return self._reply_to(said, screen)      # 아기가 딴 얘기로 받았다: 그 얘기로 받는다(③)
+            elif (p["intent"] in ("question", "why", "mention") and said is None and not p.get("noticed")
+                  and screen.kind in ("page", "file") and str(screen.title or "").rsplit(".", 1)[0] == p["word"]):
+                # 아기가 이야기하던 그것을 찾아 보였다: 곧바로 받아 주고 다시 기다린다 — 아기에게 다음 차례(③)
+                p["noticed"] = True
+                p["age"] = 0
+                return {"type": "utter", "text": self._talk_rng.choice(FOUND_SAYINGS)(p["word"])}
             wait = {"mention": 12, "question": self.QUESTION_PATIENCE, "why": self.QUESTION_PATIENCE}.get(p["intent"], self.PATIENCE)
             if p["intent"] in ("question", "why") and getattr(screen, "title", None) == p["word"]:
                 p["looked"] = True                   # 물은 그걸 아기가 찾아보는 게 보인다
@@ -1060,7 +1127,10 @@ class SimPerson:
                     self._end_help(p, False)
                 return None if p["intent"] == "mention" else self._tone(False)
             return None
-        if self.rng.random() >= self.talk_rate:
+        roll = self.rng.random()                  # 이 걸음에 말을 꺼낼지(세상 주사위 — 예전과 같은 차례로 굴림)
+        if said is not None and self.talk_rate > 0:
+            return self._reply_to(said, screen)       # 아기가 먼저 말을 걸었다: 바로 받는다(③)
+        if roll >= self.talk_rate:
             return None
         titles = self.source.titles()
         if not titles:

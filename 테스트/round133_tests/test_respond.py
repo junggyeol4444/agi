@@ -2,8 +2,11 @@
 
   1. 반응은 몸 동작·말·찾아보기·그냥이고 정해 둔 셋은 없음. 예전 기억(찾기·대답·그냥 듣기)은 옮김.
   2. 처음엔 '찾아보기'를 고를 수 없음. 좋아할 때 그 낱말이 화면에 떠 있었으면 그 말투에 '찾아보기'가 생김(알아챔).
-  3. 한 사람과 주고받는 동안 한 반응들에 반응(좋다·아니다)을 다 나눠 줌. 반응이 없으면 '그냥'만 빼고 아님으로.
-  4. 알려 줌은 좋다·아니다로 셈하지 않고, 들은 말은 모두 그 낱말에 대해 들은 것으로 남음('말:들은 것'이 생김).
+  3. 한 사람과 주고받는 동안 한 반응들에 반응(좋다·아니다)을 나눠 줌 — 다시 짜기 ③(12-14)부터는 사람이 곧바로 이야기를
+     이어 받아 준 차례는 그때 좋음으로 셈하고, 끝의 좋다·아니다는 아직 결과를 못 받은 차례에만. 반응이 없으면 '그냥'만
+     빼고 아님으로.
+  4. 알려 줌은 좋다·아니다가 아님 — ③부터 내 차례 바로 뒤에 알려 준 건 받아 준 것(그 차례만 좋음 하나), 남은 건 셈 안 함.
+     들은 말은 모두 그 낱말에 대해 들은 것으로 남음('말:들은 것'이 생김).
   5. 할 일 부탁에 '몰라' → 시뮬 사람이 직접 해 보임(찾기·누르기) → 아기는 보고 그 말투에 그 동작·찾아보기를 배움.
   6. 그냥 한 말을 되물으면 뜻을 알려 줌. 물음에 '몰라'면 (정해 둔 비율로) 같이 찾아서 그 글을 보여 주며 알려 줌.
   7. 스스로 말 걸 때 무엇을 칠지도 대답이 왔나로 배움.
@@ -71,11 +74,17 @@ def main():
         bb._hear_utterance(f"{w2} 몰라?", "simulation", env)
         did = [list(d) for d in bb.pending_utterance.get("did") or []]
         before = {(a, o): list(fl.values[a].get(o, ll._PRIOR[o])) for a, o in did}
+        credited = bb.pending_utterance.get("credited")
         bb._hear_tone("아니야", False)
         after = {(a, o): list(fl.values[a].get(o, ll._PRIOR[o])) for a, o in did}
-        results.append(check(f"주고받은 반응 {len(did)}개 모두 '아님' 하나씩 더함 {did}",
-                             len(did) == 2 and all(after[k][1] == before[k][1] + 1 for k in before if k[1] != ll.JUST
-                                                   or True)))
+        k1, k2 = tuple(did[0]), tuple(did[1])
+        # 첫 차례: 사람이 곧바로 이야기를 이어 받아 줌(③) → 이미 좋음으로 셈, 끝의 '아니야'는 안 받음.
+        # 둘째 차례: 결과를 못 받은 채 '아니야'로 끝남 → 아님 하나. (같은 말투·반응이면 둘 다 그 칸에 들어감)
+        ok3 = (len(did) == 2 and credited == 1
+               and (after[k2][1] == before[k2][1] + 1)
+               and (k1 == k2 or (after[k1][0] == before[k1][0] and after[k1][1] == before[k1][1])))
+        results.append(check(f"주고받은 반응 {len(did)}개 {did}: 곧바로 받아 준 첫 차례는 끝의 '아님'을 안 받고(받은 표시 {credited}), "
+                             f"못 받은 둘째만 '아님' 하나", ok3))
         bb._hear_utterance(f"{w3} 있잖아", "simulation", env)
         d3 = list(bb.pending_utterance["did"][0])
         b3 = list(fl.values[d3[0]].get(d3[1], ll._PRIOR[d3[1]]))
@@ -90,11 +99,19 @@ def main():
         bb._hear_utterance(f"{w4} 뭐야?", "simulation", env)
         d4 = [list(d) for d in bb.pending_utterance["did"]]
         v4 = {tuple(d): list(fl.values[d[0]].get(d[1], ll._PRIOR[d[1]])) for d in d4}
+        bb.lived += bb.UPTAKE_STEPS + 1                     # 늦게 알려 줌: 받아 준 게 아님 → 셈 안 함
         bb._hear_teaching({"word": w4, "text": f"{w4}는 이런 거야"}, "simulation")
         same = all(list(fl.values[a].get(o, ll._PRIOR[o])) == v for (a, o), v in v4.items())
         heard = [r.get("text") for r in bb.heard_answers.get(w4, [])]
-        results.append(check(f"알려 줌은 셈 안 함({same}), 들은 말 모두 남음 {heard}, '말:들은 것' 생김",
-                             same and f"{w4} 뭐야?" in heard and f"{w4}는 이런 거야" in heard
+        bb._hear_utterance(f"{w4} 뭐야?", "simulation", env)
+        d4b = list(bb.pending_utterance["did"][0])
+        v4b = list(fl.values[d4b[0]].get(d4b[1], ll._PRIOR[d4b[1]]))
+        bb._hear_teaching({"word": w4, "text": f"{w4}는 이런 거야"}, "simulation")     # 내 차례 바로 뒤에 알려 줌
+        a4b = list(fl.values[d4b[0]].get(d4b[1], ll._PRIOR[d4b[1]]))
+        quick = (a4b == v4b) if d4b[1] == ll.JUST else (a4b[0] == v4b[0] + 1 and a4b[1] == v4b[1])
+        results.append(check(f"늦게 알려 줌은 셈 안 함({same}), 바로 뒤에 알려 줌은 받아 줌({d4b[1]} {v4b} → {a4b}), "
+                             f"들은 말 모두 남음 {heard[:3]}, '말:들은 것' 생김",
+                             same and quick and f"{w4} 뭐야?" in heard and f"{w4}는 이런 거야" in heard
                              and ll.SAY_HEARD in bb._responses_for(w4, fr)))
 
         # 5. 할 일 부탁에 '몰라' → 해 보임 → 보고 배움

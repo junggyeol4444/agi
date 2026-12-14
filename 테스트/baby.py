@@ -2459,9 +2459,8 @@ class Baby:
             # 반응이 끝내 없었다: 해 본 것이 맞았는지 모른 채 끝 → 맞지 않았던 것으로 배운다('그냥'은 모름으로 둠)
             self._clog(f"⌛ '{pend['text']}' — 반응 없음 ({pend.get('option')})")
             self._end_exchange(None)
-        pend = getattr(self, "pending_utterance", None) or {}
-        if learned_now and pend.get("word") == learned_now and pend.get("tick") != tick:
-            self._take_turn(env, learned_now)          # 이야기하던 그것을 이제 알게 됐다: 또 말할 차례
+        # (전엔 이야기하던 그것을 새로 알게 되면 한 번 더 말할 차례를 따로 줬다(_take_turn). 다시 짜기 ③에서 뺌 — 주고받는 중의
+        #  차례는 그냥 다음 차례: 사람이 아기가 한 것을 받아 말하면 아기에게 차례가 온다)
         self._map_note(env, action)
         fev = getattr(env, "friend_event", None)
         if fev:
@@ -2516,6 +2515,10 @@ class Baby:
 
     # ───────────── 말 (겪어서 배우기) ─────────────
     UTTERANCE_PATIENCE = 40
+    # 받아 줌(다시 짜기 ③): 내 차례 뒤 이만큼 걸음 안에 그 사람이 하던 이야기(같은 낱말)를 이어 말하면 내 차례가 통한 것.
+    # 연구에선 2~3초 안에 받으면 이어진 것으로 봄(Gratier 2015·Zhang 2024). 시뮬에선 사람이 다음 걸음에 받고, 몸 동작은
+    # 한 걸음 뒤에 하므로 2걸음 — 정해 둔 값. 귀띔(8걸음 뒤·3걸음 간격)은 받아 줌이 아님(아기가 한 걸 받은 게 아니라서).
+    UPTAKE_STEPS = 2
 
     def _language(self):
         lang = getattr(self, "_lang", None)
@@ -2882,6 +2885,11 @@ class Baby:
         option = f.choose(frame, allowed=allowed)
         if waiting and self.lived - pend_.get("tick", self.lived) < self.UTTERANCE_PATIENCE:
             pend = pend_                                 # 같은 사람과 주고받는 중(그 사람이 또 말함)
+            if (word == pend_.get("word") and text != pend_.get("text")
+                    and self.lived - pend_.get("tick", self.lived) <= self.UPTAKE_STEPS):
+                # 내 차례 바로 뒤에 하던 이야기를 새 말로 이어 갔다: 받아 줌(③). 같은 말을 그대로 되풀이한 건 내가 한 걸
+                # 받은 게 아니다(귀띔을 안 따르면 사람은 같은 귀띔을 되풀이함).
+                self._credit_uptake(pend)
         else:
             if pend_:
                 self._end_exchange(None)                 # 다른 사람이 말하거나 오래 지남: 앞의 주고받음은 반응 없이 끝
@@ -2966,26 +2974,6 @@ class Baby:
             return say
         return "…"
 
-    def _take_turn(self, env, word):
-        """주고받는 중에 이야기하던 그것을 새로 알게 됐다(읽음·물어서 들음): 한 번 더 할 차례. 사람은 들은 순간에 한 번
-        말하고 마는 게 아니라, 알게 된 걸 이어서 말한다(2026-12-08 사용자: "니들같은 ai나 한번 말하는거지 얘는 인간
-        처럼"). 이 차례는 말할 차례라 말하거나 가만히 있는다 — 몸 동작도 고르게 했더니 하던 걸 두고 떠나서 못 한 부탁이 늘었다
-        (3000걸음 씨앗 7: 첫 반응 뒤에 몸 동작이 낀 채 못 한 부탁 27 → 45번). 무엇을 말할지는 그 말투에서 겪은 대로 고른다.
-        사람이 반응하면 그동안 한 것 모두가 결과를 받는다."""
-        import language_learning as ll
-        pend = getattr(self, "pending_utterance", None) or {}
-        frame, source = pend.get("frame"), pend.get("source")
-        if not frame or source not in self.PERSON_SOURCES:
-            return None
-        f = self._language()[1]
-        allowed = [ll.JUST] + [o for o in self._responses_for(word, frame) if o.startswith("말:")]
-        option = f.choose(frame, allowed=allowed)
-        pend.setdefault("did", []).append([frame, option])
-        pend["option"] = option
-        reply = self._do_response(option, word, frame, source, env, pend.get("text"))
-        self._clog(f"🗣 '{word}' 알게 됨 → {option}" + (f": {str(reply)[:30]}" if option.startswith("말:") else ""))
-        return option
-
     SELF_TALK = "(스스로 말함)"     # 스스로 말을 걸 때 무엇을 쳤나를 배우는 자리(들은 말투가 없을 때)
 
     def _speak_self(self, word):
@@ -3039,9 +3027,25 @@ class Baby:
             return t == word or t.rsplit(".", 1)[0] == word
         return kind == "screen" and word in t
 
+    def _credit_uptake(self, pend):
+        """그 사람이 내 차례를 곧바로 받아 하던 이야기를 이었다(③): 아직 결과를 못 받은 내 차례는 통한 것으로 배운다.
+        '하던 대로'(가만히)는 받을 게 없어서 셈하지 않는다. 받아 준 차례는 주고받음이 끝날 때 다시 셈하지 않는다."""
+        import language_learning as ll
+        f = self._language()[1]
+        did = pend.get("did") or []
+        start = int(pend.get("credited", 0) or 0)
+        for fr_, opt in dict.fromkeys(tuple(d) for d in did[start:] if d and d[1]):
+            if opt != ll.JUST:
+                f.update(fr_, opt, True, self.lived)
+        pend["credited"] = len(did)
+        pend["uptakes"] = int(pend.get("uptakes", 0) or 0) + 1
+        c = self._growth()["counts"]
+        c["taken_up"] = c.get("taken_up", 0) + 1     # 받아 준 차례 수(재는 데 씀 — ⑧ 차례 수)
+
     def _end_exchange(self, good, neutral=False):
         """주고받음이 끝났다: 그 사이 들은 말투마다 한 반응에 결과를 나눠 준다. good: 좋다(True)·아니다(False)·반응 없음(None).
-        neutral: 알려 줌처럼 좋다·아니다가 아닌 반응 — 셈하지 않음."""
+        neutral: 알려 줌처럼 좋다·아니다가 아닌 반응 — 셈하지 않음. 곧바로 받아 준 차례(③ _credit_uptake)는 이미 셈해서
+        다시 안 셈한다."""
         import language_learning as ll
         pend = getattr(self, "pending_utterance", None) or {}
         self.pending_utterance = {}
@@ -3050,9 +3054,11 @@ class Baby:
         m, f = self._language()
         # 같은 말투에 같은 반응을 여러 번 했어도(같은 귀띔을 거듭 들음) 한 번 주고받은 것은 한 번으로 셈
         did = [list(k) for k in dict.fromkeys(tuple(d) for d in pend.get("did") or [] if d and d[1])]
+        rest = [list(k) for k in dict.fromkeys(tuple(d) for d in (pend.get("did") or [])[int(pend.get("credited", 0) or 0):]
+                                                if d and d[1])]
         env = getattr(self, "_env", None)
         if not neutral:
-            for fr_, opt in did:
+            for fr_, opt in rest:
                 if good is None and opt == ll.JUST:
                     continue                             # 하던 대로 했는데 반응이 없었다: 맞았는지 모름
                 f.update(fr_, opt, bool(good), self.lived)
@@ -3710,8 +3716,10 @@ class Baby:
         rec["how"] = "알려 줌"
         pend = getattr(self, "pending_utterance", None) or {}
         if pend and pend.get("word") == word:
+            if pend.get("source") == who and self.lived - pend.get("tick", self.lived) <= self.UPTAKE_STEPS:
+                self._credit_uptake(pend)                   # 내 차례 바로 뒤에 그것을 알려 줬다: 받아 줌(③)
             self._note_answer_shape(pend["frame"], word, text)
-            self._end_exchange(None, neutral=True)          # 알려 줌은 좋다·아니다가 아님 — 셈하지 않고 끝
+            self._end_exchange(None, neutral=True)          # 알려 줌은 좋다·아니다가 아님 — 남은 건 셈하지 않고 끝
         self._clog(f"📚 '{word}' — 사람이 알려 줌: {text[:40]}")
 
     def screen_status(self):

@@ -1,10 +1,11 @@
 """주고받는 동안 여러 번 말하기 시험(2026-12-08 사용자: "니들같은 ai나 한번 말하는거지 얘는 인간 처럼 만드는거니까
-그러면 안된다고").
+그러면 안된다고"). 다시 짜기 ③(2026-12-14)에서 '알게 되면 한 번 더 말할 차례(_take_turn)'를 빼고, 차례는 주고받는 데서
+오게 바꿈 — 사람이 아기가 한 것을 곧바로 받아 말하면 아기에게 다음 차례가 온다(재설계안 3-1).
 
-  1. 사람이 물은 걸 아기가 찾아 읽으면(처음 앎) 한 번 더 할 차례가 옴 — 무엇을 할지는 그 말투에서 겪은 대로.
-     읽은 것을 말하면 사람이 맞다고 함 → 그 주고받음에서 한 것(찾아보기·말:읽은 것) 모두 좋았던 것으로 배움.
-  2. 사람에게 물어서 들은 것도 새로 안 것 → 또 할 차례(들은 것을 말할 수 있음).
-  3. 그 걸음에 사람이 또 말해서 이미 반응했으면 같은 걸음에 또 하지 않음. 주고받는 중이 아니면 차례 없음.
+  1. 사람이 물은 걸 아기가 찾아 보이면 사람이 곧바로 받아 줌("X 찾았네") → 찾아보기는 받아 준 것(좋음) → 아기에게 다음
+     차례 → 읽은 것을 말하면 사람이 맞다고 하고 뜻을 말해 줌 → 그 차례도 좋음.
+  2. 물은 그것을 아기가 되물으면('X?') 사람은 채점하지 않고 알려 줌 → 되물은 차례는 받아 준 것(좋음), 알려 준 말은 남음.
+  3. 사람이 말하지 않으면 아기가 혼자 또 말할 차례는 없음(찾아 읽기만 해도 말 안 함 — 주고받는 중으로 남아 기다림).
   4. 사람 쪽: 물은 걸 아기가 찾아보는 게 보이면 오래 기다려 줌(안 찾아보면 전처럼 금방 그만둠).
 """
 import pathlib
@@ -56,61 +57,70 @@ def main():
         real_choose = fl.choose
         fl.choose = lambda frame, allowed=None: picks.pop(0) if picks else real_choose(frame, allowed=allowed)
 
-        # 1. 물음 → 찾아보기 → 처음 읽음 → 또 할 차례 → 읽은 것 말함 → 사람이 맞다고 함
+        # 1. 물음 → 찾아보기 → 찾아 보임 → 사람이 곧바로 받음 → 다음 차례에 읽은 것 말함 → 맞아 + 뜻
         person.pending = {"intent": "question", "word": w1, "age": 0}
-        picks[:] = [ll.SEEK, ll.SAY_READ]
+        picks[:] = [ll.SEEK]
         bb._hear_utterance(f"{w1} 뭐야?", "simulation", env)
         fr = bb.pending_utterance["frame"]
-        before = {o: list(fl.values[fr].get(o, ll._PRIOR[o])) for o in (ll.SEEK, ll.SAY_READ)}
+        seek0 = list(fl.values[fr].get(ll.SEEK, ll._PRIOR[ll.SEEK]))
         page = read_page(bb, env, cw, w1)
-        did = [list(d) for d in bb.pending_utterance.get("did") or []]
+        spoke_alone = person._heard                          # 사람이 말하기 전엔 아기가 혼자 또 말하지 않음
+        ev1 = person.maybe_talk(env.screen) or {}            # 사람: 아기가 찾아 보인 걸 곧바로 받음
+        picks[:] = [ll.SAY_READ]
+        bb._hear_utterance(ev1.get("text", ""), "simulation", env)
+        fr2 = bb.pending_utterance["frame"]
+        seek1 = list(fl.values[fr].get(ll.SEEK, ll._PRIOR[ll.SEEK]))
+        read0 = list(fl.values[fr2].get(ll.SAY_READ, ll._PRIOR[ll.SAY_READ]))
         said = person._heard
-        ev = person.maybe_talk(env.screen)
-        if ev and ev.get("type") == "tone":
-            bb._hear_tone(ev.get("text", ""), bool(ev.get("good")))
-        after = {o: list(fl.values[fr].get(o, ll._PRIOR[o])) for o in (ll.SEEK, ll.SAY_READ)}
-        results.append(check(f"찾아 읽은 뒤 또 말함({did}), 사람 반응 {ev and ev.get('text')}, "
-                             f"찾아보기 {before[ll.SEEK]}→{after[ll.SEEK]}, 읽은 것 {before[ll.SAY_READ]}→{after[ll.SAY_READ]}",
-                             did == [[fr, ll.SEEK], [fr, ll.SAY_READ]] and said == page["text"]
-                             and ev and ev.get("type") == "tone" and ev.get("good")
-                             and after[ll.SEEK][0] == before[ll.SEEK][0] + 1
-                             and after[ll.SAY_READ][0] == before[ll.SAY_READ][0] + 1
+        bb.lived += 1
+        ev2 = person.maybe_talk(env.screen) or {}
+        if ev2.get("type") == "tone":
+            bb._hear_tone(ev2.get("text", ""), bool(ev2.get("good")))
+        read1 = list(fl.values[fr2].get(ll.SAY_READ, ll._PRIOR[ll.SAY_READ]))
+        results.append(check(f"찾아 보임 → 사람 '{ev1.get('text')}' → 찾아보기 {seek0}→{seek1}(받아 줌) → 다음 차례에 읽은 것 말함 → "
+                             f"'{ev2.get('text')}'+뜻 → 읽은 것 {read0}→{read1}",
+                             spoke_alone is None and ev1.get("type") == "utter" and w1 in ev1.get("text", "")
+                             and seek1[0] == seek0[0] + 1 and said == page["text"]
+                             and ev2.get("type") == "tone" and ev2.get("good") and ev2.get("expand") == page["text"]
+                             and read1[0] == read0[0] + 1
                              and not bb.pending_utterance and not (bb.current_goal or {}).get("word")))
 
-        # 2. 물어서 들은 것도 새로 안 것 → 또 할 차례
+        # 2. 물은 걸 되물음('X?') → 사람이 알려 줌(채점 안 함) → 되물은 차례는 받아 준 것
         env.screen = env._home()
         person.pending = {"intent": "question", "word": w2, "age": 0}
-        picks[:] = [ll.SAY_ASK, ll.SAY_HEARD]
-        fl.heard_how["대답"] = [50.0, 1.0]                  # 물어서 들은 말을 말해 좋았던 걸 많이 겪은 아기
-        bb._hear_utterance(f"{w2} 뭐야?", "simulation", env)
-        text2 = env.source.page(w2)["text"]
-        env.screen = cw.Screen("answer", w2, [w2], set(), source="person", text=text2)
-        env.last_read = {"title": w2, "kind": "answer", "words": [w2], "text": text2, "source": "person",
-                         "first_chunk": True}
-        env.last_answer = {"type": "answer", "word": w2, "text": text2, "truth": True, "understood": True,
-                           "asked": f"{w2}?", "who": "simulation"}
-        env.last_effect, env.last_event, env.last_demo, env.friend_event = "new", None, None, None
         person._heard = None
+        picks[:] = [ll.SAY_ASK]
+        real_compose = bb._compose_question
+        bb._compose_question = lambda word, frame=None: (f"{word}?", None)   # 낱말을 올려 되묻는 시기(틀 고르기는 따로 시험함)
+        bb._hear_utterance(f"{w2} 뭐야?", "simulation", env)
+        bb._compose_question = real_compose
+        fr_2 = bb.pending_utterance["frame"]
+        ask0 = list(fl.values[fr_2].get(ll.SAY_ASK, ll._PRIOR[ll.SAY_ASK]))
+        asked = person._heard
         bb.lived += 1
-        bb._after_computer_step(env, "ask")
-        did2 = [d[1] for d in bb.pending_utterance.get("did") or []]
-        results.append(check(f"물어서 들은 뒤 또 말함: {did2}, 한 말 {str(person._heard)[:20]}",
-                             did2 == [ll.SAY_ASK, ll.SAY_HEARD] and person._heard == text2))
-        bb._end_exchange(None, neutral=True)
+        ev3 = person.maybe_talk(env.screen) or {}
+        if ev3.get("type") == "teach":
+            bb._hear_teaching(ev3, "simulation")
+        ask1 = list(fl.values[fr_2].get(ll.SAY_ASK, ll._PRIOR[ll.SAY_ASK]))
+        text2 = env.source.page(w2)["text"]
+        heard2 = [r.get("text") for r in bb.heard_answers.get(w2, [])]
+        results.append(check(f"되물음 '{asked}' → 사람 {ev3.get('type')}(채점 안 함) → 되물은 차례 {ask0}→{ask1}, 알려 준 말 남음",
+                             asked and w2 in asked and ev3.get("type") == "teach" and ev3.get("text") == text2
+                             and ask1[0] == ask0[0] + 1 and ask1[1] == ask0[1] and text2 in heard2
+                             and not bb.pending_utterance))
         person.pending = None
 
-        # 3. 그 걸음에 이미 반응했으면 또 안 함 / 주고받는 중이 아니면 차례 없음
+        # 3. 사람이 말하지 않으면 혼자 또 말할 차례는 없음(찾아 읽어도) — 주고받는 중으로 남아 기다림
         env.screen = env._home()
-        picks[:] = [ll.JUST]
-        bb._hear_utterance(f"{w3} 뭐야?", "simulation", env)
-        read_page(bb, env, cw, w3, step_on=False)           # 들은 그 걸음에 읽음
-        same_step = [d[1] for d in bb.pending_utterance.get("did") or []]
-        bb._end_exchange(None, neutral=True)
         person._heard = None
+        picks[:] = [ll.SEEK]
+        bb._hear_utterance(f"{w3} 뭐야?", "simulation", env)
+        read_page(bb, env, cw, w3)
+        still = dict(bb.pending_utterance or {})
+        results.append(check(f"사람이 말하지 않으면 혼자 또 말하지 않음(한 말 {person._heard}), 주고받는 중으로 남음({bool(still)})",
+                             person._heard is None and still.get("word") == w3 and not hasattr(bb, "_take_turn")))
+        bb._end_exchange(None, neutral=True)
         picks[:] = []
-        read_page(bb, env, cw, w4)                           # 아무도 묻지 않았는데 읽음
-        results.append(check(f"들은 걸음엔 또 안 함({same_step}), 주고받는 중이 아니면 차례 없음(한 말 {person._heard})",
-                             same_step == [ll.JUST] and person._heard is None and not bb.pending_utterance))
 
         # 4. 사람 쪽: 아기가 찾아보는 게 보이면 기다려 줌
         def waits(looking):
