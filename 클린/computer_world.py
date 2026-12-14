@@ -542,6 +542,8 @@ MENTION_SAYINGS = [lambda x: f"{x} 봤어", lambda x: f"{x} 좋다", lambda x: f
 REPLY_SAYINGS = [lambda x: f"응, {x}", lambda x: f"{x}?", lambda x: f"그래, {x}"]
 # 이야기하던 그것을 아기가 찾아 보였을 때 받아 주는 말(③ — 아기가 하면 곧바로 말로 받기). 아기는 이 목록을 모른다.
 FOUND_SAYINGS = [lambda x: f"{x} 찾았네", lambda x: f"그래, {x}", lambda x: f"응, 그게 {x}"]
+# 아기가 보고 있는 것·새로 연 것·고른 것에 이름 붙여 주는 말(③ 같이 보기 — Tomasello & Farrar 1986). 아기는 이 목록을 모른다.
+LABEL_SAYINGS = [lambda x: _josa(x, ("이네", "네")), lambda x: "이건 " + _josa(x, ("이야", "야")), lambda x: f"{x} 있다"]
 FILE_SAYINGS = [lambda x: f"{x} 파일 열어줘", lambda x: f"{x} 파일 좀 보여줘"]
 RUN_SAYINGS = [lambda x: f"{x} 실행해줘", lambda x: f"{x} 켜줘"]
 WRITE_SAYINGS = [lambda x: f"{x} 적어 줘", lambda x: f"메모장에 {x} 써 줘", lambda x: f"{x} 메모해 줘"]
@@ -588,6 +590,10 @@ class SimPerson:
     # 이어서 기다림, 없으면 되묻기). 물음·왜에 대답이 오면 맞아/아니야로 끝내지 않고 그 뜻을 말해 주고 이어서 기다린다.
     # (바로 받기 — Goldstein 2003·Gratier 2015·Zhang 2024, 되묻기 — Dingemanse 2013) 사람 쪽 사정, 아기는 모른다.
     REPAIR = "뭐라고?"
+    # 같이 보기(③ 뒷부분, 보호자 1·2·6): 먼저 말을 꺼낼 때(그냥 말·물음) 아기가 보고 있는 것으로 할 비율, 할 일이 없을 때
+    # 아기가 새로 연 것·고른 것에 이름을 붙여 주는 비율 — 둘 다 정해 둔 값(연구는 '보는 것에 대해 말한다'까지, 비율은 없음)
+    FOLLOW_IN = 0.8
+    LABEL_RATE = 0.3
     ENDINGS = ("이야", "야", "요", "네", "지")    # 사람이 아기 말을 알아들을 때 떼어 보는 끝(사람 쪽 사정)
 
     def __init__(self, source, rng, talk_rate=0.2, wrong_rate=0.1, unknown_rate=0.1):
@@ -607,6 +613,8 @@ class SimPerson:
         self._seek_rng = random.Random(hash(_st))
         self._away_rng = random.Random(hash(_st) ^ 0x2F2F)   # 자리 비우기만 쓰는 주사위
         self._talk_rng = random.Random(hash(_st) ^ 0x5A5A)   # 아기 말을 받아 주는 말 고르기만 쓰는 주사위
+        self.saw_baby = None          # 세상이 걸음마다 넣어 줌: 아기가 방금 한 것 {"action", "effect", "selected"}(사람이 봄)
+        self._last_selected = None
         self.away = 0                 # 자리를 비운 동안 남은 걸음
         self.beliefs = None           # 사람이 아는 파일 자리 {이름(확장자 뺌): 폴더} — 사람이 본 대로(틀릴 수 있음)
         self.demoing = None           # 사람이 직접 해 보이는 중인 부탁(아기 손 대신 사람 손으로 화면을 움직임)
@@ -931,6 +939,42 @@ class SimPerson:
                     found = base
         return found
 
+    def _in_view(self, screen):
+        """아기가 지금 보고 있는 것 중 사람이 이름을 아는 것(한국어 표제어): 화면 제목, 골라 둔 것, 눈이 간 곳의 낱말 순.
+        사람 쪽 사정 — 아기는 모른다."""
+        native = set(self.source.titles())
+        out = []
+        sel = (self.saw_baby or {}).get("selected")
+        cands = [str(getattr(screen, "title", "") or ""), str(sel or "")]
+        try:
+            cands += [str(w) for w in screen.visible()]
+        except Exception:
+            pass
+        for w in cands:
+            for c in (w, w.rsplit(".", 1)[0], strip_josa(w, native)):
+                if c and c in native and c not in out:
+                    out.append(c)
+                    break
+        return out
+
+    def _label_target(self, screen):
+        """아기가 방금 새로 연 것(그 화면 이름)이나 새로 고른 것(아이콘)이 사람이 아는 이름이면 그 이름. 아니면 None."""
+        sb = self.saw_baby or {}
+        sel = sb.get("selected")
+        picked = sel is not None and sel != self._last_selected
+        self._last_selected = sel
+        native = set(self.source.titles())
+        if sb.get("effect") == "new" and getattr(screen, "kind", None) in ("page", "file", "folder"):
+            t = str(getattr(screen, "title", "") or "")
+            for c in (t, t.rsplit(".", 1)[0]):
+                if c in native:
+                    return c
+        if picked:
+            for c in (str(sel), str(sel).rsplit(".", 1)[0]):
+                if c in native:
+                    return c
+        return None
+
     def _reply_to(self, said, screen):
         """아기가 건 말을 받는다(③): 알아들을 낱말이 있으면 그 말로 받고 이어서 기다리고, 없으면 되묻는다."""
         w = self._topic_of(said, screen)
@@ -1130,6 +1174,11 @@ class SimPerson:
         roll = self.rng.random()                  # 이 걸음에 말을 꺼낼지(세상 주사위 — 예전과 같은 차례로 굴림)
         if said is not None and self.talk_rate > 0:
             return self._reply_to(said, screen)       # 아기가 먼저 말을 걸었다: 바로 받는다(③)
+        w = self._label_target(screen) if self.talk_rate > 0 else None
+        if w is not None and self._talk_rng.random() < self.LABEL_RATE:
+            # 아기가 새로 열거나 고른(가리킨) 것에 곧바로 이름을 붙여 준다 — 이어서 기다림(③ 보호자 2·6)
+            self.pending = {"intent": "mention", "word": w, "age": 0, "label": True}
+            return {"type": "utter", "text": self._talk_rng.choice(LABEL_SAYINGS)(w)}
         if roll >= self.talk_rate:
             return None
         titles = self.source.titles()
@@ -1156,8 +1205,14 @@ class SimPerson:
         sayings = {"request": REQUEST_SAYINGS, "question": QUESTION_SAYINGS, "mention": MENTION_SAYINGS,
                    "file_request": FILE_SAYINGS, "run_request": RUN_SAYINGS, "why": WHY_SAYINGS,
                    "write_request": WRITE_SAYINGS}[intent]
+        text = self.rng.choice(sayings)(word)
+        if intent in ("mention", "question") and self._talk_rng.random() < self.FOLLOW_IN:
+            seen = self._in_view(screen)
+            if seen:                          # 아기가 보고 있는 것에 대해 말한다(③ 같이 보기)
+                word = seen[0]
+                text = self._talk_rng.choice(LABEL_SAYINGS if intent == "mention" else QUESTION_SAYINGS)(word)
         self.pending = {"intent": intent, "word": word, "age": 0}
-        return {"type": "utter", "text": self.rng.choice(sayings)(word)}
+        return {"type": "utter", "text": text}
 
 
 class RealPerson:
@@ -1635,6 +1690,9 @@ class ComputerWorld:
                               "first_chunk": self.screen.cursor == 0}
         self.person_seen = (self.person.act(self.screen) if hasattr(self.person, "act") else [])
         self.world_seen = self._maybe_move()
+        if hasattr(self.person, "saw_baby"):
+            # 사람이 아기가 방금 한 것을 본다(③ — 아기가 하면 곧바로 말로 받기·같이 보기, 사람 쪽 사정)
+            self.person.saw_baby = {"action": action, "effect": effect, "selected": self.selected}
         self.last_event = self.person.maybe_talk(self.screen)
         self.friend_event = self.friend.step(self.screen) if getattr(self, "friend", None) is not None else None
         heard = self.last_event.get("word") if self.last_event else None

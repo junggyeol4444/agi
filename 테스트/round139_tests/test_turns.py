@@ -7,6 +7,8 @@
      이어서 기다림(채점으로 끝내지 않음). 틀린 대답에도 아니야 뒤에 뜻을 말해 줌.
   3. 이야기하던 그것을 아기가 찾아 보이면 곧바로 받아 주고(한 번) 다시 기다림 — 아기에게 다음 차례.
   4. 그냥 한 말에 아기가 딴 얘기로 받으면 그 얘기로 받음.
+  4b. 같이 보기(③ 뒷부분): 먼저 말을 꺼낼 때(그냥 말·물음) 아기가 보고 있는 것으로(FOLLOW_IN), 할 일이 없을 때 아기가 새로
+     연 것·새로 고른 것에 이름을 붙여 줌(LABEL_RATE) — 같은 걸 또 고른 건 아님, 비율 0이면 안 함.
 아기:
   5. _take_turn(알게 되면 한 번 더 말하기)이 없음.
   6. 내 차례 바로 뒤(2걸음 안)에 그 사람이 하던 이야기를 이어 말하면 내 차례는 통한 것으로 배움(받아 줌). 끝날 때 다시
@@ -94,6 +96,43 @@ def part_person():
     m1 = p.maybe_talk(HOME) or {}
     out.append(check(f"그냥 한 말에 딴 얘기: '{m1.get('text')}' → 이어서 {(p.pending or {}).get('word')}",
                      m1.get("text") in reply_texts("바다") and (p.pending or {}).get("word") == "바다"))
+    return out
+
+
+def part_follow():
+    out = []
+    page = cw.Screen("page", "사과", ["사과", "사과나무의", "열매."], set(), source="dict", text="사과나무의 열매.")
+    talked = []
+    for i in range(40):
+        p = cw.SimPerson(cw.SimSource(ENTRIES), random.Random(i), talk_rate=1.0, wrong_rate=0.0, unknown_rate=0.0)
+        p.FOLLOW_IN, p.LABEL_RATE = 1.0, 0.0
+        ev = p.maybe_talk(page)
+        if ev and (p.pending or {}).get("intent") in ("mention", "question"):
+            talked.append(((p.pending or {}).get("word"), ev.get("text")))
+    labels = {f("사과") for f in cw.LABEL_SAYINGS} | {f("사과") for f in cw.QUESTION_SAYINGS}
+    out.append(check(f"먼저 말 꺼낼 때 보고 있는 것으로: {len(talked)}번 모두 '사과'({talked[:3]})",
+                     talked and all(w == "사과" and t in labels for w, t in talked)))
+    quiet = 1e-9                                       # 먼저 말을 꺼내는 일은 거의 없게(이름 붙이기만 보려고)
+    p = cw.SimPerson(cw.SimSource(ENTRIES), random.Random(2), talk_rate=quiet, wrong_rate=0.0, unknown_rate=0.0)
+    p.LABEL_RATE = 1.0
+    p.saw_baby = {"action": "follow", "effect": "new", "selected": None}
+    pg = cw.Screen("page", "배", ["배", "배나무의", "열매."], set(), source="dict", text="배나무의 열매.")
+    l1 = p.maybe_talk(pg) or {}
+    pend1 = dict(p.pending or {})
+    p.pending = None
+    home = cw.Screen("home", "바탕화면", ["내파일", "사과.txt"], {"내파일", "사과.txt"})
+    p.saw_baby = {"action": "follow", "effect": "same", "selected": "사과.txt"}
+    l2 = p.maybe_talk(home) or {}
+    p.pending = None
+    l3 = p.maybe_talk(home)                             # 같은 걸 그대로 골라 둔 채: 새로 고른 게 아님
+    q = cw.SimPerson(cw.SimSource(ENTRIES), random.Random(2), talk_rate=quiet, wrong_rate=0.0, unknown_rate=0.0)
+    q.LABEL_RATE = 0.0
+    q.saw_baby = {"action": "follow", "effect": "new", "selected": None}
+    l4 = q.maybe_talk(pg)
+    out.append(check(f"이름 붙여 주기: 새로 연 '배' → '{l1.get('text')}'(이어서 기다림 {pend1.get('word')}), 새로 고른 '사과.txt' → "
+                     f"'{l2.get('text')}', 그대로 골라 둔 채 → {l3}, 비율 0 → {l4}",
+                     l1.get("text") in {f("배") for f in cw.LABEL_SAYINGS} and pend1.get("word") == "배"
+                     and l2.get("text") in {f("사과") for f in cw.LABEL_SAYINGS} and l3 is None and l4 is None))
     return out
 
 
@@ -188,17 +227,20 @@ def part_live():
     names = env.source.all_titles() if hasattr(env.source, "all_titles") else env.source.titles()
     said_back = {fn(w) for fn in cw.REPLY_SAYINGS + cw.FOUND_SAYINGS for w in names}
     replies = [t for t in texts if t in said_back]
+    label_set = {fn(w) for fn in cw.LABEL_SAYINGS for w in names}
+    labels = [t for t in texts if t in label_set]
     repairs = [t for t in texts if t == "뭐라고?"]
     expands = [e for e in seen if e.get("type") == "tone" and e.get("expand")]
     taken = b._growth()["counts"].get("taken_up", 0)
-    out.append(check(f"1500걸음: 사람이 아기 말·한 것을 받아 준 말 {len(replies)}번(예: {replies[:3]}), 되묻기 {len(repairs)}번, "
-                     f"맞아/아니야 뒤 뜻 말해 줌 {len(expands)}번, 아기가 받아 준 차례로 배운 것 {taken}번",
-                     replies and taken > 0))
+    out.append(check(f"1500걸음: 사람이 아기 말·한 것을 받아 준 말 {len(replies)}번(예: {replies[:3]}), 이름 붙여 준 말 "
+                     f"{len(labels)}번(예: {labels[:3]}), 되묻기 {len(repairs)}번, 맞아/아니야 뒤 뜻 말해 줌 {len(expands)}번, "
+                     f"아기가 받아 준 차례로 배운 것 {taken}번",
+                     replies and labels and taken > 0))
     return out
 
 
 def main():
-    results = part_person() + part_baby() + part_live()
+    results = part_person() + part_follow() + part_baby() + part_live()
     print(f"{sum(results)}/{len(results)} 통과")
     return 0 if all(results) else 1
 
