@@ -132,6 +132,15 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok":True,"growth":baby.get_baby().growth_view()})
         elif self.path=="/screen_status":
             self._json({"ok":True,"screen":baby.get_baby().screen_status()})
+        elif self.path=="/outside_places":
+            # 혼자 가도 되는 곳(사이트 주소나 프로그램 이름)을 하나 넣거나 뺀다 — 처음엔 없음(⑦, 2026-12-14)
+            b=baby.get_baby()
+            place=(data.get("place") or "").strip()
+            if place:
+                v=b.set_outside_place(place, add=not data.get("remove"))
+            else:
+                v=b.outside_view()
+            self._json({"ok":True,"outside":v})
         elif self.path=="/screen_permission":
             self._json({"ok":True,**baby.get_baby().answer_screen_permission(bool(data.get("yes")))})
         elif self.path=="/answer":

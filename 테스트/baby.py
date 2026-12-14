@@ -47,8 +47,13 @@ def set_setting(key, value):
         return False
     SETTINGS[key] = bool(value)
     b = _current.get('baby')
+    if key in ('internet', 'screen'):
+        global _OUT_SWITCH_AT, _OUT_SWITCH_N
+        # 스위치를 누른 것도 사용자가 사이트에서 한 일 — 그때부터 10분은 같이 있는 것(다시 짜기 ⑦, 2026-12-14).
+        # 누를 때마다 밖 세상은 새로 만든다(화면 '멈춤'은 화면 설정을 다시 켜야 풀림 — screen_world의 멈춤 그대로). 집은 그대로.
+        _OUT_SWITCH_AT = time.time() if value else None
+        _OUT_SWITCH_N += 1
     if b is not None and key in ('internet', 'screen'):
-        b._env = None              # 다음 걸음에 새 세상으로 다시 만든다
         b.last_signal = None
     if b is not None:
         # 켜면 다음에 새 특징을 받아오도록 캐시를 비운다
@@ -57,6 +62,10 @@ def set_setting(key, value):
         elif key == 'real_sound':
             b.world.audio_cache.clear()
     return True
+
+# 밖(다시 짜기 ⑦, 2026-12-14 사용자가 정함): 밖 스위치를 켠 때(사이트에서 누른 것도 사용자가 곁에 있다는 뜻)
+_OUT_SWITCH_AT = None
+_OUT_SWITCH_N = 0          # 밖 스위치를 누른 횟수(누를 때마다 밖 세상을 새로)
 
 MEMORY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "baby_memory.json")
 def long_memory_path():
@@ -510,6 +519,7 @@ class Baby:
         self.pending_utterance={}   # 방금 들은 말에 대해 해 본 것(반응 기다림)
         self._lang=None
         self._env=None
+        self._home_env=None     # 밖에 나가 있는 동안 남겨 둔 집(⑦)
         self.mem_len=mem_len
         self.memory=defaultdict(lambda:defaultdict(int))   # 0단계: 패턴
         self.hist=[]
@@ -1263,70 +1273,171 @@ class Baby:
                 "context_groups": len(stats.groups), "file": store.path}
 
     # ───────────── 컴퓨터 세상 (몸 없는 컴퓨터로 사는 것) ─────────────
-    def _active_world(self):
-        """지금 사는 세상(ComputerWorld — 집(시뮬)·진짜 인터넷·진짜 화면)."""
-        want = "screen" if SETTINGS.get('screen') else ("internet" if SETTINGS.get('internet') else "simulation")
+    # ── 밖(다시 짜기 ⑦, 2026-12-14 사용자가 정함) ──
+    #  1) 사용자와 같이 나간다: 밖 스위치(인터넷·화면)는 사용자가 켠다. 사이트에서 사용자가 무언가 한 지(말하기·👍👎·
+    #     대답하기·스위치·혼자 가도 되는 곳 고치기) PARENT_USER_FRESH초(10분) 안이면 같이 있는 것.
+    #  2) 혼자 가도 되는 곳(outside_places, 사용자가 사이트에서 하나씩 넣음, 처음엔 없음): 사용자가 없을 때는 그곳에서만
+    #     머문다. 그곳이 아니면 집으로.
+    #  3) 막히면 집으로: 지금 코드가 막혔다고 보는 것(캡차, 멈춤)만. 캡차는 사용자가 사이트에서 무언가 하면 다시 나가고,
+    #     멈춤은 화면 설정(스위치)을 다시 켜야 풀린다.
+    #  4) 집 상태 그대로: 나가 있는 동안 집 세상은 _home_env로 남겨 두고, 저장에도 "home"으로 남긴다.
+    #  5) 사람이 쓰는 중이면 묻고 10분 대답 없으면 쓰는 규칙(screen_world.may_control)은 그대로.
+    def _out_with_user(self):
+        seen = [t for t in (getattr(self, "_user_seen_at", None), _OUT_SWITCH_AT) if t is not None]
+        last = max(seen) if seen else None
+        fresh = float(_config_value("PARENT_USER_FRESH", 600))
+        return last, (last is not None and time.time() - last < fresh)
+
+    def _outside_places(self):
+        st = getattr(self, "outside_state", None)
+        return list((st or {}).get("places") or []) if isinstance(st, dict) else []
+
+    def _at_allowed_place(self, env):
+        """혼자 가도 되는 곳에 있나: 넣어 둔 이름이 지금 주소·창 제목·화면 출처 안에 있으면(대소문자 안 가림)."""
+        places = [p.lower() for p in self._outside_places() if p]
+        if not places:
+            return False
+        here = []
+        try:
+            here.append(env.page_url() if hasattr(env, "page_url") else None)
+        except Exception:
+            pass
+        scr = getattr(env, "screen", None)
+        for k in ("title", "source", "url"):
+            here.append(getattr(scr, k, None))
+        here = [str(h).lower() for h in here if h]
+        return any(p in h for p in places for h in here)
+
+    def _where_to_be(self):
+        """어디에 있어야 하나 → (세상 종류, 집으로 온 까닭)."""
+        out = "screen" if SETTINGS.get('screen') else ("internet" if SETTINGS.get('internet') else None)
+        if out is None:
+            return "simulation", None
+        stop = getattr(self, "_out_stop", None)
+        if stop and stop[1] == _OUT_SWITCH_N:
+            return "simulation", "멈춤 — 화면 설정을 다시 켜야 나가요: " + str(stop[0])
+        last, with_user = self._out_with_user()
+        stuck = getattr(self, "_out_stuck_at", None)
+        if stuck is not None and (last is None or last <= stuck):
+            return "simulation", "막혀서 돌아옴 — 사이트에서 무언가 하시면 다시 같이 나가요"
         env = getattr(self, "_env", None)
-        if env is None or getattr(env.source, "kind", None) != want:
-            import computer_world as cw
-            files = None
-            old_watch = getattr(env, "watcher", None) if env is not None else None
-            if old_watch is not None and hasattr(old_watch.events, "stop"):
-                old_watch.events.stop()      # 세상을 바꾸면 예전 '사람 보기'는 끈다
-            if want == "screen":
-                return self._make_screen_world(want)
-            if want == "internet" and _config_value("WEB_BY_SCREEN", True):
-                try:
-                    env = self._make_screen_world(want)     # 인터넷도 사람처럼 화면으로
-                except ImportError:
-                    env = None
-                if env is not None:
-                    return env
-            if want == "internet":
-                src = None
-                try:
-                    import config
-                    everywhere = getattr(config, "WEB_EVERYWHERE", True)
-                except Exception:
-                    everywhere = True
-                if everywhere:
-                    try:
-                        import web_source as ws   # 위키백과만이 아니라 어느 사이트든
-                        src = ws.WebSource(ws.default_start_urls(), search=ws.default_search())
-                    except ImportError:
-                        src = None
-                if src is None:
-                    src = cw.RealSource(seed_titles=self._computer_seed_words)
-                person = cw.RealPerson()
-                try:
-                    import config
-                    if getattr(config, "ALLOWED_FOLDERS", None):
-                        files = cw.RealFiles(config.ALLOWED_FOLDERS, getattr(config, "ALLOWED_PROGRAMS", ()))
-                except Exception as e:
-                    print("허락한 폴더를 못 엶:", e)
-            else:
-                src = cw.SimSource(_sim_entries(), foreign=_foreign_entries())   # 사전엔 다른 나라 말·번역도(컴퓨터 강점)
-                # 부모 자리: 실제로 쓸 땐 사용자·올라마(parent.py), 개발·시험엔 코드로 만든 가짜 부모(None → SimPerson)
-                person = self._parent_seat(src) if PARENT_SEAT else None
-                # 집 PC의 내 문서는 사전 낱말 일부만(사람 PC처럼) — 사전은 전부, 집 PC의 '사전' 프로그램으로(인터넷 아님 —
-                # 인터넷은 밖, 2026-12-09)
-                files = cw.SimFiles(cw.home_documents(_sim_entries()))
-            env = cw.ComputerWorld(src, person=person, seed=self.lived, files=files)
-            if want == "internet":
-                # 진짜 PC 프로그램은 사람이 그걸 부탁했을 때만 실행한다
-                def guard(path, me=self):
-                    g = getattr(me, "current_goal", None) or {}
-                    return g.get("from") == "human" and bool(g.get("word")) and g["word"] in path
-                env.run_guard = guard
+        here = getattr(env.source, "kind", None) if env is not None else None
+        if here == out:
+            if getattr(env, "stopped", None):
+                self._out_stop = (env.stopped, _OUT_SWITCH_N)
+                return "simulation", "멈춤 — 화면 설정을 다시 켜야 나가요: " + str(env.stopped)
+            if getattr(env, "blocked", None) == "captcha":
+                self._out_stuck_at = time.time()
+                return "simulation", "로봇 확인(캡차) 화면에서 막혀서 돌아옴"
+        if with_user:
+            return out, None
+        if here == out and self._at_allowed_place(env):
+            return out, None
+        if here == out:
+            return "simulation", "사이트에서 10분 넘게 아무것도 안 하셨고, 혼자 가도 되는 곳이 아니라서 돌아옴"
+        return "simulation", None
+
+    def _leave_outside(self, env):
+        old_watch = getattr(env, "watcher", None) if env is not None else None
+        if old_watch is not None and hasattr(getattr(old_watch, "events", None), "stop"):
+            old_watch.events.stop()          # 세상을 바꾸면 예전 '사람 보기'는 끈다
+
+    def _active_world(self):
+        """지금 사는 세상(ComputerWorld — 집(시뮬)·진짜 인터넷·진짜 화면). 밖에는 사용자와 같이 나가고, 사용자가 없으면
+        혼자 가도 되는 곳에서만 머물고, 막히면 집으로 돌아온다(⑦). 나가 있는 동안 집은 그대로 남는다."""
+        env = getattr(self, "_env", None)
+        if (env is not None and getattr(env.source, "kind", None) != "simulation"
+                and getattr(self, "_out_gen", None) != _OUT_SWITCH_N):
+            self._leave_outside(env)         # 스위치를 다시 눌렀다 — 밖 세상은 새로(집은 그대로)
+            self._env, self._home_env = getattr(self, "_home_env", None), None
+        want, why = self._where_to_be()
+        env = getattr(self, "_env", None)
+        here = getattr(env.source, "kind", None) if env is not None else None
+        if env is not None and here == want:
+            return env
+        if env is not None and here != "simulation":
+            self._leave_outside(env)
+        if want == "simulation":
+            home = getattr(self, "_home_env", None)
+            self._home_env = None
+            if env is not None and here != "simulation":
+                self.out_why = why
+                self._clog("🏠 집으로 돌아옴 — " + (why or "밖 스위치가 꺼짐"))
+            if home is not None:
+                self._env = home
+                return home
+            return self._build_world(want)
+        if here == "simulation":
+            self._home_env = env             # 집은 그대로 남겨 둔다
+        elif here is None and getattr(self, "_home_env", None) is None:
             st = getattr(self, "computer_env_state", None) or {}
-            if st.get("kind") == want:
-                env.restore(st.get("state"))
-            goal = (getattr(self, "current_goal", None) or {}).get("word")
-            if goal and hasattr(env.person, "waiting_for"):
-                env.person.waiting_for = goal
-            self._env = env
-            if getattr(self, "_lang", None) is not None:
-                self._lang[0].add_prior(getattr(src, "vocab", ()))
+            if st.get("home") is not None or st.get("kind") == "simulation":
+                self._home_env = self._build_world("simulation")
+        self.out_why = None
+        self._out_gen = _OUT_SWITCH_N
+        self._clog("🚪 밖으로 나감 — " + ("화면" if want == "screen" else "인터넷"))
+        return self._build_world(want)
+
+    def _build_world(self, want):
+        """세상 하나를 새로 만든다(집이면 저장된 집 상태로)."""
+        import computer_world as cw
+        files = None
+        if want == "screen":
+            return self._make_screen_world(want)
+        if want == "internet" and _config_value("WEB_BY_SCREEN", True):
+            try:
+                env = self._make_screen_world(want)     # 인터넷도 사람처럼 화면으로
+            except ImportError:
+                env = None
+            if env is not None:
+                return env
+        if want == "internet":
+            src = None
+            try:
+                import config
+                everywhere = getattr(config, "WEB_EVERYWHERE", True)
+            except Exception:
+                everywhere = True
+            if everywhere:
+                try:
+                    import web_source as ws   # 위키백과만이 아니라 어느 사이트든
+                    src = ws.WebSource(ws.default_start_urls(), search=ws.default_search())
+                except ImportError:
+                    src = None
+            if src is None:
+                src = cw.RealSource(seed_titles=self._computer_seed_words)
+            person = cw.RealPerson()
+            try:
+                import config
+                if getattr(config, "ALLOWED_FOLDERS", None):
+                    files = cw.RealFiles(config.ALLOWED_FOLDERS, getattr(config, "ALLOWED_PROGRAMS", ()))
+            except Exception as e:
+                print("허락한 폴더를 못 엶:", e)
+        else:
+            src = cw.SimSource(_sim_entries(), foreign=_foreign_entries())   # 사전엔 다른 나라 말·번역도(컴퓨터 강점)
+            # 부모 자리: 실제로 쓸 땐 사용자·올라마(parent.py), 개발·시험엔 코드로 만든 가짜 부모(None → SimPerson)
+            person = self._parent_seat(src) if PARENT_SEAT else None
+            # 집 PC의 내 문서는 사전 낱말 일부만(사람 PC처럼) — 사전은 전부, 집 PC의 '사전' 프로그램으로(인터넷 아님 —
+            # 인터넷은 밖, 2026-12-09)
+            files = cw.SimFiles(cw.home_documents(_sim_entries()))
+        env = cw.ComputerWorld(src, person=person, seed=self.lived, files=files)
+        if want == "internet":
+            # 진짜 PC 프로그램은 사람이 그걸 부탁했을 때만 실행한다
+            def guard(path, me=self):
+                g = getattr(me, "current_goal", None) or {}
+                return g.get("from") == "human" and bool(g.get("word")) and g["word"] in path
+            env.run_guard = guard
+        st = getattr(self, "computer_env_state", None) or {}
+        if st.get("kind") == want:
+            env.restore(st.get("state"))
+        elif want == "simulation" and st.get("home") is not None:
+            env.restore(st.get("home"))  # 밖에 있을 때 저장했으면 집은 "home"에 있다
+        goal = (getattr(self, "current_goal", None) or {}).get("word")
+        if goal and hasattr(env.person, "waiting_for"):
+            env.person.waiting_for = goal
+        self._env = env
+        if getattr(self, "_lang", None) is not None:
+            self._lang[0].add_prior(getattr(src, "vocab", ()))
         return env
 
     def _parent_seat(self, src):
@@ -1346,9 +1457,32 @@ class Baby:
     def note_user_here(self):
         """사용자가 사이트에서 말하기·👍👎·대답하기를 했다(곁에 있음) — 그동안 부모 자리는 사용자."""
         self._user_seen_at = time.time()
-        seat = getattr(getattr(self, "_env", None), "person", None)
-        if hasattr(seat, "note_user"):
-            seat.note_user(self._user_seen_at)
+        for env in (getattr(self, "_env", None), getattr(self, "_home_env", None)):
+            seat = getattr(env, "person", None)
+            if hasattr(seat, "note_user"):
+                seat.note_user(self._user_seen_at)
+
+    def outside_view(self):
+        """사이트용: 아기가 지금 집인지 밖인지, 혼자 가도 되는 곳, 집으로 온 까닭."""
+        env = getattr(self, "_env", None)
+        kind = getattr(env.source, "kind", None) if env is not None else None
+        return {"where": "집" if kind in (None, "simulation") else ("화면" if kind == "screen" else "인터넷"),
+                "places": self._outside_places(), "why": getattr(self, "out_why", None)}
+
+    def set_outside_place(self, place, add=True):
+        """사용자가 사이트에서 혼자 가도 되는 곳(사이트 주소나 프로그램 이름)을 하나 넣거나 뺀다."""
+        place = str(place or "").strip()
+        with self.lock:
+            self.note_user_here()
+            places = self._outside_places()
+            if place and add and place not in places:
+                places.append(place)
+            elif place and not add and place in places:
+                places.remove(place)
+            self.outside_state = dict(self.outside_state if isinstance(getattr(self, "outside_state", None), dict) else {},
+                                      places=places)
+            self.save()
+        return self.outside_view()
 
     def _seat_think(self):
         """걸음 사이: 부모 자리의 올라마가 생각한다(아기 잠금 밖 — 생각하는 동안에도 사이트·채팅이 안 멈추게).
@@ -2614,6 +2748,7 @@ class Baby:
                 "questions": self.questions_for_person(),
                 "said": list(getattr(self, "said_log", None) or [])[-10:],     # 아기가 나에게 스스로 한 말
                 "parent": seat.view() if hasattr(seat, "view") else None,     # 부모 자리(사용자·올라마)
+                "outside": self.outside_view(),     # 집인지 밖인지·혼자 가도 되는 곳(⑦)
             }
 
     def _heard_view(self, k=10):
@@ -3588,6 +3723,7 @@ class Baby:
 
     def answer_screen_permission(self, yes):
         """사람이 '컴퓨터 써도 돼?'에 대답했다."""
+        self.note_user_here()        # 대답한 것도 사이트에서 한 일 — 같이 있음(⑦)
         env = getattr(self, "_env", None)
         if env is None or getattr(env.source, "kind", None) != "screen":
             return {"applied": False, "why": "진짜 화면을 쓰는 중이 아님"}
@@ -4580,7 +4716,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "concept_state", "hypothesis_state", "imitation_state", "hand_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "social_state", "map_state", "milestone_state", "plan_state", "chunk_state", "know_state", "run_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "concept_state", "hypothesis_state", "imitation_state", "hand_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "social_state", "map_state", "milestone_state", "plan_state", "chunk_state", "know_state", "run_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "outside_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
@@ -4609,6 +4745,9 @@ class Baby:
         env = getattr(self, "_env", None)
         if env is not None:
             self.computer_env_state = {"kind": getattr(env.source, "kind", None), "state": env.snapshot()}
+            home = getattr(self, "_home_env", None)
+            if home is not None:
+                self.computer_env_state["home"] = home.snapshot()     # 나가 있어도 집은 그대로(⑦)
         if getattr(self, "_concept_mem", None) is not None:
             self.concept_state = self._concept_mem.snapshot()
             self.concept_state["pages_since"] = getattr(self, "_concept_pages", 0)
@@ -4965,6 +5104,7 @@ class Baby:
         for _nm in ("sensory_word_experiences","talk_topics","first_words","teaching_events","unlabeled_observations","labeled_observations","observed_event_ids","goal_history","computer_log"):
             if not isinstance(getattr(self,_nm,None), list): setattr(self,_nm,[])
         self._env = None    # 컴퓨터 세상은 저장된 상태(computer_env_state)로 다음 걸음에 다시 만든다
+        self._home_env = None   # 나가 있을 때 저장했으면 집은 computer_env_state["home"]에서 다시 만든다(⑦)
         self._lang = None   # 말 배운 것은 language_state에서 다시 만든다
         self._concept_mem = None
         self._hypo_book = None
