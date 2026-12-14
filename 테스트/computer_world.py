@@ -630,6 +630,7 @@ class SimPerson:
         self.saw_baby = None          # 세상이 걸음마다 넣어 줌: 아기가 방금 한 것 {"action", "effect", "selected"}(사람이 봄)
         self._last_selected = None
         self.ask_level = 1            # 시키는 단계(1 가리키며·2 한 단계·3 두 단계) — 사람이 아기를 보고 맞춤
+        self.seen_written = set()     # 아기가 메모장에 제대로 쳐 넣은 낱말(사람이 봄) — '적어 줘'는 이걸 본 뒤에(⑤)
         self.level_wins = 0
         self.level_fails = 0
         self.level_log = []           # [단계, 해냄, 귀띔 수, 해 보임] — 재는 데만 씀(아기는 못 봄)
@@ -966,6 +967,17 @@ class SimPerson:
                     found = base
         return found
 
+    def _watch_writing(self, screen):
+        """아기가 방금 메모장에 친 글을 본다(⑤): 사전에 있는 낱말이 그대로 쳐졌으면 '낱말을 쓸 줄 안다'로 기억."""
+        sb = self.saw_baby or {}
+        if sb.get("action") != "type" or getattr(screen, "kind", None) != "file":
+            return
+        native = set(self.source.titles())
+        for t in (getattr(screen, "typed", None) or [])[-1:]:
+            for w in split_words(t):
+                if w in native:
+                    self.seen_written.add(w)
+
     def _in_view(self, screen):
         """아기가 지금 보고 있는 것 중 사람이 이름을 아는 것(한국어 표제어): 화면 제목, 골라 둔 것, 눈이 간 곳의 낱말 순.
         사람 쪽 사정 — 아기는 모른다."""
@@ -1142,6 +1154,7 @@ class SimPerson:
 
     def maybe_talk(self, screen):
         said, self._heard = self._heard, None
+        self._watch_writing(screen)
         if self.away > 0:                         # 자리에 없다: 듣지도 보지도 못함
             self.away -= 1
             if self.away == 0:
@@ -1329,7 +1342,7 @@ class SimPerson:
             intents.append("why")       # 까닭이 있는 말이면 '왜'도 묻는다
         intent = self.rng.choice(intents)
         if intent == "write_request":
-            pass                            # 아무 말이나 적어 달라고 함(사전 낱말)
+            pass                            # (낱말은 아래에서 — 아기가 친 걸 본 뒤에만, 보이는 것·친 것에서)
         elif intent == "file_request":
             word = self.rng.choice(sorted(self.files.files)).split("/")[-1].rsplit(".", 1)[0]
         elif intent == "run_request":
@@ -1341,6 +1354,16 @@ class SimPerson:
                    "file_request": FILE_SAYINGS, "run_request": RUN_SAYINGS, "why": WHY_SAYINGS,
                    "write_request": WRITE_SAYINGS}[intent]
         text = self.rng.choice(sayings)(word)
+        if intent == "write_request":
+            # 적어 달라는 말(⑤): 아기가 메모장에 낱말을 제대로 친 걸 본 뒤에만 — 그 전엔 끄적이는 때라 시키지 않는다
+            # (CDC: 18개월 끄적이기, 3살 보여 주면 따라 그리기, 5살 이름 글자 몇 개). 낱말은 지금 보이는 것(보고 따라
+            # 쓰기)이나 아기가 전에 친 것에서. 그 전엔 보이는 것으로 시키는 말(④)로 바꾼다.
+            pick = sorted(set(self._in_view(screen)) | self.seen_written)
+            if self.seen_written and pick:
+                word = self._talk_rng.choice(pick)
+                text = self._talk_rng.choice(WRITE_SAYINGS)(word)
+            else:
+                intent = "request"
         if intent in ("request", "file_request", "run_request"):
             # 시키는 말(④): 사전에서 아무 낱말이나 뽑아 시키지 않고, 아기가 지금 보고 있는 것으로 자란 만큼 시킨다
             made = self._visible_request(screen)
@@ -1870,6 +1893,7 @@ class ComputerWorld:
                 "person_help": dict(getattr(self.person, "help", None) or {}),
                 "person_level": ([self.person.ask_level, self.person.level_wins, self.person.level_fails]
                                  if hasattr(self.person, "ask_level") else None),
+                "person_written": (sorted(self.person.seen_written)[:500] if hasattr(self.person, "seen_written") else None),
                 # 자리 비움·사람이 아는 파일 자리·옮겨진 파일(다시 켜도 그대로 — 틀린 믿음이 이어지게)
                 "person_away": int(getattr(self.person, "away", 0) or 0),
                 "person_beliefs": (dict(self.person.beliefs) if isinstance(getattr(self.person, "beliefs", None), dict)
@@ -1905,6 +1929,8 @@ class ComputerWorld:
                 self.person.pending = d.get("person_pending")
             if hasattr(self.person, "help") and isinstance(d.get("person_help"), dict):
                 self.person.help = dict(d["person_help"])
+            if hasattr(self.person, "seen_written") and isinstance(d.get("person_written"), list):
+                self.person.seen_written = set(str(x) for x in d["person_written"])
             lv = d.get("person_level")
             if hasattr(self.person, "ask_level") and isinstance(lv, (list, tuple)) and len(lv) == 3:
                 self.person.ask_level, self.person.level_wins, self.person.level_fails = (int(x) for x in lv)

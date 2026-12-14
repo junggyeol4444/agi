@@ -8,6 +8,8 @@
   4. '아니야'로 끝내지 않는다: 시킨 걸 하는 대신 말하면 그 말을 받아 주고 부탁은 그대로 기다림, 오래 못 하면 해 보임,
      물음에 대답이 안 오면 알려 줌, 해내면 고마워 뒤에 이어서 기다림.
   5. 폴더를 열어 달라는 부탁: 폴더가 열리면 해낸 것, 길(내파일 → 폴더)을 안다.
+  5b. '적어 줘'(⑤ 가짜 부모 쪽): 아기가 메모장에 낱말을 제대로 친 걸 본 뒤에만 시킴(끄적인 건 아님). 낱말은 지금 보이는
+     것이나 아기가 친 것에서. 다시 켜도 기억.
 아기:
   6. 가리키며 말하면 눈길이 가리킨 것으로 간다('이거 열어 봐' + 사과.txt → 마음에 둔 것 '사과').
   7. 함께 살려 보기(가짜 부모, 인터넷 없이): 새로 시킨 건 모두 그때 보이던 것, 부탁에 '아니야'가 없음, 단계가 움직임.
@@ -139,6 +141,48 @@ def part_no_wrong():
     return out
 
 
+def part_write():
+    out = []
+    home = world()._home()
+    asked_before = 0
+    for i in range(80):
+        q = world(seed=300 + i).person
+        q.talk_rate = 1.0
+        q.maybe_talk(home)
+        if (q.pending or {}).get("intent") == "write_request":
+            asked_before += 1
+    # 아기가 메모장에 친 걸 사람이 봄: 끄적인 건 낱말 아님, '사과'는 낱말
+    q = world().person
+    note = cw.Screen("file", cw.NEW_NOTE, [cw.NEW_NOTE], (), source="note:", text="")
+    note.typed = ["ㅂㅈㄷ"]
+    q.saw_baby = {"action": "type", "effect": "new", "selected": None}
+    q.maybe_talk(note)
+    scribble = set(q.seen_written)
+    note.typed = ["ㅂㅈㄷ", "사과"]
+    q.maybe_talk(note)
+    learned = set(q.seen_written)
+    asked_after, words = 0, set()
+    for i in range(80):
+        e_ = world(seed=300 + i)
+        q2 = e_.person
+        q2.talk_rate = 1.0
+        q2.seen_written = {"사과"}
+        q2.maybe_talk(home)
+        pd = q2.pending or {}
+        if pd.get("intent") == "write_request":
+            asked_after += 1
+            words.add(pd.get("word"))
+    env2 = world()
+    env2.person.seen_written = {"사과", "배"}
+    env3 = world()
+    env3.restore(env2.snapshot())
+    out.append(check(f"'적어 줘': 친 걸 보기 전 {asked_before}번, 끄적임만 봄 → {sorted(scribble)}, '사과'를 봄 → {sorted(learned)}, "
+                     f"본 뒤 {asked_after}번(낱말 {sorted(words)}), 다시 켜도 {sorted(env3.person.seen_written)}",
+                     asked_before == 0 and not scribble and learned == {"사과"} and asked_after > 0
+                     and words <= {"사과"} and env3.person.seen_written == {"사과", "배"}))
+    return out
+
+
 def part_baby():
     import baby
     out = []
@@ -185,7 +229,7 @@ def part_live():
 
 
 def main():
-    results = part_levels() + part_no_wrong() + part_baby() + part_live()
+    results = part_levels() + part_no_wrong() + part_write() + part_baby() + part_live()
     print(f"{sum(results)}/{len(results)} 통과")
     return 0 if all(results) else 1
 

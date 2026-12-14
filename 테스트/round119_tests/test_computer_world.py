@@ -66,7 +66,12 @@ with tempfile.TemporaryDirectory() as td:
     assert b.curiosity or b.explored, "curiosity never started on its own"
     assert len(b.read_pages) >= 3, "did not read pages on its own"
     assert all(p.get("source", "").startswith(("sim:", "file:", "run:")) for p in b.read_pages.values())
-    assert any(p["source"].startswith("file:") for p in b.read_pages.values()), "never opened a file on its own"
+    # 스스로 파일을 열어 읽기까지: 2026-12-14 다시 짜기 ④·⑤로 사람(가짜 부모)이 보이는 것으로 시키고 '적어 줘'를 늦추면서
+    # 이 씨앗의 400걸음 안엔 안 생기기도 함(50걸음씩 살리면 250걸음에 생김 — 걸음 길이 갈래에 따라 흔들림). 그래서 400걸음에
+    # 아직이면 1500걸음까지 더 살려 보고 그 안에 생기는지 본다(사용자 12-14 "round119 시험도 같이 손봄").
+    while not any(p["source"].startswith("file:") for p in b.read_pages.values()) and b.lived < 1500:
+        b.live(50)
+    assert any(p["source"].startswith("file:") for p in b.read_pages.values()), "never opened a file on its own (1500걸음 안)"
     homes = sum(1 for e in eps if e.get("action") == "home")
     print("went home", homes, "files read", sum(1 for p in b.read_pages.values() if p["source"].startswith("file:")), flush=True)
     assert outcomes["failed"] and (outcomes["pending"] or outcomes["completed"])
