@@ -544,6 +544,15 @@ REPLY_SAYINGS = [lambda x: f"응, {x}", lambda x: f"{x}?", lambda x: f"그래, {
 FOUND_SAYINGS = [lambda x: f"{x} 찾았네", lambda x: f"그래, {x}", lambda x: f"응, 그게 {x}"]
 # 아기가 보고 있는 것·새로 연 것·고른 것에 이름 붙여 주는 말(③ 같이 보기 — Tomasello & Farrar 1986). 아기는 이 목록을 모른다.
 LABEL_SAYINGS = [lambda x: _josa(x, ("이네", "네")), lambda x: "이건 " + _josa(x, ("이야", "야")), lambda x: f"{x} 있다"]
+# 시키는 말(다시 짜기 ④, 재설계안 3-1 보호자 8): 아기가 지금 보고 있는 것만. 가리키며 말하기(손짓+말) → 손짓 없이 한 단계 →
+# 두 단계. 아기는 이 목록을 모른다. how: open(폴더·파일 아이콘) · start(프로그램 아이콘) · press(사전 창의 낱말)
+POINT_SAYINGS = {"open": [lambda x: "이거 열어 봐", lambda x: f"{x} 열어 봐"],
+                 "start": [lambda x: "이거 켜 봐", lambda x: f"{x} 켜 봐"],
+                 "press": [lambda x: "이거 눌러 봐", lambda x: f"{x} 눌러 봐"]}
+ASK_SAYINGS = {"open": [lambda x: f"{x} 열어 봐", lambda x: f"{x} 열어 줄래?"],
+               "start": [lambda x: f"{x} 켜 봐", lambda x: f"{x} 켜 줄래?"],
+               "press": [lambda x: f"{x} 눌러 봐", lambda x: f"{x} 눌러 줄래?"]}
+TWO_STEP_SAYINGS = [lambda a, b: f"{a} 열고 {b} 열어 봐", lambda a, b: f"{a} 들어가서 {b} 열어 줄래?"]
 FILE_SAYINGS = [lambda x: f"{x} 파일 열어줘", lambda x: f"{x} 파일 좀 보여줘"]
 RUN_SAYINGS = [lambda x: f"{x} 실행해줘", lambda x: f"{x} 켜줘"]
 WRITE_SAYINGS = [lambda x: f"{x} 적어 줘", lambda x: f"메모장에 {x} 써 줘", lambda x: f"{x} 메모해 줘"]
@@ -552,7 +561,8 @@ WHY_SAYINGS = [lambda x: f"{_josa(x, ('은', '는'))} 왜 그래?", lambda x: f"
 REASON_MARKS = ("때문", "위해", "해서", "므로", "인해", "라서", "니까")
 # 부탁이 이뤄졌다고 사람이 느끼는 화면(세상 쪽 사정 — 아기는 겪어서 배운다)
 SATISFIED_BY = {"request": "page", "file_request": "file", "run_request": "output",
-                "write_request": "file"}        # 적어 달라는 부탁: 메모장 창에 그 말을 아기가 쳐 넣었을 때
+                "write_request": "file",        # 적어 달라는 부탁: 메모장 창에 그 말을 아기가 쳐 넣었을 때
+                "folder_request": "folder"}     # 폴더 열어 달라는 부탁(④ 보이는 폴더)
 # 도와주는 말(귀띔): 아기가 부탁을 못 하고 헤매면 지금 화면에서 다음에 할 것 하나를 말해 준다
 HINT_SAYINGS = {"follow": [lambda x: f"{x} 눌러 봐", lambda x: f"{x} 눌러 볼래?"],
                 "search": [lambda x: f"{x} 찾아봐", lambda x: f"{x} 검색해 봐"],
@@ -594,6 +604,10 @@ class SimPerson:
     # 아기가 새로 연 것·고른 것에 이름을 붙여 주는 비율 — 둘 다 정해 둔 값(연구는 '보는 것에 대해 말한다'까지, 비율은 없음)
     FOLLOW_IN = 0.8
     LABEL_RATE = 0.3
+    # 시키는 말(다시 짜기 ④ — CDC 이정표: 15개월 손짓+말, 18개월 손짓 없이 한 단계, 30개월 두 단계). 사람은 아기가 해낸 만큼
+    # 다음 단계로 올린다(아기 나이 시계가 아니라 사람이 본 것으로 — 사람 쪽 사정). 시키는 건 아기가 지금 보고 있는 것만.
+    ASK_LEVEL_UP = 3       # 이 단계 부탁을 귀띔·해 보임 없이 이만큼 해내면 다음 단계 — 정해 둔 값
+    ASK_LEVEL_DOWN = 3     # 잇달아 이만큼 못 하면 한 단계 쉽게 — 정해 둔 값
     ENDINGS = ("이야", "야", "요", "네", "지")    # 사람이 아기 말을 알아들을 때 떼어 보는 끝(사람 쪽 사정)
 
     def __init__(self, source, rng, talk_rate=0.2, wrong_rate=0.1, unknown_rate=0.1):
@@ -615,6 +629,10 @@ class SimPerson:
         self._talk_rng = random.Random(hash(_st) ^ 0x5A5A)   # 아기 말을 받아 주는 말 고르기만 쓰는 주사위
         self.saw_baby = None          # 세상이 걸음마다 넣어 줌: 아기가 방금 한 것 {"action", "effect", "selected"}(사람이 봄)
         self._last_selected = None
+        self.ask_level = 1            # 시키는 단계(1 가리키며·2 한 단계·3 두 단계) — 사람이 아기를 보고 맞춤
+        self.level_wins = 0
+        self.level_fails = 0
+        self.level_log = []           # [단계, 해냄, 귀띔 수, 해 보임] — 재는 데만 씀(아기는 못 봄)
         self.away = 0                 # 자리를 비운 동안 남은 걸음
         self.beliefs = None           # 사람이 아는 파일 자리 {이름(확장자 뺌): 폴더} — 사람이 본 대로(틀릴 수 있음)
         self.demoing = None           # 사람이 직접 해 보이는 중인 부탁(아기 손 대신 사람 손으로 화면을 움직임)
@@ -878,13 +896,20 @@ class SimPerson:
                     return ("run", DICT_PROGRAM, "dict")
                 return ("home", None, "home")
             return ("search", word, "results")     # 내 PC에 같은 이름이 없으면 시작 검색이 사전에서 찾은 것으로 이어짐
-        want = "output" if intent == "run_request" else "file"
+        want = {"run_request": "output", "folder_request": "folder"}.get(intent, "file")
         for n in names:
             kind, path = (tuple(targets.get(n) or ("page",)) + (None,))[:2]
-            if icons and kind == "file" and n.rsplit(".", 1)[0] == word and self._right_file(path, intent):
+            if icons and intent == "folder_request" and kind == "folder" and n == word:
+                return ("run", n, "folder")        # 열어 달란 폴더가 보인다(④)
+            if (icons and intent != "folder_request" and kind == "file" and n.rsplit(".", 1)[0] == word
+                    and self._right_file(path, intent)):
                 return ("run", n, want)
-        path = self._path_of(word, intent)
-        if path and not browser and start_match(self.files, word) == ("file", path):
+        # 보이는 것으로 시킨 부탁(④)은 사람이 그 자리를 안다(p["path"]), 아니면 사람이 아는 파일 자리에서
+        path = p.get("path") if p.get("path") is not None else self._path_of(word, intent)
+        if intent == "folder_request":
+            if not path:                           # 맨 위 내파일인데 안 보임(다른 화면) / 자리를 모름
+                return ("home", None, "home") if screen.kind != "home" else None
+        elif path and not browser and start_match(self.files, word) == ("file", path):
             return ("search", word, want)          # 시작 검색으로 바로 열린다·켜진다
         if path:
             if screen.kind == "home" and FILES_LINK in names:
@@ -901,6 +926,8 @@ class SimPerson:
                     return ("read", nxt, "folder")  # 이 폴더 아래쪽에 있다
             if screen.kind != "home":
                 return ("home", None, "home")
+        if intent == "folder_request":
+            return None                            # 폴더는 시작 검색으로 안 열림 — 길을 모름
         return ("search", word, want)
 
     @staticmethod
@@ -974,6 +1001,97 @@ class SimPerson:
                 if c in native:
                     return c
         return None
+
+    def _reply_text(self, said, screen):
+        """아기 말을 받아 주는 말 하나(하던 부탁·물음은 그대로 둠): 알아들을 낱말이 있으면 그 말로, 없으면 되묻기."""
+        w = self._topic_of(said, screen)
+        return self._talk_rng.choice(REPLY_SAYINGS)(w) if w is not None else self.REPAIR
+
+    def _requestables(self, screen):
+        """아기가 지금 보고 있는 화면에서 시킬 수 있는 것(④): [(부탁 종류, 낱말, 화면의 이름, 말 종류, 경로)].
+        아이콘 화면: 폴더는 열기, 프로그램은 켜기(사전·메모장은 빼고), 글 파일은 열기. 사전 창: 보이는 낱말 누르기."""
+        out = []
+        kind = getattr(screen, "kind", None)
+        targets = getattr(screen, "targets", None) or {}
+        if kind in ICON_KINDS:
+            for n in [str(w) for w in (getattr(screen, "words", None) or []) if str(w) != str(screen.title)]:
+                tk, path = (tuple(targets.get(n) or ()) + (None, None))[:2]
+                if tk == "folder":
+                    out.append(("folder_request", n, n, "open", path))
+                elif tk == "file" and path and self.files is not None and n not in EDITORS and n != DICT_PROGRAM:
+                    stem = n.rsplit(".", 1)[0]
+                    if self.files.is_program(path):
+                        out.append(("run_request", stem, n, "start", path))
+                    elif "." in n and "." + n.rsplit(".", 1)[1] in TEXT_EXT:
+                        out.append(("file_request", stem, n, "open", path))
+        elif kind in ("dict", "results", "page"):
+            native = set(self.source.titles())
+            for n in sorted(str(x) for x in (getattr(screen, "links", None) or ())):
+                if n in native and n != screen.title:
+                    out.append(("request", n, n, "press", None))
+        return out
+
+    def _two_steps(self, screen):
+        """두 단계로 시킬 거리(④): 보이는 폴더 A와 그 안의 것 B → [(부탁 종류, B 낱말, A, B, B 경로)]."""
+        out = []
+        if getattr(screen, "kind", None) not in ICON_KINDS or self.files is None:
+            return out
+        targets = getattr(screen, "targets", None) or {}
+        for a in [str(w) for w in (getattr(screen, "words", None) or [])]:
+            tk, path = (tuple(targets.get(a) or ()) + (None, None))[:2]
+            if tk != "folder" or path is None:
+                continue
+            for b in self.files.list(path) or []:
+                child = f"{path}/{b}" if path else b
+                if self.files.list(child) is not None:
+                    out.append(("folder_request", b, a, b, child))
+                elif b in EDITORS or b == DICT_PROGRAM:
+                    continue
+                elif self.files.is_program(child):
+                    out.append(("run_request", b.rsplit(".", 1)[0], a, b, child))
+                elif "." in b and "." + b.rsplit(".", 1)[1] in TEXT_EXT:
+                    out.append(("file_request", b.rsplit(".", 1)[0], a, b, child))
+        return out
+
+    def _visible_request(self, screen):
+        """지금 시킬 말(④): 단계 1은 가리키며(손짓+말), 2는 손짓 없이 한 단계, 3은 두 단계(거리가 없으면 한 단계).
+        (부탁, 말) 또는 None(시킬 게 안 보임). 고르는 건 따로 둔 주사위로."""
+        rng = self._talk_rng
+        if self.ask_level >= 3:
+            two = self._two_steps(screen)
+            if two:
+                intent, word, a, b, path = rng.choice(two)
+                say_b = word if intent != "folder_request" else b
+                return ({"intent": intent, "word": word, "age": 0, "level": 3, "path": path, "via": a},
+                        {"type": "utter", "text": rng.choice(TWO_STEP_SAYINGS)(a, say_b)})
+        opts = self._requestables(screen)
+        if not opts:
+            return None
+        intent, word, name, how, path = rng.choice(opts)
+        p = {"intent": intent, "word": word, "age": 0, "level": min(self.ask_level, 2), "path": path}
+        if self.ask_level <= 1:
+            return p, {"type": "utter", "text": rng.choice(POINT_SAYINGS[how])(word), "point": name}
+        return p, {"type": "utter", "text": rng.choice(ASK_SAYINGS[how])(word)}
+
+    def _level_after(self, p, ok):
+        """시킨 걸 해냈나로 다음에 시킬 단계를 맞춘다(④ — 사람 쪽 사정, 아기가 해낸 만큼). 단계가 붙은 부탁만."""
+        if "level" not in p:
+            return
+        if ok and not p.get("hints") and not p.get("demo"):
+            self.level_wins += 1
+            self.level_fails = 0
+            if self.level_wins >= self.ASK_LEVEL_UP and self.ask_level < 3:
+                self.ask_level += 1
+                self.level_wins = 0
+        elif ok:
+            self.level_fails = 0
+        else:
+            self.level_fails += 1
+            self.level_wins = 0
+            if self.level_fails >= self.ASK_LEVEL_DOWN and self.ask_level > 1:
+                self.ask_level -= 1
+                self.level_fails = 0
+        self.level_log = (self.level_log + [[p.get("level"), bool(ok), p.get("hints", 0), bool(p.get("demo"))]])[-1000:]
 
     def _reply_to(self, said, screen):
         """아기가 건 말을 받는다(③): 알아들을 낱말이 있으면 그 말로 받고 이어서 기다리고, 없으면 되묻는다."""
@@ -1070,6 +1188,9 @@ class SimPerson:
                         return {"type": "utter", "text": f"이렇게 하는 거야. {p['word']}", "demo_done": True,
                                 "word": p["word"]}
                     self._end_help(p, True)
+                    self._level_after(p, True)
+                    # 고마워로 끝내지 않는다(④·③): 그것에 대해 아기가 이어 말하면 또 받는다
+                    self.pending = {"intent": "mention", "word": p["word"], "age": 0, "cont": True}
                     return self._tone(True)
                 if p.get("demo"):
                     pass                             # 해 보이는 중(오래 걸리면 아래에서 그만둠)
@@ -1077,16 +1198,16 @@ class SimPerson:
                     # 할 일 부탁에 모른다고 하면 직접 해 보인다(사용자가 정함 2026-12-08 — 아기라서. 자라면 스스로)
                     p["demo"] = True
                     self.demoing = p
+                    self._level_after(p, False)
                     return {"type": "utter", "text": "내가 해 볼게, 봐"}
                 elif said is not None and self._asks_help(said, p):
                     # 부탁한 그것을 묻는 말투로 되묻는다('시계?') — 어떻게 하는지 묻는 것으로 알아듣고, 지금 화면에서
                     # 다음에 할 것 하나를 알려 준다(아이가 도와 달라고 하면 어른은 돕는다). 부탁은 그대로 기다린다.
                     p["asked"] = p.get("asked", 0) + 1
                     return self._give_hint(p, self._next_step(screen, p))
-                elif said is not None:        # 찾아 달랬는데 말만 했다
-                    self.pending = None
-                    self._end_help(p, False)
-                    return self._tone(False)
+                elif said is not None:
+                    # 시킨 걸 하는 대신 말을 했다: '아니야'로 끝내지 않고 그 말을 받아 주고 부탁은 그대로 기다린다(④·③)
+                    return {"type": "utter", "text": self._reply_text(said, screen)}
                 elif p["age"] < self.PATIENCE:   # 기다리는 동안만 귀띔(전에는 귀띔하느라 끝내 그만두지 않을 수 있었음)
                     hint = self._maybe_hint(screen, p)
                     if hint is not None:
@@ -1168,8 +1289,22 @@ class SimPerson:
                         self._end_help(p, False)
                     return None
                 if p["intent"] in SATISFIED_BY:
+                    # 못 했다: '아니야'로 끝내지 않고 사람이 해 보인다(④ — 해 보일 길이 있을 때). 길이 없으면 조용히 그만둠
+                    self._level_after(p, False)
+                    if self._next_step(screen, p) is not None:
+                        p["demo"] = True
+                        p["age"] = 0
+                        self.pending = p
+                        self.demoing = p
+                        return {"type": "utter", "text": "내가 해 볼게, 봐"}
                     self._end_help(p, False)
-                return None if p["intent"] == "mention" else self._tone(False)
+                    return None
+                if p["intent"] in ("question", "why"):
+                    # 대답이 안 왔다: '아니야' 대신 알려 준다(③ 채점으로 끝내지 않음)
+                    page = self.source.page(p["word"])
+                    tell = self.reason_of(p["word"]) if p["intent"] == "why" else (page or {}).get("text")
+                    return {"type": "teach", "word": p["word"], "text": tell} if tell else None
+                return None
             return None
         roll = self.rng.random()                  # 이 걸음에 말을 꺼낼지(세상 주사위 — 예전과 같은 차례로 굴림)
         if said is not None and self.talk_rate > 0:
@@ -1206,6 +1341,17 @@ class SimPerson:
                    "file_request": FILE_SAYINGS, "run_request": RUN_SAYINGS, "why": WHY_SAYINGS,
                    "write_request": WRITE_SAYINGS}[intent]
         text = self.rng.choice(sayings)(word)
+        if intent in ("request", "file_request", "run_request"):
+            # 시키는 말(④): 사전에서 아무 낱말이나 뽑아 시키지 않고, 아기가 지금 보고 있는 것으로 자란 만큼 시킨다
+            made = self._visible_request(screen)
+            if made is not None:
+                self.pending, ev = made
+                return ev
+            seen = self._in_view(screen)
+            if not seen:
+                return None                   # 시킬 것도 이름 붙일 것도 안 보인다: 이번엔 말 안 함
+            intent, word = "mention", seen[0]
+            text = self._talk_rng.choice(LABEL_SAYINGS)(word)
         if intent in ("mention", "question") and self._talk_rng.random() < self.FOLLOW_IN:
             seen = self._in_view(screen)
             if seen:                          # 아기가 보고 있는 것에 대해 말한다(③ 같이 보기)
@@ -1722,6 +1868,8 @@ class ComputerWorld:
                 "waiting_for": getattr(self.person, "waiting_for", None),
                 "person_pending": getattr(self.person, "pending", None),
                 "person_help": dict(getattr(self.person, "help", None) or {}),
+                "person_level": ([self.person.ask_level, self.person.level_wins, self.person.level_fails]
+                                 if hasattr(self.person, "ask_level") else None),
                 # 자리 비움·사람이 아는 파일 자리·옮겨진 파일(다시 켜도 그대로 — 틀린 믿음이 이어지게)
                 "person_away": int(getattr(self.person, "away", 0) or 0),
                 "person_beliefs": (dict(self.person.beliefs) if isinstance(getattr(self.person, "beliefs", None), dict)
@@ -1757,6 +1905,9 @@ class ComputerWorld:
                 self.person.pending = d.get("person_pending")
             if hasattr(self.person, "help") and isinstance(d.get("person_help"), dict):
                 self.person.help = dict(d["person_help"])
+            lv = d.get("person_level")
+            if hasattr(self.person, "ask_level") and isinstance(lv, (list, tuple)) and len(lv) == 3:
+                self.person.ask_level, self.person.level_wins, self.person.level_fails = (int(x) for x in lv)
             if hasattr(self.person, "away"):
                 self.person.away = int(d.get("person_away") or 0)
             if hasattr(self.person, "beliefs") and isinstance(d.get("person_beliefs"), dict):

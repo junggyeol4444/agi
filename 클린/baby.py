@@ -2442,7 +2442,7 @@ class Baby:
             if kind == "utter" and ev.get("demo_done"):
                 self._demo_done(env, ev)                      # 사람이 해 보인 것이 끝났다('이렇게 하는 거야')
             elif kind == "utter":
-                self._hear_utterance(ev.get("text", ""), getattr(env.person, "kind", None), env)
+                self._hear_utterance(ev.get("text", ""), getattr(env.person, "kind", None), env, point=ev.get("point"))
             elif kind == "tone":
                 self._hear_tone(ev.get("text", ""), bool(ev.get("good")))
                 if ev.get("expand"):
@@ -2836,8 +2836,9 @@ class Baby:
     BODY_ACTIONS = {"몸:읽기": "read", "몸:누르기": "follow", "몸:뒤로": "back", "몸:찾기 칸": "search",
                     "몸:실행": "run", "몸:처음 화면": "home", "몸:글자 치기": "type"}
 
-    def _hear_utterance(self, text, source, env=None):
-        """사람 말을 듣는다: 조각으로 나누고, 말투를 알아보고, 그 말 속 낱말로 눈길이 가고, 반응을 고른다(배운 만큼)."""
+    def _hear_utterance(self, text, source, env=None, point=None):
+        """사람 말을 듣는다: 조각으로 나누고, 말투를 알아보고, 그 말 속 낱말로 눈길이 가고, 반응을 고른다(배운 만큼).
+        point: 사람이 말하며 가리킨 것(화면의 이름) — 눈길이 가리킨 쪽으로 간다(같이 보기, 타고남 — 다시 짜기 ④)."""
         import language_learning as ll
         m, f = self._language()
         m.observe(text)
@@ -2865,6 +2866,10 @@ class Baby:
             shown = [s_ for s_ in cands if not s_.startswith("~") and s_ in stems]
             if shown:
                 word = f.content_word(shown, self._known_words(), things)
+        if point:
+            # 가리키며 말했다: 그 말 속 낱말보다 가리킨 것으로 눈길이 간다('이거 열어 봐' + 손짓). 이름은 화면에 보이는 대로
+            # 끝(확장자)을 뗀 것으로 마음에 둔다(다른 부탁에서 그것을 부르던 대로).
+            word = str(point).rsplit(".", 1)[0] or str(point)
         if word is None:
             word = f.content_word(cands, self._known_words(), things)
         if word is None:
