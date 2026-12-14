@@ -499,6 +499,7 @@ class Baby:
         self.hypothesis_state={}  # 세운 가설과 확인한 것(hypotheses.HypothesisBook)
         self.imitation_state={}   # 사람이 하는 걸 보고 배운 것(person_watch.Imitation)
         self.hand_state={}        # 손: 글쇠마다 눌렀을 때 화면에 나온 글자 {글쇠: {글자: 횟수}} — 눌러 보고 익힌 것
+        self.private_state={}     # 혼잣말(⑥): 말투마다 혼잣말로 해낸 수, 소리 내서·속으로 한 수
         self.recall_state={}      # 기억 세기(recall_practice.RecallPractice) — 쓸수록 세지고 흐려지지 않음
         self.sleep_state={}       # 잠: 마지막으로 잔 걸음, 잔 횟수, 잠 기록
         self.surprise_state={}    # 놀란 것: 기록과 다시 해 본 결과
@@ -1839,6 +1840,7 @@ class Baby:
             elif g.get("from") in ("self", "hypothesis"):
                 c["self_found"] = c.get("self_found", 0) + 1
         self._chunk_end(g, found)
+        self._private_outcome(g, found)
         self._step = None
         self._clog(("✅ 찾음: " if found else "⏹ 포기: ") + f"'{g['word']}' ({self.lived - (g.get('since') or self.lived)}걸음, {how})")
         env = getattr(self, "_env", None)
@@ -2888,6 +2890,8 @@ class Baby:
         # 반응 고르기(그 말투에서 겪은 결과로) — 지금 들은 말은 아직 '들은 것'에 넣기 전
         allowed = self._responses_for(word, frame)
         option = f.choose(frame, allowed=allowed)
+        if source in self.PERSON_SOURCES and option in self.BODY_ACTIONS:
+            self._note_guidance(env_, frame, word, text)    # 하던 일 중에 들은 말을 몸으로 따라 함: 들은 자리와 같이(⑥)
         if waiting and self.lived - pend_.get("tick", self.lived) < self.UTTERANCE_PATIENCE:
             pend = pend_                                 # 같은 사람과 주고받는 중(그 사람이 또 말함)
             if (word == pend_.get("word") and text != pend_.get("text")
@@ -2980,6 +2984,156 @@ class Baby:
         return "…"
 
     SELF_TALK = "(스스로 말함)"     # 스스로 말을 걸 때 무엇을 쳤나를 배우는 자리(들은 말투가 없을 때)
+    # 혼잣말(다시 짜기 ⑥, 재설계안 3-1 아기 4): 규칙으로 넣지 않고 길만 열어 둔다. 일을 하다가 사람이 도와주며 한 말을
+    # 듣고 몸으로 따라 했으면 그 말을 들은 자리(화면)와 같이 남겨 두고, 그 일이 됐는지도 적는다. 나중에 혼자 같은 종류의 일을
+    # 하다 같은 자리에서 막히면 그때 됐던 말("내파일 열어 봐", "X 찾아봐")을 나한테 해 볼 수 있다. 할지(말:들은 것)·말지(그냥)는
+    # 해 보고 그 일을 해냈나로 배운다. 처음엔 소리 내서(기록·채팅에 보임), 같은 말투로 INNER_AFTER번 해내면 속으로
+    # (어른이 이끌던 말 → 소리 내는 혼잣말 → 속말 — 2009 책).
+    # (처음엔 그 자리와 상관없이 몸 동작이 통했던 아무 말투에 하던 일의 낱말을 넣어 말했다 — 그러면 보이지도 않는 걸
+    # 누르라고 하는 식이라 도움이 안 되고(씨앗 7·13, 2000걸음: 해낸 일 42 → 31), 바탕화면에 덜 가게 돼 씨앗 7은 3000걸음
+    # 안에 파일을 한 번도 안 열었다. 그래서 그 자리에서 실제로 도움이 됐던 말만 하게 바꿈 — 2026-12-14)
+    PRIVATE = "(혼자 하다 막힘)"
+    INNER_AFTER = 5            # 같은 말투의 혼잣말로 이만큼 해내면 소리 없이 속으로 — 정해 둔 값(연구는 '점점 속으로'까지)
+    PRIVATE_AFTER = 5          # 그 일을 시작하고 이만큼 걸었는데도 길이 안 떠오를 때 '막혔다'로 봄 — 정해 둔 값
+
+    def _private_state(self):
+        st = getattr(self, "private_state", None)
+        if not isinstance(st, dict):
+            st = self.private_state = {}
+        st.setdefault("done", {})
+        st.setdefault("aloud", 0)
+        st.setdefault("inner", 0)
+        st.setdefault("heard", {})                   # 자리(화면) → 그 자리에서 일하다 듣고 따라 한 사람 말들
+        st.setdefault("next_id", 1)
+        return st
+
+    def _note_guidance(self, env, frame, word, text):
+        """하던 일을 하는 중에 사람이 한 말을 몸으로 따라 했다: 그 말을 들은 자리(화면)와 같이 적어 둔다(⑥). 그 일이
+        됐는지는 일이 끝날 때 적는다(_private_outcome). 그 말 속 낱말이 하던 일의 그것이면 '그 일'로, 아니면 그 이름 그대로
+        (가는 길에 누른 것 — '내파일')."""
+        g = self.current_goal or {}
+        scr = getattr(env, "screen", None) if env is not None else None
+        if not g.get("word") or scr is None or not isinstance(frame, str) or "_" not in frame.split():
+            return
+        st = self._private_state()
+        slot = "goal" if str(word).rsplit(".", 1)[0] == str(g["word"]).rsplit(".", 1)[0] else word
+        kinds = self._kinds_for(g)
+        rows = st["heard"].setdefault(self._node_of(scr), [])
+        e = next((r for r in rows if r["frame"] == frame and r["slot"] == slot and r["kinds"] == kinds), None)
+        if e is None:
+            e = {"id": st["next_id"], "frame": frame, "slot": slot, "kinds": kinds, "ok": 0, "fail": 0}
+            st["next_id"] += 1
+            rows.append(e)
+        e["text"], e["tick"] = text, self.lived
+        ids = g.setdefault("heard_ids", [])
+        if e["id"] not in ids:
+            ids.append(e["id"])
+
+    def _guidance_here(self, w, sg):
+        """여기(같은 화면)서 같은 종류의 일을 할 때 사람이 도와주며 한 말 중 그 일이 됐던 것과 그 말투에 통한 몸 동작.
+        통한 정도를 겪은 만큼 뽑아 봐서 고름(늘 같은 말만 하지 않게). 가는 길에 누른 이름이면 지금 보일 때만.
+        (적어 둔 것, 몸 동작, 넣을 낱말) 또는 None."""
+        st = self._private_state()
+        rows = st["heard"].get(self._node_of(w.screen)) or []
+        if not rows:
+            return None
+        kinds = self._kinds_for(sg)
+        view = self._in_view(w)
+        view = view | {n.rsplit(".", 1)[0] for n in view if n and "." in n}
+        f = self._language()[1]
+        rng = getattr(self, "_private_rng", None)
+        if rng is None:
+            rng = self._private_rng = random.Random(0x6B6B)   # 이 일만 쓰는 주사위(다른 걸음의 흐름은 그대로)
+        best = None
+        for e in rows:
+            if e.get("kinds") != kinds or e.get("ok", 0) < 1:
+                continue                                 # 다른 종류의 일이었거나, 그 말을 듣고도 그 일이 된 적이 없다
+            fill = sg["word"] if e["slot"] == "goal" else e["slot"]
+            if e["slot"] != "goal" and fill not in view:
+                continue
+            for opt in self.BODY_ACTIONS:
+                g_, b_ = f.evidence(e["frame"], opt)
+                if g_ >= 1 and g_ > b_:
+                    pick = rng.betavariate(e["ok"] + 1.0, e.get("fail", 0) + 1.0) * rng.betavariate(g_ + 1.0, b_ + 1.0)
+                    if best is None or pick > best[0]:
+                        best = (pick, e, opt, fill)
+        return best[1:] if best else None
+
+    def _private_guide(self, w, sg):
+        """혼자 하다 막혔다(⑥): 사람이 하던 말을 나한테 해 볼까. 하면 그 말에 겪은 대로 할 몸 동작, 안 하면 None."""
+        import language_learning as ll
+        word = sg.get("word")
+        if not word or self.lived - max(sg.get("since") or self.lived, sg.get("private_tick") or 0) < self.PRIVATE_AFTER:
+            return None                              # 아직 막힌 게 아니다(막 시작함·방금 혼잣말하고 해 보는 중)
+        guide = self._guidance_here(w, sg)
+        if guide is None:
+            return None                              # 여기서 이런 일을 하다 도움 받아 된 적이 아직 없다
+        entry, opt, fill = guide
+        frame = entry["frame"]
+        text = ll.SpeechLearner.render([fill if t == "_" else t for t in frame.split()])
+        here = (getattr(w.screen, "kind", None), getattr(w.screen, "title", None))
+        last = getattr(self, "_private_last", None) or {}
+        if last.get("here") == here and last.get("word") == word:
+            return None                              # 같은 자리에서 같은 일로 또 혼잣말하진 않는다(화면이 바뀌면 다시)
+        f = self._language()[1]
+        choice = f.choose(self.PRIVATE, allowed=[ll.SAY_HEARD, ll.JUST])
+        sg.setdefault("private", [])
+        if choice != ll.SAY_HEARD:
+            if [self.PRIVATE, ll.JUST] not in sg["private"]:
+                sg["private"].append([self.PRIVATE, ll.JUST])
+            return None
+        st = self._private_state()
+        inner = st["done"].get(frame, 0) >= self.INNER_AFTER
+        self._private_last = {"text": text, "here": here, "word": word}
+        sg["private_tick"] = self.lived
+        for k in ([self.PRIVATE, ll.SAY_HEARD], [frame, opt]):
+            if k not in sg["private"]:
+                sg["private"].append(k)
+        sg.setdefault("private_frames", [])
+        if frame not in sg["private_frames"]:
+            sg["private_frames"].append(frame)
+        sg.setdefault("private_ids", [])
+        if entry["id"] not in sg["private_ids"]:
+            sg["private_ids"].append(entry["id"])
+        if inner:
+            st["inner"] += 1
+            self._clog(f"💭 속으로: {text}")
+        else:
+            st["aloud"] += 1
+            self._clog(f"🗨 혼잣말: {text}")
+            self._say_private(text)
+        w.focus = fill
+        return self.BODY_ACTIONS[opt]
+
+    def _say_private(self, text):
+        """소리 내는 혼잣말: 누구한테 하는 말이 아니라 사람에게 가지 않고, 화면 채팅 칸엔 '혼잣말'로 보인다."""
+        log = getattr(self, "said_log", None)
+        if not isinstance(log, list):
+            log = self.said_log = []
+        n = (log[-1]["n"] + 1) if log else 1
+        log.append({"n": n, "tick": self.lived, "text": str(text), "why": "혼잣말", "self": True})
+        del log[:-30]
+
+    def _private_outcome(self, g, found):
+        """그 일이 끝났다: 혼잣말을 할지 말지, 혼잣말한 말투에 한 몸 동작이 통했나를 그 결과로 배운다. 해냈으면 그 말투의
+        혼잣말로 해낸 수가 늘어 언젠가 속으로 들어간다."""
+        ids = set(g.get("heard_ids") or []) | set(g.get("private_ids") or [])
+        if ids:
+            # 이 일을 하며 듣고 따라 한 말·나한테 한 말: 그 일이 됐나
+            for rows in self._private_state()["heard"].values():
+                for e in rows:
+                    if e.get("id") in ids:
+                        e["ok" if found else "fail"] = e.get("ok" if found else "fail", 0) + 1
+        used = g.get("private") or []
+        if not used:
+            return
+        f = self._language()[1]
+        for frame, opt in used:
+            f.update(frame, opt, bool(found), self.lived)
+        if found:
+            st = self._private_state()
+            for frame in g.get("private_frames") or []:
+                st["done"][frame] = st["done"].get(frame, 0) + 1
 
     def _speak_self(self, word):
         """스스로 말 걸기: 할 수 있는 말 중에서 겪은 결과로 고름. (친 말, 고른 반응)"""
@@ -3927,6 +4081,10 @@ class Baby:
                 elif (nav := self._map_route(w, sg["word"])):
                     # 가는 길(계획)이 안 떠오르고 눈앞에도 없다: 그걸 어디서 봤는지 떠올려 그쪽으로 간다(머릿속 지도)
                     action, planned_steps, plan_origin = nav, [], "unplanned"
+                elif (talk := self._private_guide(w, sg)):
+                    # 길이 안 떠오른다: 사람이 도와주며 하던 말을 나한테 해 보고, 그 말에 겪은 대로 몸이 반응한다(혼잣말 — ⑥).
+                    # 할지는 해 보고 통했나로 배움(규칙 아님). 처음엔 소리 내서, 그 말로 여러 번 해내면 속으로.
+                    action, planned_steps, plan_origin = talk, [], "unplanned"
                 # (막힐 때 정해 둔 차례 — 도와 달라고 되묻기·늘 하던 길로 다시·가끔 다른 길·덜 해 본 방법 먼저 — 는
                 # 2026-12-08에 뺌. 막히면 그때 겪은 대로 고른 행동을 한다)
             if sg.get("word") and not stepping:
@@ -4735,7 +4893,7 @@ class Baby:
         "sensory_contexts", "reported_sensory_contexts", "sensory_word_experiences", "media_reference_keys", "action_effects", "word_current", "word_history", "curiosity",
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
-        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "concept_state", "hypothesis_state", "imitation_state", "hand_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "social_state", "map_state", "milestone_state", "plan_state", "chunk_state", "know_state", "run_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "outside_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "concept_state", "hypothesis_state", "imitation_state", "hand_state", "private_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "social_state", "map_state", "milestone_state", "plan_state", "chunk_state", "know_state", "run_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "outside_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
