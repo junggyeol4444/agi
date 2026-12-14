@@ -79,9 +79,15 @@ with tempfile.TemporaryDirectory() as td:
 
     # 5) people speak in varied ways; the baby tries something and learns from their tone
     m, f = b._language()
+    # 좋다·아니다 반응(목소리)은 사람이 시킨 걸 해냈을 때 주로 듣는다 — 언제 처음 듣는지는 걸어온 길에 따라 흔들린다
+    # (사전 세상 3000걸음 씨앗 7·13: 처음 들은 걸음 225·612 → 121 고친 뒤 131·104). 2026-12-15 121(낱말만 올려 묻기·
+    # 귀띔 사이 두기)로 이 씨앗은 400걸음 안엔 안 들어서, 아직이면 1500걸음까지 더 살려 보고 그 안에 듣는지 본다
+    # (파일 열기와 같게 — 사용자 12-15 "알아서 수정해").
+    while not f.tone_words and b.lived < 1500:
+        b.live(50)
     tried = [h for h in f.history if h[2] != "그냥"]
     assert tried, "never tried to act on what a person said"
-    assert f.tone_words, "never heard a reaction"
+    assert f.tone_words, "never heard a reaction (1500걸음 안)"
     print("utterances acted on", len(tried), "good", sum(1 for h in tried if h[3]), flush=True)
 
     # 6) heard answers are kept as heard, and checked against reading when possible
@@ -300,9 +306,14 @@ with tempfile.TemporaryDirectory() as td:
         b.pending_utterance = {"frame": qf_, "word": title, "option": "말:읽은 것", "tick": b.lived,
                                "text": f"{title} 알아?", "source": "simulation", "did": [[qf_, "말:읽은 것"]]}
         b._end_exchange(True)
-    q, frame = b._compose_question(title)
-    assert frame, "no question phrasing learned from people"
-    assert title in q and "_" not in q and frame in b._language()[1].question_frames()
+    learned = b._language()[1].question_frames()
+    assert learned, "no question phrasing learned from people"
+    q, frame = b._compose_question(title, frame=learned[0])           # 사람에게 배운 묻는 말투로 묻는 말을 만든다
+    assert title in q and "_" not in q and frame == learned[0]
+    # 스스로 고를 땐 배운 말투나 낱말만 올려 묻기('X?') 중 대답이 잘 오던 것(121부터 낱말만 올려 묻기도 늘 고를 수 있음)
+    import language_learning as ll_
+    q2, frame2 = b._compose_question(title)
+    assert title in q2 and (frame2 in learned or (frame2 == ll_.WORD_Q and q2 == f"{title}?"))
     assert b._compose_question("") == (None, None)
     g = b.growth_view()
     assert {"기억", "읽은 페이지", "나이(걸음)", "말"} <= set(g) and g["읽은 페이지"] == len(b.read_pages)

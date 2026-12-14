@@ -3,11 +3,12 @@
 
   1. 일을 하다 사람이 도와주며 한 말을 몸으로 따라 했으면 들은 자리(화면)와 같이 남음. 말로 대답한 건 안 남음.
      그 일이 됐는지도 적힘.
-  2. 같은 종류의 일을 하다 같은 자리에서 막히면(그 일을 시작하고 PRIVATE_AFTER걸음 넘게 길이 안 떠오름) 그때 됐던 말을
+  2. 같은 종류의 일을 하다 같은 종류의 화면(바탕화면·폴더·찾은 목록 …)에서 막히면(그 일을 시작하고 PRIVATE_AFTER걸음
+     넘게 길이 안 떠오름) 그때 됐던 말을
      나한테 함: 가는 길에 누른 이름이면 그대로("내파일 열어 봐"), 하던 일의 낱말이었으면 지금 일의 낱말로("동물 찾아봐").
      그 말투에 통한 몸 동작을 함. 사람에게 가지 않고 채팅엔 '혼잣말'로 보임.
-  3. 안 하는 때: 들은 적 없음 · 그 말을 듣고도 일이 안 됐음 · 다른 자리 · 가는 길 이름이 지금 안 보임 · 막 시작한 일 ·
-     같은 자리 같은 일 또 · '그냥'을 고름(그것도 겪은 것으로 남음).
+  3. 안 하는 때: 들은 적 없음 · 그 말을 듣고도 일이 안 됐음 · 다른 종류의 화면 · 가는 길 이름이 지금 안 보임 · 막 시작한 일 ·
+     같은 화면에서 같은 일로 또 · '그냥'을 고름(그것도 겪은 것으로 남음). 제목이 다른 같은 종류의 화면에선 함.
   4. 그 일을 해냈나로 배움: 혼잣말할지·그 말투에 한 몸 동작. 같은 말투의 혼잣말로 INNER_AFTER번 해내면 속으로(채팅엔 안 보임).
      끝(~야 등)은 붙여 말함.
   5. 사이트: 혼잣말은 '아기(혼잣말)'로 보이고 👍👎·읽어 주기는 없음.
@@ -94,12 +95,16 @@ def main():
                          act3 == "search" and mine()[-1]["text"] == "동물 찾아봐" and env.focus == "동물"))
         # 3) 안 하는 때
         b._private_last = None
-        again_ok = b._private_guide(env, goal("나무"))                  # 같은 자리, 다른 일: 함
-        again = b._private_guide(env, b.current_goal)                   # 같은 자리 같은 일 또: 안 함
+        again_ok = b._private_guide(env, goal("나무"))                  # 같은 화면, 다른 일: 함
+        again = b._private_guide(env, b.current_goal)                   # 같은 화면 같은 일 또: 안 함
+        env.screen = cw.Screen("results", "다른 찾기", ["감", "귤"], {"감", "귤"})
+        b._private_last = None
+        alike = b._private_guide(env, goal("하늘"))                     # 제목이 다른 같은 종류의 화면: 함
+        alike_text = mine()[-1]["text"]
         early = b._private_guide(env, goal("구름", ago=2))              # 막 시작함
         env.screen = cw.Screen("page", "글", ["글", "말"], set())
         b._private_last = None
-        other = b._private_guide(env, goal("나무"))                     # 다른 자리
+        other = b._private_guide(env, goal("나무"))                     # 다른 종류의 화면(글)
         g4 = goal("기계")
         pick["hear"] = "몸:누르기"
         b._hear_utterance("말 눌러 봐", "simulation", env)              # 듣고 따라 했는데 그 일이 안 됨
@@ -118,9 +123,12 @@ def main():
         g5 = goal("사람")
         quiet = b._private_guide(env, g5)
         pick["private"] = ll.SAY_HEARD
-        out.append(check(f"안 하는 때: 같은 자리 다른 일 {again_ok} / 같은 일 또 {again}, 막 시작 {early}, 다른 자리 {other}, "
+        out.append(check(f"같은 화면 다른 일 {again_ok} / 같은 일 또 {again}, 제목이 다른 같은 종류의 화면 {alike} "
+                         f"'{alike_text}'", again_ok == "search" and again is None and alike == "search"
+                         and alike_text == "하늘 찾아봐"))
+        out.append(check(f"안 하는 때: 막 시작 {early}, 다른 종류의 화면 {other}, "
                          f"듣고도 안 된 말 {failed}, 가는 길 이름 안 보임 {hidden}, '그냥' {quiet}(남은 것 {g5.get('private')})",
-                         again_ok == "search" and again is None and early is None and other is None and failed is None
+                         early is None and other is None and failed is None
                          and hidden is None and quiet is None and g5.get("private") == [[b.PRIVATE, ll.JUST]]))
         # 4) 해냈나로 배움 → 여러 번 해내면 속으로
         before = f.evidence(b.PRIVATE, ll.SAY_HEARD)

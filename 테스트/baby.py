@@ -2808,6 +2808,9 @@ class Baby:
         frame = frame or f.choose_question()
         if not frame:
             return word, None
+        import language_learning as ll
+        if frame == ll.WORD_Q:
+            return f"{word}?", frame                     # 낱말만 올려 묻기(한 낱말 시기의 물음 — 이것도 겪어서 고름)
         parts = frame.split()
         out = []
         for i, part in enumerate(parts):
@@ -2986,7 +2989,7 @@ class Baby:
     SELF_TALK = "(스스로 말함)"     # 스스로 말을 걸 때 무엇을 쳤나를 배우는 자리(들은 말투가 없을 때)
     # 혼잣말(다시 짜기 ⑥, 재설계안 3-1 아기 4): 규칙으로 넣지 않고 길만 열어 둔다. 일을 하다가 사람이 도와주며 한 말을
     # 듣고 몸으로 따라 했으면 그 말을 들은 자리(화면)와 같이 남겨 두고, 그 일이 됐는지도 적는다. 나중에 혼자 같은 종류의 일을
-    # 하다 같은 자리에서 막히면 그때 됐던 말("내파일 열어 봐", "X 찾아봐")을 나한테 해 볼 수 있다. 할지(말:들은 것)·말지(그냥)는
+    # 하다 같은 종류의 화면에서 막히면 그때 됐던 말("내파일 열어 봐", "X 찾아봐")을 나한테 해 볼 수 있다. 할지(말:들은 것)·말지(그냥)는
     # 해 보고 그 일을 해냈나로 배운다. 처음엔 소리 내서(기록·채팅에 보임), 같은 말투로 INNER_AFTER번 해내면 속으로
     # (어른이 이끌던 말 → 소리 내는 혼잣말 → 속말 — 2009 책).
     # (처음엔 그 자리와 상관없이 몸 동작이 통했던 아무 말투에 하던 일의 낱말을 넣어 말했다 — 그러면 보이지도 않는 걸
@@ -3030,11 +3033,14 @@ class Baby:
             ids.append(e["id"])
 
     def _guidance_here(self, w, sg):
-        """여기(같은 화면)서 같은 종류의 일을 할 때 사람이 도와주며 한 말 중 그 일이 됐던 것과 그 말투에 통한 몸 동작.
-        통한 정도를 겪은 만큼 뽑아 봐서 고름(늘 같은 말만 하지 않게). 가는 길에 누른 이름이면 지금 보일 때만.
-        (적어 둔 것, 몸 동작, 넣을 낱말) 또는 None."""
+        """지금과 같은 종류의 화면(바탕화면·폴더·사전 글 …)에서 같은 종류의 일을 할 때 사람이 도와주며 한 말 중 그 일이
+        됐던 것과 그 말투에 통한 몸 동작. 통한 정도를 겪은 만큼 뽑아 봐서 고름(늘 같은 말만 하지 않게). 가는 길에 누른
+        이름이면 지금 보일 때만. (적어 둔 것, 몸 동작, 넣을 낱말) 또는 None.
+        (처음엔 똑같은 화면(제목까지)에서 들은 말만 떠올렸다 — 사전 3000걸음 씨앗 7·13에서 막힌 때 중 그 화면엔 들은 게
+        없고 같은 종류의 다른 화면엔 있던 때가 158·247번이라 같은 종류의 화면으로 넓힘, 2026-12-15)"""
         st = self._private_state()
-        rows = st["heard"].get(self._node_of(w.screen)) or []
+        kind = str(getattr(w.screen, "kind", "") or "")
+        rows = [r for node, rs in st["heard"].items() if node.split(":", 1)[0] == kind for r in rs]
         if not rows:
             return None
         kinds = self._kinds_for(sg)
@@ -3067,7 +3073,7 @@ class Baby:
             return None                              # 아직 막힌 게 아니다(막 시작함·방금 혼잣말하고 해 보는 중)
         guide = self._guidance_here(w, sg)
         if guide is None:
-            return None                              # 여기서 이런 일을 하다 도움 받아 된 적이 아직 없다
+            return None                              # 이런 화면에서 이런 일을 하다 도움 받아 된 적이 아직 없다
         entry, opt, fill = guide
         frame = entry["frame"]
         text = ll.SpeechLearner.render([fill if t == "_" else t for t in frame.split()])

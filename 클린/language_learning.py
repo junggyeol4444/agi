@@ -24,6 +24,10 @@ BODY = ("몸:읽기", "몸:누르기", "몸:뒤로", "몸:찾기 칸", "몸:실�
 SAY_READ, SAY_HEARD, SAY_ECHO, SAY_ASK, SAY_DUNNO = "말:읽은 것", "말:들은 것", "말:따라", "말:물음", "말:몰라"
 SAYS = (SAY_READ, SAY_HEARD, SAY_ECHO, SAY_ASK, SAY_DUNNO)
 OPTIONS = (JUST, SEEK) + BODY + SAYS
+# 낱말만 올려 묻기('사과?' — 한 낱말 시기의 물음). 들은 묻는 말투가 생겨도 이것도 늘 고를 수 있고, 대답이 왔나로 같이 배운다.
+# (전에는 묻는 말투가 하나라도 생기면 이걸 못 골라서, 그 말투들이 다 안 통해도(사람이 '응?') 그것만 써 봤다 — 2026-12-15,
+# ⑧ 재 보니 씨앗 13: '응?' 240번, 뒤 절반 물음 7번. 낱말만 올린 물음은 대답이 왔는데도 다시 못 썼다)
+WORD_Q = "(낱말만 올려 묻기)"
 # 처음 믿음(겪기 전). '그냥'은 결과를 알기 어려워 조금 낮게 — 아기는 들으면 뭐든 해 본다(해 봐야 배운다).
 _PRIOR = {o: ((1.0, 2.0) if o == JUST else (1.0, 1.0)) for o in OPTIONS}
 _OLD_NAMES = {SEEK: "find", SAY_READ: "answer", JUST: "ignore"}   # 예전 기억(찾기·대답·그냥 듣기)을 옮길 때
@@ -329,10 +333,8 @@ class FrameLearner:
         return out
 
     def choose_question(self):
-        """물을 때 쓸 틀: 남이 묻던 틀 중, 내가 써 봤을 때 대답이 잘 왔던 것(해 보면서 배움)."""
-        cands = self.question_frames()
-        if not cands:
-            return None
+        """물을 때 쓸 틀: 남이 묻던 틀과 낱말만 올려 묻기(WORD_Q) 중, 내가 써 봤을 때 대답이 잘 왔던 것(해 보면서 배움)."""
+        cands = self.question_frames() + [WORD_Q]
         samples = {fr: self.rng.betavariate(*self.ask_values[fr]) for fr in cands}
         return max(samples, key=samples.get)
 

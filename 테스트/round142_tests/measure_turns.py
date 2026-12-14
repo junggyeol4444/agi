@@ -5,8 +5,8 @@
   저장소 폴더를 그대로 살리지 않고 임시 폴더에 복사해서 돌린다(기억 파일이 임시 폴더에 생김). 인터넷 안 씀.
   MEASURE_DICT=1 → 사전 세상(받아 둔 국립국어원 기초사전 3000개, dict_cache)에서 잼(없으면 내장 글 24개).
   MEASURE_EVENTS=파일 → 모은 일(차례 하나하나)을 그 파일에도 남김(따라가 보기).
-결과(한 줄 JSON): 앞 절반·뒤 절반 — 차례·주고받기·한 번에 차례 수·아기가 먼저 시작한 비율·되묻기·고쳐 말하기·물음·
-  같이 본 것 이름·혼잣말·부탁 해냄, 처음 생긴 걸음(순서).
+결과(한 줄 JSON): 앞 절반·뒤 절반 — 말·주고받기·한 번에 차례 수·아기가 먼저 시작한 비율·되묻기·고쳐 말하기·물음·
+  같이 본 것 이름·혼잣말·부탁 해냄·하던 일 해냄, 처음 생긴 걸음(순서).
 옛 코드 폴더도 잴 수 있게, 없는 기능(혼잣말·시키는 말 단계 등)은 없는 대로 센다.
 """
 import json
@@ -136,8 +136,9 @@ w = b._active_world()
 person = w.person
 json.dump({"seed": seed, "steps": steps, "world_ticks": w.tick, "seconds": round(_time.time() - _t0),
            "events": EV, "ask_level": getattr(person, "ask_level", None),
-           "level_log": list(getattr(person, "level_log", None) or [])}, open(out, "w", encoding="utf-8"),
-          ensure_ascii=False)
+           "level_log": list(getattr(person, "level_log", None) or []),
+           "goals": [[g.get("done"), bool(g.get("found")), g.get("from")] for g in (b.goal_history or [])]},
+          open(out, "w", encoding="utf-8"), ensure_ascii=False)
 print("ok")
 '''
 
@@ -174,9 +175,16 @@ def main():
         lv = levels.setdefault(str(row[0]), [0, 0])
         lv[0] += bool(row[1])
         lv[1] += 1
+    mid = got["world_ticks"] / 2
+    goals = {"앞 절반": [0, 0], "뒤 절반": [0, 0]}         # 끝난 하던 일(목표) [해냄, 끝남] — 말 바꾼 게 일을 덜 하게 했나 보려고
+    for done, found, _src in got.get("goals") or []:
+        row = goals["앞 절반" if (done or 0) < mid else "뒤 절반"]
+        row[0] += bool(found)
+        row[1] += 1
     out = {"seed": got["seed"], "steps": got["steps"], "world_ticks": got["world_ticks"], "seconds": got["seconds"],
            **tm.report(got["events"], got["world_ticks"]),
-           "시키는 말 단계마다 [해냄, 끝남]": levels, "끝날 때 시키는 말 단계": got.get("ask_level")}
+           "시키는 말 단계마다 [해냄, 끝남]": levels, "끝날 때 시키는 말 단계": got.get("ask_level"),
+           "하던 일 [해냄, 끝남]": goals}
     print(json.dumps(out, ensure_ascii=False))
     return 0
 

@@ -776,20 +776,25 @@ class SimPerson:
 
     # ── 도와주기(귀띔) ──
     def _maybe_hint(self, screen, p):
-        """헤매면 지금 화면에서 다음에 할 것 하나를 말해 준다. 말한 걸 안 했는데 아직 할 수 있으면 같은 말을 다시,
-        화면이 바뀌어 못 하게 됐으면 지금 화면에서 다시 귀띔한다. 잘하게 될수록 덜 돕는다(부탁 종류마다 도울 마음)."""
+        """헤매면 지금 화면에서 다음에 할 것 하나를 말해 준다. 말한 걸 안 했는데 아직 할 수 있으면 HINT_GAP걸음 기다렸다가
+        같은 말을 다시, 화면이 바뀌어 못 하게 됐으면 지금 화면에서 다시 귀띔한다. 잘하게 될수록 덜 돕는다(부탁 종류마다
+        도울 마음). (같은 귀띔을 걸음마다 되풀이하던 것을 고침 — ⑧ 재 보니 씨앗 7에서 '바탕화면으로 가 봐'를 15번 잇달아
+        했다, 2026-12-15. 기다리는 동안에도 했나는 걸음마다 본다)"""
         h = p.get("hint")
         if h is not None and not h.get("checked"):
-            h["checked"] = True
             if self._did(screen, h):
+                h["checked"] = True
                 p["next_hint"] = p["age"] + self.HINT_GAP
                 return None
             step = self._next_step(screen, p)
             if step is not None and list(step[:2]) == [h["action"], h["name"]]:
+                if p["age"] < h.setdefault("again", p["age"] + self.HINT_GAP):
+                    return None                  # 아직 안 했다: 조금 기다린다
                 h["times"] += 1
-                h["checked"] = False
+                h["again"] = p["age"] + self.HINT_GAP
                 p["hints"] = p.get("hints", 0) + 1
                 return {"type": "utter", "text": h["text"]}
+            h["checked"] = True
             return self._give_hint(p, step)
         if p["age"] < max(self.HINT_AFTER, p.get("next_hint", 0)):
             return None

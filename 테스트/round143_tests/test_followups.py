@@ -1,0 +1,110 @@
+"""⑧ 재 보고 고친 것 시험(2026-12-15, 사용자 "알아서 수정해").
+
+  1. 낱말만 올려 묻기('사과?')는 들은 묻는 말투가 생겨도 늘 고를 수 있고 대답이 왔나로 같이 배운다. 묻는 말투가 다 안 통하면
+     (사람이 '응?') 낱말만 올려 묻기를 많이 고른다. 배운 것은 저장된다.
+  2. 가짜 부모(시험용 SimPerson)는 귀띔한 걸 아기가 안 하면 걸음마다 되풀이하지 않고 HINT_GAP걸음 기다렸다 같은 말을 다시 한다.
+     기다리는 동안 아기가 하면 그 걸음에 알아챈다(다음 귀띔은 HINT_GAP 뒤). 화면이 바뀌어 못 하게 되면 지금 화면에서 새로 귀띔.
+"""
+import random
+
+import computer_world as cw
+import language_learning as ll
+
+
+def check(name, ok):
+    print(("통과 " if ok else "실패 ") + name)
+    return bool(ok)
+
+
+ENTRIES = [{"word": "사과", "definition": "사과나무의 열매.", "category": "과일"},
+           {"word": "배", "definition": "배나무의 열매.", "category": "과일"},
+           {"word": "바다", "definition": "짠물이 넓게 있는 곳.", "category": "자연"}]
+
+
+def part_word_question():
+    out = []
+    import baby
+    b = baby.reset_baby()
+    f = b._language()[1]
+    first = f.choose_question()
+    q, fr = b._compose_question("사과")
+    out.append(check(f"묻는 말투를 아직 모름 → 낱말만 올려 묻기 '{q}'({fr})", first == ll.WORD_Q and q == "사과?" and fr == ll.WORD_Q))
+    # 사람에게 알려 줬더니 좋아한 말투 → 묻는 말투로 앎. 그걸로 물었더니 못 알아들음, 낱말만 올려 물었더니 대답 옴
+    for t in range(3):
+        f.update("_ 찾아봐", ll.SAY_HEARD, True, 10 + t)
+    frames = f.question_frames()
+    for _ in range(8):
+        f.learn_ask("_ 찾아봐", False)
+        f.learn_ask(ll.WORD_Q, True)
+    f.rng = random.Random(5)
+    picks = [f.choose_question() for _ in range(300)]
+    share = picks.count(ll.WORD_Q) / len(picks)
+    out.append(check(f"묻는 말투가 안 통하면 낱말만 올려 묻기를 고름: 묻는 말투 {frames}, 300번 중 {share:.0%}",
+                     "_ 찾아봐" in frames and share > 0.9))
+    # 거꾸로 묻는 말투가 더 잘 통하면 그걸 고름(낱말만 올려 묻기가 늘 이기는 건 아님)
+    g = ll.FrameLearner(rng=random.Random(6))
+    for t in range(3):
+        g.update("_ ~가 뭐야", ll.SAY_READ, True, 10 + t)
+    for _ in range(20):
+        g.learn_ask("_ ~가 뭐야", True)
+    for _ in range(5):
+        g.learn_ask(ll.WORD_Q, True)
+        g.learn_ask(ll.WORD_Q, False)
+    picks2 = [g.choose_question() for _ in range(300)]
+    out.append(check(f"묻는 말투가 더 잘 통하면 그걸 고름: 300번 중 {picks2.count('_ ~가 뭐야') / 300:.0%}",
+                     picks2.count("_ ~가 뭐야") > 0.9 * 300))
+    import json
+    d = json.loads(json.dumps(f.snapshot(), ensure_ascii=False))       # 기억 파일에 쓰고 읽은 것처럼
+    f2 = ll.FrameLearner()
+    f2.restore(d)
+    out.append(check(f"저장: {f2.ask_values.get(ll.WORD_Q)}", f2.ask_values.get(ll.WORD_Q) == f.ask_values[ll.WORD_Q]))
+    return out
+
+
+def part_hint_spacing():
+    out = []
+    env = cw.ComputerWorld(cw.SimSource(ENTRIES), seed=3, files=cw.SimFiles(ENTRIES))
+    p = env.person
+    home = env._home()
+    pend = {"intent": "file_request", "word": "사과", "age": p.HINT_AFTER}
+    p.pending = pend
+    said = []
+    first = p._maybe_hint(home, pend)
+    said.append((pend["age"], first and first["text"]))
+    for _ in range(2 * p.HINT_GAP + 2):
+        pend["age"] += 1
+        r = p._maybe_hint(home, pend)
+        said.append((pend["age"], r and r["text"]))
+    texts = [t for _, t in said if t]
+    ages = [a for a, t in said if t]
+    gaps = [b_ - a_ for a_, b_ in zip(ages, ages[1:])]
+    out.append(check(f"안 하면 기다렸다 같은 말 다시: {said}",
+                     first is not None and len(set(texts)) == 1 and len(texts) >= 2
+                     and all(g >= p.HINT_GAP for g in gaps)))
+    # 기다리는 동안 했으면 그 걸음에 알아챔(되풀이 안 함), 다음 귀띔은 HINT_GAP 뒤
+    env2 = cw.ComputerWorld(cw.SimSource(ENTRIES), seed=3, files=cw.SimFiles(ENTRIES))
+    p2 = env2.person
+    home2 = env2._home()
+    pend2 = {"intent": "folder_request", "word": "과일", "path": "과일", "age": p2.HINT_AFTER}   # 다음 할 것: 내파일 열기
+    p2.pending = pend2
+    h = p2._maybe_hint(home2, pend2)
+    pend2["age"] += 1
+    wait = p2._maybe_hint(home2, pend2)                  # 아직 안 함: 기다림
+    folder = env2._open_folder("")                      # 아기가 귀띔대로 내파일을 열었다
+    pend2["age"] += 1
+    noticed = p2._maybe_hint(folder, pend2)
+    out.append(check(f"기다리는 동안 하면 알아챔: 귀띔 '{h and h['text']}', 다음 걸음 {wait}, 한 뒤 {noticed}, "
+                     f"화면 {folder.kind}:{folder.title}, 다음 귀띔 걸음 {pend2.get('next_hint')}",
+                     h is not None and wait is None and noticed is None and pend2["hint"].get("checked")
+                     and pend2.get("next_hint") == pend2["age"] + p2.HINT_GAP))
+    return out
+
+
+def main():
+    out = part_word_question() + part_hint_spacing()
+    print(f"{sum(out)}/{len(out)} 통과")
+    return 0 if all(out) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
