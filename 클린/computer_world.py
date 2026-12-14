@@ -1640,7 +1640,11 @@ class ComputerWorld:
                     ans = {"type": "answer", "word": target, "text": "응?", "truth": None, "understood": False}
                 elif hasattr(who, "answer_to"):
                     ans = who.answer_to(said_q, target)          # 아기가 한 말 그대로에 대답('왜'면 까닭)
-                    ans = dict(ans, understood=True) if to_friend else ans
+                    if to_friend or "understood" not in ans:
+                        # 알아듣고 한 대답(알아듣는지는 위에서 봄). 바로 안 오는 대답(사용자·올라마 — 나중에 옴)은 아직 모름.
+                        # (11-30 '왜' 묻기(a1c603c)를 넣을 때 시뮬 사람 대답에서 이 표시가 빠져, 아기는 알아들은 대답도 안 통한
+                        # 것으로 배우고 있었다 — 2026-12-14 사용자 "고치기")
+                        ans = dict(ans, understood=None if ans.get("waiting") else True)
                 else:
                     ans = who.answer(target)
                     ans = dict(ans, understood=None if ans.get("waiting") else True)
