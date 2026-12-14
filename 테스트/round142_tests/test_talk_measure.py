@@ -1,0 +1,121 @@
+"""Round 142: 주고받기 셈(다시 짜기 ⑧ — 재설계안 3-4)이 손으로 만든 일들에서 맞게 세나, 그리고 시뮬에서 실제로 모이나.
+
+  1. 주고받기: 사이가 2걸음 넘으면 끊김, 아기·사람 둘 다 든 묶음만, 한 번에 차례 수·가장 흔한 길이·가장 긴 것,
+     아기가 먼저 시작한 비율, 아기가 두 차례 이상인 묶음, 잇달아 한 말은 한 차례
+  2. 되묻기·고쳐 말하기: 사람이 '뭐라고?'/'응?' → 아기가 2걸음 안에 다시 말함(다르게 = 고쳐 말함), 아기가 사람 말을 받아 되물음
+  3. 물음·누가·뭐·어디·왜 물음(글로 봄 — 물음 칸으로 한 말이라도 묻는 말이 아니면 안 셈)
+  4. 같이 본 것 이름: 이름 들은 뒤 처음 써 본 것만(전에 쓰던 말은 안 셈), 사전 낱말(bases)이 있으면 그걸로
+  5. 혼잣말은 차례가 아님(따로 셈), 부탁 끝남·해냄
+  6. 처음 생긴 걸음(순서), 앞 절반·뒤 절반
+  7. 시뮬에서 300걸음 살며 실제로 모임(재는 도구 measure_turns.py — 인터넷 없이, 내장 글)
+"""
+import json
+import os
+import subprocess
+import sys
+
+import talk_measure as tm
+
+ok = 0
+
+
+def check(name, cond, detail=""):
+    global ok
+    print(("통과 " if cond else "실패 ") + name + (f" ({detail})" if detail else ""), flush=True)
+    assert cond, name
+    ok += 1
+
+
+def B(t, text, kind="say", **k):
+    return dict({"tick": t, "who": "baby", "kind": kind, "text": text}, **k)
+
+
+def P(t, text, kind="utter", **k):
+    return dict({"tick": t, "who": "person", "kind": kind, "text": text}, **k)
+
+
+# 1) 주고받기
+ev = [P(1, "사과네", "label", word="사과"), B(2, "사과"), P(3, "응, 사과"), B(4, "사과 줘"),   # 사람이 시작한 4차례
+      B(10, "배?"), P(11, "배 맞아"),                                                     # 아기가 시작한 2차례
+      P(20, "이거 열어 봐"),                                                               # 혼자(사람만) — 안 셈
+      B(30, "물"), P(33, "물?"),                                                           # 3걸음 사이: 끊김 — 안 셈
+      B(40, "책"), P(41, "책이네"), B(43, "책 읽어")]                                       # 아기 시작 3차례
+m = tm.measures(ev)
+check("주고받기 수·말·한 번에 차례 수", m["주고받기"] == 3 and m["말"] == 12 and m["한 번에 차례 수"] == 3.0,
+      f"{m['주고받기']} {m['말']} {m['한 번에 차례 수']}")
+check("가장 흔한 길이·가장 긴 것", m["가장 흔한 길이"] == 2 and m["가장 긴 주고받기"] == 4,
+      f"lens 4,2,3 → 흔한 {m['가장 흔한 길이']}(같으면 작은 것), 긴 {m['가장 긴 주고받기']}")
+check("아기가 먼저 시작한 비율·두 차례 이상", m["아기가 먼저 시작"] == 2 and m["아기가 먼저 시작한 비율"] == 0.667
+      and m["아기가 두 차례 이상인 주고받기"] == 2, f"{m['아기가 먼저 시작']} {m['아기가 먼저 시작한 비율']}")
+# 잇달아 한 말은 한 차례: 사람이 같은 귀띔을 세 번 되풀이해도 차례는 하나
+evr = [P(1, "바탕화면으로 가 봐"), P(2, "바탕화면으로 가 봐"), P(3, "바탕화면으로 가 봐"), B(4, "바탕"), P(5, "응, 바탕화면"),
+       B(6, "바탕화면")]
+mr = tm.measures(evr)
+check("잇달아 한 말은 한 차례", mr["말"] == 6 and mr["주고받기"] == 1 and mr["가장 긴 주고받기"] == 4
+      and mr["아기가 두 차례 이상인 주고받기"] == 1, f"말 {mr['말']} 차례 {mr['가장 긴 주고받기']}")
+
+# 2) 되묻기·고쳐 말하기
+ev2 = [B(1, "사가"), P(2, "뭐라고?"), B(3, "사과"),          # 되물으니 고쳐 말함
+       B(10, "배"), P(11, "응?", "answer"), B(12, "배"),        # 되물으니 같은 말을 다시 함(다시 말함, 고친 건 아님)
+       B(20, "물"), P(21, "뭐라고?"),                             # 되물었는데 말 안 함(3걸음 뒤에 말함)
+       B(25, "물 줘"),
+       P(30, "사과 열어 봐", about="사과"), B(31, "사과?", "ask"),  # 사람 말을 받아 되물음
+       P(40, "배네", "label", word="배"), B(41, "물?", "ask"),        # 다른 것에 대해 물음: 되물음 아님
+       P(50, "이건 책이야"), B(51, "뭐라고?")]                     # 아기가 '뭐라고?'
+m2 = tm.measures(ev2)
+check("사람이 되물음·다시 말함·고쳐 말함", (m2["사람이 되물음"], m2["되물은 뒤 다시 말함"], m2["그중 고쳐 말함"]) == (3, 2, 1),
+      str((m2["사람이 되물음"], m2["되물은 뒤 다시 말함"], m2["그중 고쳐 말함"])))
+check("아기가 되물음", m2["아기가 되물음"] == 2, str(m2["아기가 되물음"]))
+
+# 3) 물음
+ev3 = [B(1, "사과 뭐야?", "ask"), B(5, "사과", "ask"), B(9, "왜 사과"), B(13, "어디 있어"), B(17, "사과 있어?")]
+m3 = tm.measures(ev3)
+check("물음·누가·뭐·어디·왜 물음", m3["아기 물음"] == 4 and m3["누가·뭐·어디·왜 물음"] == 3,
+      f"물음 {m3['아기 물음']}(물음 칸으로 한 '사과'는 안 셈), 누가·뭐·어디·왜 {m3['누가·뭐·어디·왜 물음']}")
+
+# 4) 같이 본 것 이름
+ev4 = [B(1, "배"), P(5, "배네", "label", word="배"), B(6, "배"),        # 전에 쓰던 말: 안 셈
+       P(10, "사과네", "label", word="사과"), B(12, "사과를 줘"),         # 처음 써 봄(조사 붙어도)
+       P(20, "책 있다", "label", word="책"), B(22, "책상"),               # '책상'은 '책'이 아님
+       P(30, "물이네", "label", word="물"), B(32, "물야", bases=["물"])]   # 사전 낱말로 봄
+labels, used = tm.name_learning(ev4)
+check("이름 들은 뒤 처음 써 봄(전에 쓰던 말·다른 낱말은 안 셈)", sorted(labels) == ["물", "배", "사과", "책"]
+      and used == {"사과": 12, "물": 32}, f"들음 {sorted(labels)} 써 봄 {used}")
+
+# 5) 혼잣말·부탁
+ev5 = [B(1, "사과 눌러 봐", "private_aloud"), B(2, "사과 눌러 봐", "private_inner"), P(3, "이거 열어 봐"),
+       {"tick": 3, "who": "person", "kind": "request", "intent": "request", "level": 1},
+       {"tick": 6, "who": "person", "kind": "request_end", "intent": "request", "level": 1, "good": True},
+       {"tick": 9, "who": "person", "kind": "request_end", "intent": "request", "level": 2, "good": False}]
+m5 = tm.measures(ev5)
+check("혼잣말은 차례가 아님·부탁", m5["말"] == 1 and m5["주고받기"] == 0 and m5["혼잣말(소리)"] == 1
+      and m5["혼잣말(속으로)"] == 1 and (m5["부탁 끝남"], m5["부탁 해냄"]) == (2, 1),
+      f"말 {m5['말']} 혼잣말 {m5['혼잣말(소리)']}/{m5['혼잣말(속으로)']} 부탁 {m5['부탁 해냄']}/{m5['부탁 끝남']}")
+
+# 6) 처음 생긴 걸음·절반
+ev6 = [B(1, "아", nwords=0), P(2, "응"),                                           # 주고받기(2) — '아'는 사전 낱말 아님
+       {"tick": 5, "who": "person", "kind": "request_end", "level": 1, "good": True},  # 가리킨 것 해냄(5)
+       P(8, "공이네", "label", word="공"), B(9, "공", nwords=1),                     # 이름 써 봄·첫 낱말(9)
+       B(15, "공 줘", nwords=2), B(20, "공?", nwords=1), B(25, "공 어디", nwords=1),   # 두 낱말(15)·묻기(20)·어디(25)
+       P(30, "어디 갔지"), B(31, "공"), P(32, "여기"), B(33, "공 여기", nwords=2)]     # 아기가 두 번 말한 주고받기(33)
+f = tm.firsts(ev6)
+want = {"주고받기": 2, "가리킨 것 해냄": 5, "같이 본 것 이름 써 봄": 9, "첫 낱말": 9, "두 낱말": 15, "묻기": 20,
+        "누가·뭐·어디·왜 묻기": 25, "두 번 이상 주고받기": 33}
+check("처음 생긴 걸음", f == want, str(f))
+r = tm.report(ev6, 34)
+check("앞 절반·뒤 절반으로 나눔", r["앞 절반"]["말"] == 5 and r["뒤 절반"]["말"] == 6, f"{r['앞 절반']['말']} {r['뒤 절반']['말']}")
+
+# 7) 시뮬에서 실제로 모임
+p = subprocess.run([sys.executable, "-B", "measure_turns.py", "3", "300", "."], text=True, encoding="utf-8",
+                   errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900,
+                   env=dict(os.environ, MEASURE_EVENTS="events_out.json"))
+line = [l for l in p.stdout.splitlines() if l.startswith("{")]
+got = json.loads(line[-1]) if line else {}
+evs = json.loads(open("events_out.json", encoding="utf-8").read()) if os.path.exists("events_out.json") else []
+both = (got.get("앞 절반") or {}).get("말", 0) + (got.get("뒤 절반") or {}).get("말", 0)
+kinds = {(e["who"], e["kind"]) for e in evs}
+check("시뮬 300걸음: 말이 모이고 셈이 나옴", p.returncode == 0 and both > 0 and ("person", "utter") in kinds
+      and all(k in got for k in ("앞 절반", "뒤 절반", "처음 생긴 걸음")),
+      f"exit {p.returncode} 말 {both} 종류 {sorted(kinds)[:8]} {p.stdout[-300:] if p.returncode else ''}")
+check("시뮬: 아기 말엔 사전 낱말이 붙음", all("bases" in e for e in evs if e["who"] == "baby" and e["kind"] in ("say", "ask")))
+print(f"{ok}/{ok} 통과")
