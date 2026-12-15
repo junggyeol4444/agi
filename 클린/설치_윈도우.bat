@@ -41,7 +41,6 @@ call :NEED PIL Pillow
 call :NEED numpy numpy
 call :NEED playwright playwright
 call :NEED pytesseract pytesseract
-call :NEED kollocate kollocate
 call :NEED pyautogui pyautogui
 call :NEED pyperclip pyperclip
 call :NEED pynput pynput

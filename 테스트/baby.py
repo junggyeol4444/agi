@@ -55,12 +55,6 @@ def set_setting(key, value):
         _OUT_SWITCH_N += 1
     if b is not None and key in ('internet', 'screen'):
         b.last_signal = None
-    if b is not None:
-        # 켜면 다음에 새 특징을 받아오도록 캐시를 비운다
-        if key == 'real_image':
-            b.world.vision_cache.clear()
-        elif key == 'real_sound':
-            b.world.audio_cache.clear()
     return True
 
 # 밖(다시 짜기 ⑦, 2026-12-14 사용자가 정함): 밖 스위치를 켠 때(사이트에서 누른 것도 사용자가 곁에 있다는 뜻)
@@ -132,114 +126,15 @@ class World:
         self.nouns=[]     # 사전에서 온 명사(문장 어순용)
         self.subjects=[]  # (구) 한국어 사람류
         self.subjects_by_lang={}  # 언어 -> 주어 후보 목록
-        self.subj_pairs_by_lang={}  # 언어 -> {동사: [주어]} (영어 nsubj 등)
         self.verbs=[]     # 사전에서 온 동사(문장 어순용)
         self.verbs_by_lang={}  # 언어별 동사 목록
-        self.collocations={}   # (구) 한국어 호환용
-        self.colloc_by_lang={}  # 언어 -> {동사: [어울리는 명사]} (의미 짝)
-        self.vision_cache={}  # 사물 -> 시각특징(한 번 본 건 기억; 사진은 저장 안 함)
-        self.sightings={}     # (33) 사물 -> 볼 때마다의 모습들(최대 3) — 일정한지 스스로 본다
-        self.vision_cache_sources={}
-        self.last_vision_source=None  # downloaded reference image != camera observation
-        self.audio_cache={}   # 사물 -> 청각특징(한 번 들은 건 기억; 소리는 저장 안 함)
-        self.audio_cache_sources={}
-        self.last_audio_source=None  # generated/downloaded audio != microphone observation
+        # (연어(어울리는 낱말 짝)와 예전 세상의 사물 그림·소리 칸은 2026-12-15에 뺌 — 할 일 #71. 진행기록 124)
         self.active_langs=["ko"]   # 사전을 넣은 언어(기본 한국어)
     def add_object(self, obj, word, lang="ko"):
         if obj not in self.objects: self.objects[obj]={}
         self.objects[obj][lang]=word
     def enable_lang(self, lang):
         if lang not in self.active_langs: self.active_langs.append(lang)
-    def _see(self, obj):
-        """사물을 본다 → 시각 특징.
-           핵심: 진짜 이미지 다운로드를 '그 자리에서 기다리지 않는다'.
-           - 이미 본 사물: 기억한 특징을 바로 준다(빠름).
-           - 처음 보는 사물: '이미지 받아줘'라고 주문만 남기고 지금은 None.
-             별도 일꾼(_img_worker)이 뒤에서 받아와 채운다 → 삶(자동)이 안 멈춘다."""
-        if not HAS_VISION:
-            self.last_vision_source=None
-            return None
-        if obj in self.vision_cache:
-            v = self.vision_cache[obj]
-            self.last_vision_source=self.vision_cache_sources.get(obj, "unknown_cached_image") if v and v != "_pending" else None
-            if v == "_pending":
-                return None                      # 아직 받는 중
-            # (33) 가끔 같은 걸 '다시 본다' — 볼 때마다 모습이 일정한지 스스로 알기 위해
-            try:
-                s = self.sightings.setdefault(obj, [v] if v else [])
-                if v and len(s) < 3 and self.rng.random() < 0.03:
-                    self._img_ensure_worker()
-                    self.img_queue.append((obj, len(s)))
-            except Exception:
-                pass
-            return v
-        # 처음 보는 사물 → 주문만 남기고 넘어간다
-        self.last_vision_source=None
-        self.vision_cache[obj] = "_pending"   # 중복 주문 방지 표시
-        try:
-            self._img_ensure_worker()
-            self.img_queue.append((obj, 0))
-        except Exception:
-            self.vision_cache[obj] = None
-        return None
-
-    def _img_ensure_worker(self):
-        """이미지 받는 별도 일꾼(백그라운드)을 한 번만 띄운다."""
-        import threading
-        if not hasattr(self, "img_queue"):
-            self.img_queue = []
-            self.img_lock = threading.Lock()
-            self._img_worker_on = False
-        if not self._img_worker_on:
-            self._img_worker_on = True
-            t = threading.Thread(target=self._img_worker, daemon=True)
-            t.start()
-
-    def _img_worker(self):
-        """주문된 사물의 진짜 이미지를 하나씩 받아 특징을 채운다(삶과 별개로)."""
-        import time as _t
-        while True:
-            obj = None
-            try:
-                if self.img_queue:
-                    item = self.img_queue.pop(0)
-                    obj, _nth = item if isinstance(item, tuple) else (item, 0)
-            except Exception:
-                obj = None
-            if obj is None:
-                _t.sleep(0.3); continue
-            try:
-                sig = vision.see(obj, use_real=SETTINGS['real_image'], nth=_nth)
-            except Exception:
-                sig = None
-            # 받은 특징을 채운다(못 받았으면 None으로 — 다음에 다시 시도 가능하게 지움)
-            if sig:
-                if self.vision_cache.get(obj) in (None, "_pending"):
-                    self.vision_cache[obj] = sig
-                    self.vision_cache_sources[obj] = "retrieved_image" if SETTINGS["real_image"] else "synthetic_image"
-                s = self.sightings.setdefault(obj, [])
-                if len(s) < 3:
-                    s.append(sig)   # (33) 이번에 본 모습 기록
-            else:
-                # 진짜 못 봤으면 '_pending' 표시를 지워서 나중에 다시 주문될 수 있게
-                if self.vision_cache.get(obj) == "_pending":
-                    self.vision_cache[obj] = None
-    def _hear(self, obj):
-        """사물의 소리를 듣는다 → 청각 특징. 한 번 들은 건 기억(소리 재다운로드/저장 안 함)."""
-        if not HAS_AUDIO:
-            self.last_audio_source=None
-            return None
-        if obj in self.audio_cache:
-            self.last_audio_source=self.audio_cache_sources.get(obj,"unknown_cached_audio") if self.audio_cache[obj] else None
-            return self.audio_cache[obj]
-        try:
-            sig = audio.hear(obj, use_real=SETTINGS['real_sound'])
-        except Exception:
-            sig = None
-        self.audio_cache[obj] = sig
-        if sig: self.audio_cache_sources[obj] = "retrieved_audio" if SETTINGS["real_sound"] else "synthetic_audio"
-        self.last_audio_source=("retrieved_audio" if SETTINGS["real_sound"] else "synthetic_audio") if sig else None
-        return sig
 
 
 def load_dictionary_into(world, levels=("초급",), pos=("명사",), limit=200, files=None, lang="ko"):
@@ -5044,25 +4939,17 @@ class Baby:
         return {
             "objects": w.objects, "obj_attr": w.obj_attr,
             "active_langs": list(w.active_langs),
-            "vision_cache": {k: v for k, v in w.vision_cache.items() if v != "_pending"},
-            "sightings": w.sightings,
-            "vision_cache_sources":w.vision_cache_sources,
-            "audio_cache_sources":w.audio_cache_sources,
-            "audio_cache": w.audio_cache,
-            "last_vision_source": w.last_vision_source, "last_audio_source": w.last_audio_source,
         }
 
     def _restore_world(self, state):
         if not isinstance(state, dict):
             return
         w = self.world
-        for key in ("objects", "obj_attr", "vision_cache", "sightings", "audio_cache", "vision_cache_sources", "audio_cache_sources"):
+        # (예전 기억 파일의 사물 그림·소리 칸 vision_cache·sightings·audio_cache 등은 2026-12-15에 그 기능과 함께 뺌 — 불러올 때 안 씀)
+        for key in ("objects", "obj_attr"):
             value = state.get(key)
             if isinstance(value, dict):
                 getattr(w, key).update(value)
-        for key in ("last_vision_source", "last_audio_source"):
-            if key in state:
-                setattr(w, key, state[key])
         if isinstance(state.get("active_langs"), list):
             w.active_langs = list(state["active_langs"])
 
@@ -5446,31 +5333,6 @@ def _make(mem_len=2, restore=True):
         # 번역 연결: 한 사물에 여러 언어 달기(사과=apple=リンゴ).
         # 샘플 단어로 시작. 네 컴퓨터(USE_REAL_TRANSLATION=True)에선 더 많이 가능.
         link_translations_into(b.world, list(_SAMPLE_TRANSLATIONS.keys()))
-        # 명사-동사 의미 짝(연어) 로드 — '물 마시다'처럼 어울리는 짝.
-        try:
-            import collocation_loader
-            ko_verbs = b.world.verbs_by_lang.get('ko', [])[:120]
-            ko_pairs = collocation_loader.load_pairs(ko_verbs, topn=5)
-            b.world.colloc_by_lang['ko'] = ko_pairs
-            b.world.collocations = ko_pairs   # 구 호환
-        except Exception as e:
-            print('한국어 연어 건너뜀(kollocate 없음?):', e)
-        try:
-            import collocation_loader_en
-            # 영어는 동사 전체로(파일 작아 빠름)
-            en_pairs = collocation_loader_en.load_pairs(topn=5, min_score=4.0)
-            b.world.colloc_by_lang['en'] = en_pairs
-            # 영어 주어 짝(nsubj): people eat 같은. 세 단어 주어용.
-            if not hasattr(b.world, 'subj_pairs_by_lang'):
-                b.world.subj_pairs_by_lang = {}
-            b.world.subj_pairs_by_lang['en'] = collocation_loader_en.load_subjects(min_score=4.0)
-            # 영어 주어 후보 전체(목록)
-            allsub = set()
-            for vs in b.world.subj_pairs_by_lang['en'].values():
-                allsub.update(vs)
-            b.world.subjects_by_lang['en'] = [s for s in allsub if s in b.world.nouns] or list(allsub)
-        except Exception as e:
-            print('영어 의미짝 건너뜀:', e)
         # (백지 원칙) 태어날 때는 아무 단어도 미리 가르치지 않는다.
         #  세상엔 사물이 '존재'하지만(world.objects), 아기는 겪어서(보고+이름 듣고
         #  여러 번 반복해서) 스스로 알아간다. 번역 연결(사과=apple)도 아기가

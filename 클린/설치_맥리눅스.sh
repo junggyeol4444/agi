@@ -58,7 +58,6 @@ need PIL Pillow
 need numpy numpy
 need playwright playwright
 need pytesseract pytesseract
-need kollocate kollocate
 need pyautogui pyautogui
 need pyperclip pyperclip
 need pynput pynput
