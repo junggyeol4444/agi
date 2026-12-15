@@ -94,9 +94,11 @@ same = [B(1, "문의?"), P(2, "궁금한 것을 물어서 의논함.", bases=["�
 huh = [B(1, "사전 찾았네"), P(2, "응?"), B(3, "사전 찾았네"), P(4, "응?")]
 short = [P(1, "이건 시계야", bases=["시계"]), B(2, "시계?")]
 echo = [P(1, "시계 켜 봐", bases=["시계"]), B(2, "시계 켜 봐"), P(3, "그래, 시계", bases=["시계"]), B(4, "그래 시계")]
-v = [tm.is_conversation(x) for x in (conv, same, huh, short, echo)]
+asks = [P(1, "시계 검색해 봐", bases=["시계", "검색"]), B(2, "검색?"), P(3, "처음 화면으로 가 봐", bases=["처음", "화면"]),
+        B(4, "처음?")]                                                  # 물음만 잇달아(1~2살 '여러 번 묻기')
+v = [tm.is_conversation(x) for x in (conv, same, huh, short, echo, asks)]
 check("두 번 이상 주고받기(대화): 같은 이야기에 새 말 보탬 — 같은 말 되풀이·'응?'만 오감·한 번만 주고받음·사람 말 그대로 "
-      "따라 하기는 아님", v == [True, False, False, False, False], str(v))
+      "따라 하기·물음만 잇달아는 아님", v == [True, False, False, False, False, False], str(v))
 
 # 4) 같이 본 것 이름
 ev4 = [B(1, "배"), P(5, "배네", "label", word="배"), B(6, "배"),        # 전에 쓰던 말: 안 셈

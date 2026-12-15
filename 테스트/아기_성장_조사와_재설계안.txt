@@ -378,6 +378,16 @@ https://myhealth.alberta.ca/Health/Pages/conditions.aspx?hwid=ue5419)부터 '200
   Paruthi, Brooks, D'Ambrosio 외 (2016). Recommended amount of sleep for pediatric populations: a consensus statement
     of the American Academy of Sleep Medicine. Journal of Clinical Sleep Medicine 12(6), 785-786.
     https://doi.org/10.5664/jcsm.5866
+  (2026-12-15 더함 — 진행기록 123 '사람 순서로 2'에서 확인)
+  Ronfard, Zambrana, Hermansen, Kelemen (2018). Question-asking in childhood: A review of the literature and a
+    framework for understanding its development. Developmental Review 49, 101-120. https://doi.org/10.1016/j.dr.2018.05.002
+    (전문 — 가져오기 도구가 정리해 준 글로 읽음) 말 못 하는 아기도 가리키기로 정보를 구함: 12개월(Kovács 외 2014),
+    16개월(Begus·Southgate 2012). 첫해 물음은 거의 한 번씩, 1~2살 사이에 여러 물음이 잇달아 나오고, 18개월이면 대답을
+    못 받으면 계속 물음(Chouinard 2007 인용).
+  Moulin-Frier, Nguyen, Oudeyer (2014). Self-organization of early vocal development in infants and machines: the role
+    of intrinsic motivation. Frontiers in Psychology 4, 1006. https://doi.org/10.3389/fpsyg.2013.01006 (PMC 전문)
+    실력이 느는 쪽을 고르는 계산 모델에서 소리 내기 단계(소리 안 남 → 다듬지 않은 소리 → 다듬은 소리)가 미리 짜지
+    않아도 생김(9번 돌려 대부분, 돌릴 때마다 다름). 옹알이 단계에 대한 것 — 낱말 잇기는 다루지 않음.
 
 기관 자료
   CDC, Milestones in Action: By 3 Years. https://www.cdc.gov/act-early/milestones-in-action/3-years.html

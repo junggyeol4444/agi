@@ -25,7 +25,9 @@
   · 누가·뭐·어디·왜 묻기: 무엇을 묻는 말('사전이 뭐야?') — 그런 낱말 + 다른 덩어리, 묻는 끝('?'이나 '뭐야'처럼 그
     낱말로 끝남). 되묻는 '뭐?'·'뭐라고'와 '뭐 검색해 봐'(묻는 말 아님), 들은 말을 그대로 따라 한 것은 안 셈. (3살 CDC)
   · 두 번 이상 주고받기: 이쪽저쪽 두 번 넘게 이어진 대화(차례 4개 이상) 안에서 아기가 낱말 든 말을 두 번 이상 했고, 그중
-    하나는 사람이 바로 앞에 한 말의 이야기에 새 말을 보탬(같은 말을 또 하거나 '응?'만 오간 건 아님). (3살 CDC '적어도
+    하나는 사람이 바로 앞에 한 말의 이야기에 새 말을 보탬(같은 말을 또 하거나 '응?'만 오간 건 아님). 아기가 보탠 말 중
+    하나는 묻는 말이 아님 — 물음만 잇달아 한 것은 1~2살 사이에 생기는 '여러 번 묻기'(Ronfard 외 2018 리뷰: 첫해 물음은
+    거의 한 번씩, 1~2살 사이에 여러 물음이 잇달아 나옴 — Chouinard 2007 인용)라서 3살 대화와 따로 봄. (3살 CDC '적어도
     두 번 주고받는 대화')
 """
 import re
@@ -120,7 +122,7 @@ def is_combination(e, heard=()):
 def is_conversation(bout, heard=()):
     """두 번 이상 주고받는 대화(위 설명). heard — 이 주고받기 전에 들은 사람 말들: 아기가 보탠 말이 사람 말을 그대로
     따라 한 것('시계 켜 봐' ← '시계 켜 봐')이나 앞서 제가 한 말을 또 한 것이면 보탠 게 아님. 아기가 보탠 차례가 둘
-    이상이고, 그중 하나는 사람이 바로 앞에 한 말의 이야기를 이어야."""
+    이상이고, 그중 하나는 사람이 바로 앞에 한 말의 이야기를 잇고, 하나는 묻는 말이 아니어야."""
     groups = merged(bout)
     if len(groups) < 4:
         return False
@@ -128,6 +130,7 @@ def is_conversation(bout, heard=()):
     said = []
     own = 0                    # 아기가 보탠 말: 내용 낱말이 있고, 이 주고받기에서 처음 한 말이고, 사람 말을 따라 한 게 아님
     on_topic = False           # 그중 하나는 사람이 바로 앞에 한 말의 이야기를 이음
+    told = False               # 그중 하나는 묻는 말이 아님(물음만 이어진 건 '여러 번 묻기')
     for i, g in enumerate(groups):
         if g[0]["who"] != "baby":
             seen |= {_norm(p.get("text")) for p in g}
@@ -144,9 +147,10 @@ def is_conversation(bout, heard=()):
             if me not in said and me not in seen and content_words(e):
                 added = True
                 on_topic = on_topic or any(_uses(e, w) for w in topic)
+                told = told or not is_question(e.get("text"))
             said.append(me)
         own += added
-    return own >= 2 and on_topic
+    return own >= 2 and on_topic and told
 
 
 def _conversations(events, turns, start=None, end=None):
