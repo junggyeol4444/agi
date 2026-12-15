@@ -603,6 +603,13 @@ class SimPerson:
     # 같이 보기(③ 뒷부분, 보호자 1·2·6): 먼저 말을 꺼낼 때(그냥 말·물음) 아기가 보고 있는 것으로 할 비율, 할 일이 없을 때
     # 아기가 새로 연 것·고른 것에 이름을 붙여 주는 비율 — 둘 다 정해 둔 값(연구는 '보는 것에 대해 말한다'까지, 비율은 없음)
     FOLLOW_IN = 0.8
+    # 이름 붙여 주거나 아기 말을 받아 준 뒤(이야기 — mention) 아기 차례를 기다리는 걸음: 주고받기가 끊기는 쉼과 같게 —
+    # 연구는 2~3초 안에 받으면 이어진 것(Zhang 외 2024 2초, Gratier 외 2015 3초), 시뮬은 ③ 받아 줌·⑧ 셈과 같은 짝으로
+    # 2걸음 넘게 쉬면 끝(3걸음째 그만 기다림). 전에는 12걸음(정해 둔 값)을 기다려서, 아기가 자주 말을 걸면 사람이 늘
+    # 기다리는 중이라 먼저 가리키며 시키는 일(④)이 230걸음 넘어서야 처음 나왔다(⑧ 재 보니 — 2026-12-15).
+    MENTION_WAIT = 3
+    # 기다림이 끝난 뒤에도 그 이야기는 한동안 기억해서, 아기가 그걸 찾아 보이면 알아봐 준다(③ 'X 찾았네'). 옛 12걸음.
+    TOPIC_MEMORY = 12
     LABEL_RATE = 0.3
     # 시키는 말(다시 짜기 ④ — CDC 이정표: 15개월 손짓+말, 18개월 손짓 없이 한 단계, 30개월 두 단계). 사람은 아기가 해낸 만큼
     # 다음 단계로 올린다(아기 나이 시계가 아니라 사람이 본 것으로 — 사람 쪽 사정). 시키는 건 아기가 지금 보고 있는 것만.
@@ -953,14 +960,26 @@ class SimPerson:
         self.help[it] = round(h, 3)
         self.hint_log = (self.hint_log + [[it, n, bool(ok), p.get("asked", 0)]])[-1000:]
 
+    # 이야깃거리가 아닌 말(사람이 아는 것): 묻는 말·되묻는 말·대답 말·가리키는 말. 아기가 이걸 따라 해도 '응, 뭐라고'처럼
+    # 그걸 이야깃거리로 받지 않는다(⑧ 재 보니 씨앗 7에서 아기 '뭐라고?' ↔ 사람 '응, 뭐라고'가 822번 돌았다 — 2026-12-15)
+    NOT_TOPICS = frozenset(("뭐", "뭐라고", "무엇", "누구", "누가", "어디", "언제", "왜", "어떻게", "응", "몰라", "그래",
+                            "아니", "이거", "이건", "저거", "그거", "여기", "거기"))
+
     def _topic_of(self, said, screen):
-        """아기 말에서 알아들을 낱말(이야깃거리): 지금 화면에 있는 이름 먼저, 아니면 사전에 있는 말(토씨 하나 떼어 봄).
+        """아기 말에서 알아들을 낱말(이야깃거리): 지금 화면에서 눈에 띄는 이름(제목·누를 수 있는 것·아이콘·아기가 친 것)
+        먼저, 아니면 사전에 있는 말(토씨 하나 떼어 봄). 글 속 아무 낱말은 아님(전엔 화면 글의 낱말 모두였다).
         사람 쪽 사정 — 아기는 이 규칙을 모른다."""
         names = set()
-        for w in list(getattr(screen, "words", None) or []) + [getattr(screen, "title", None) or ""]:
+        salient = [getattr(screen, "title", None) or ""] + sorted(str(x) for x in (getattr(screen, "links", None) or ()))
+        if getattr(screen, "kind", None) in ICON_KINDS:
+            salient += [str(x) for x in (getattr(screen, "words", None) or [])]
+        for t in getattr(screen, "typed", None) or []:
+            salient += split_words(t)
+        for w in salient:
             w = str(w or "")
             if w:
                 names.update((w, w.rsplit(".", 1)[0]))
+        names -= self.NOT_TOPICS
         found = None
         for tok in split_words(said):
             for t in (tok,) + tuple(tok[:-len(e)] for e in self.ENDINGS if tok.endswith(e) and len(tok) > len(e)):
@@ -968,7 +987,7 @@ class SimPerson:
                 if base in names:
                     return base
                 base = strip_josa(t, self.source.vocab)
-                if found is None and base in self.source.vocab:
+                if found is None and base in self.source.vocab and base not in self.NOT_TOPICS:
                     found = base
         return found
 
@@ -1159,6 +1178,7 @@ class SimPerson:
 
     def maybe_talk(self, screen):
         said, self._heard = self._heard, None
+        self._calls = getattr(self, "_calls", 0) + 1      # 몇 번째 걸음인가(사람 쪽에서 센 것 — 이야기 기억에 씀)
         self._watch_writing(screen)
         if self.away > 0:                         # 자리에 없다: 듣지도 보지도 못함
             self.away -= 1
@@ -1294,7 +1314,8 @@ class SimPerson:
                 p["noticed"] = True
                 p["age"] = 0
                 return {"type": "utter", "text": self._talk_rng.choice(FOUND_SAYINGS)(p["word"])}
-            wait = {"mention": 12, "question": self.QUESTION_PATIENCE, "why": self.QUESTION_PATIENCE}.get(p["intent"], self.PATIENCE)
+            wait = {"mention": self.MENTION_WAIT, "question": self.QUESTION_PATIENCE,
+                    "why": self.QUESTION_PATIENCE}.get(p["intent"], self.PATIENCE)
             if p["intent"] in ("question", "why") and getattr(screen, "title", None) == p["word"]:
                 p["looked"] = True                   # 물은 그걸 아기가 찾아보는 게 보인다
             if p.get("demo") or p.get("looked"):
@@ -1322,11 +1343,23 @@ class SimPerson:
                     page = self.source.page(p["word"])
                     tell = self.reason_of(p["word"]) if p["intent"] == "why" else (page or {}).get("text")
                     return {"type": "teach", "word": p["word"], "text": tell} if tell else None
+                if p["intent"] == "mention" and not p.get("noticed"):
+                    self.recent_topic = {"word": p["word"], "at": self._calls}   # 이야기는 한동안 기억(찾아 보이면 알아봄)
                 return None
             return None
         roll = self.rng.random()                  # 이 걸음에 말을 꺼낼지(세상 주사위 — 예전과 같은 차례로 굴림)
         if said is not None and self.talk_rate > 0:
             return self._reply_to(said, screen)       # 아기가 먼저 말을 걸었다: 바로 받는다(③)
+        rt = getattr(self, "recent_topic", None)
+        if rt is not None:
+            if self._calls - rt["at"] > self.TOPIC_MEMORY:
+                self.recent_topic = None
+            elif (screen.kind in ("page", "file") and str(screen.title or "").rsplit(".", 1)[0] == rt["word"]
+                  and self.talk_rate > 0):
+                # 조금 전에 이야기하던 그것을 아기가 찾아 보였다: 알아봐 주고 다시 아기 차례를 기다린다(③)
+                self.recent_topic = None
+                self.pending = {"intent": "mention", "word": rt["word"], "age": 0, "noticed": True}
+                return {"type": "utter", "text": self._talk_rng.choice(FOUND_SAYINGS)(rt["word"])}
         w = self._label_target(screen) if self.talk_rate > 0 else None
         if w is not None and self._talk_rng.random() < self.LABEL_RATE:
             # 아기가 새로 열거나 고른(가리킨) 것에 곧바로 이름을 붙여 준다 — 이어서 기다림(③ 보호자 2·6)

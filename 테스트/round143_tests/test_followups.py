@@ -4,6 +4,8 @@
      (사람이 '응?') 낱말만 올려 묻기를 많이 고른다. 배운 것은 저장된다.
   2. 가짜 부모(시험용 SimPerson)는 귀띔한 걸 아기가 안 하면 걸음마다 되풀이하지 않고 HINT_GAP걸음 기다렸다 같은 말을 다시 한다.
      기다리는 동안 아기가 하면 그 걸음에 알아챈다(다음 귀띔은 HINT_GAP 뒤). 화면이 바뀌어 못 하게 되면 지금 화면에서 새로 귀띔.
+  3. (2026-12-15 사람 순서로) 가짜 부모는 이야기 뒤 아기 차례를 MENTION_WAIT걸음만 기다리고 그 뒤엔 먼저 말을 꺼낼 수 있다.
+     이야기는 TOPIC_MEMORY걸음 기억해 찾아 보이면 알아봐 준다. 이야깃거리는 눈에 띄는 이름·사전 낱말만.
 """
 import random
 
@@ -100,8 +102,51 @@ def part_hint_spacing():
     return out
 
 
+def part_mention_wait():
+    """3. 가짜 부모: 이야기(이름 붙이기·받아 주기) 뒤 아기 차례는 MENTION_WAIT걸음만 기다림 — 그 뒤엔 먼저 말을 꺼낼 수
+    있음. 이야기는 TOPIC_MEMORY걸음 기억해서 아기가 그걸 찾아 보이면 알아봐 줌. 이야깃거리는 눈에 띄는 이름·사전 낱말만
+    ('뭐라고'·'응'·'몰라' 같은 말이나 화면 글의 아무 낱말은 아님)."""
+    out = []
+    env = cw.ComputerWorld(cw.SimSource(ENTRIES), seed=4, files=cw.SimFiles(ENTRIES))
+    p = env.person
+    p.AWAY_RATE = 0.0
+    home = env._home()
+    p.pending = {"intent": "mention", "word": "사과", "age": 0, "label": True}
+    ends = []
+    for _ in range(p.MENTION_WAIT):
+        p._heard = None
+        r = p.maybe_talk(home)
+        ends.append(p.pending is None)
+    p.talk_rate = 1.0
+    p._heard = None
+    nxt = p.maybe_talk(home)                              # 기다림이 끝났으니 먼저 말을 꺼냄
+    out.append(check(f"이야기 뒤 {p.MENTION_WAIT}걸음만 기다림({ends}), 그 뒤 먼저 말 꺼냄: {nxt and nxt.get('text')}",
+                     ends == [False] * (p.MENTION_WAIT - 1) + [True] and nxt is not None and nxt.get("text")))
+    # 기다림이 끝난 이야기를 아기가 찾아 보임 → 알아봐 줌
+    env2 = cw.ComputerWorld(cw.SimSource(ENTRIES), seed=4, files=cw.SimFiles(ENTRIES))
+    q = env2.person
+    q.AWAY_RATE = 0.0
+    q.talk_rate = 0.0                                     # 먼저 말 꺼내지 않게(알아봐 주는 것만 봄)
+    q.pending = {"intent": "mention", "word": "사과", "age": 0, "label": True}
+    for _ in range(q.MENTION_WAIT + 1):
+        q._heard = None
+        q.maybe_talk(env2._home())
+    page = cw.Screen("page", "사과", ["사과", "사과나무의", "열매"], set())
+    q._heard = None
+    q.talk_rate = 0.2
+    found = q.maybe_talk(page)
+    out.append(check(f"기다림이 끝난 뒤 찾아 보이면 알아봐 줌: {found and found.get('text')}, 이어 기다림 {q.pending}",
+                     found is not None and found["text"] in {f("사과") for f in cw.FOUND_SAYINGS}
+                     and (q.pending or {}).get("word") == "사과"))
+    # 이야깃거리
+    t = [p._topic_of(x, page) for x in ("뭐라고?", "사과 뭐라고", "응, 몰라", "열매")]
+    out.append(check(f"이야깃거리: '뭐라고?' {t[0]}, '사과 뭐라고' {t[1]}, '응, 몰라' {t[2]}, 글 속 낱말 '열매' {t[3]}",
+                     t == [None, "사과", None, None]))
+    return out
+
+
 def main():
-    out = part_word_question() + part_hint_spacing()
+    out = part_word_question() + part_hint_spacing() + part_mention_wait()
     print(f"{sum(out)}/{len(out)} 통과")
     return 0 if all(out) else 1
 

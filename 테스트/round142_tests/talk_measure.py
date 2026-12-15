@@ -8,7 +8,8 @@
   사람 차례: 아기에게 한 말 모두(utter·label·teach·tone·answer·thanks·knew·away·back …, 글이 있는 것)
     "about": 무엇에 대한 말인가(있으면) · label이면 "word": 이름 붙인 것(아기가 보거나 새로 열거나 고른 것)
   차례 아님: request(부탁 시작 — intent, level) · request_end(부탁 끝 — intent, level, good)
-  "nwords": 그 말 속 사전 낱말 수 · "bases": 그 말 속 사전 낱말(조사·끝을 뗀 것) — 재는 쪽이 사전으로 붙임.
+  "nwords": 그 말 속 낱말 수(사전 낱말과 화면에 보인 이름 — 띄어 쓴 것도 한 덩어리, 조사·끝을 뗀 것) ·
+  "bases": 그 낱말들 · "nitems": 그 말이 몇 덩어리인가(낱말 + 그 밖의 말 '줘'·'찾아봐' …) — 재는 쪽이 붙임.
     없으면 띄어 쓴 덩어리로 셈(덩어리 수, 덩어리가 그 말이거나 그 말+조사·끝).
 
 주고받기(bout): 말 사이가 GAP걸음 안이면 이어진 것. 연구에선 엄마 말과 3초 안(Gratier 외 2015), 보호자가 2초 안
@@ -17,6 +18,15 @@
 차례(turn): 한쪽이 말을 넘기기 전까지 한 말 — 잇달아 한 말은 한 차례로 셈(사람이 같은 귀띔을 몇 번 되풀이해도 차례가
   늘지 않게). 그래서 주고받기 한 번의 차례 수 = 말이 이쪽저쪽으로 넘어간 수 + 1.
 나이·낱말 수 문턱은 두지 않는다(재설계안 1-5). 처음 생긴 걸음만 보고 순서를 본다(firsts).
+처음 생긴 걸음은 재설계안 1-5에 적은 이정표 뜻대로 센다(2026-12-15 — 처음 셈은 이정표가 아닌 것도 셌다):
+  · 두 낱말: 두 덩어리 이상을 이어 말함('사과 줘'), 그중 하나는 낱말. 전에 들은 사람 말을 그대로 따라 한 것과 읽은 글을
+    소리 내 말한 것("why": 말:읽은 것)은 아님(스스로 이어 붙인 말만). 띄어 쓴 이름 하나('제목 없음', '가사 행위')는
+    한 덩어리. (24개월 '두 낱말 짧은 말')
+  · 누가·뭐·어디·왜 묻기: 무엇을 묻는 말('사전이 뭐야?') — 그런 낱말 + 다른 덩어리, 묻는 끝('?'이나 '뭐야'처럼 그
+    낱말로 끝남). 되묻는 '뭐?'·'뭐라고'와 '뭐 검색해 봐'(묻는 말 아님), 들은 말을 그대로 따라 한 것은 안 셈. (3살 CDC)
+  · 두 번 이상 주고받기: 이쪽저쪽 두 번 넘게 이어진 대화(차례 4개 이상) 안에서 아기가 낱말 든 말을 두 번 이상 했고, 그중
+    하나는 사람이 바로 앞에 한 말의 이야기에 새 말을 보탬(같은 말을 또 하거나 '응?'만 오간 건 아님). (3살 CDC '적어도
+    두 번 주고받는 대화')
 """
 import re
 
@@ -25,13 +35,13 @@ WH = ("누가", "누구", "뭐", "무엇", "어디", "왜")              # 재�
 REPAIRS = ("응?", "뭐?", "어?")                                # 사람이 되묻는 말: 이것과 같거나 '뭐라고'로 시작
 BABY_TURNS = ("say", "ask")
 NOT_TURNS = ("private_aloud", "private_inner", "request", "request_end")
-_SPLIT = re.compile(r"[\s\.,!?\"'“”‘’()\[\]{}<>:;·…~\-–—/]+")
+_SPLIT = re.compile(r"[\s,!?\"'“”‘’()\[\]{}<>:;·…~\-–—/]+")     # '.'은 이름 안('사전.exe')이면 안 나눔
 _TAILS = ("으로", "이야", "이네", "을", "를", "이", "가", "은", "는", "도", "에", "로", "의", "와", "과", "만",
           "야", "요", "네", "지")                               # bases가 없을 때만: 덩어리 = 낱말 + 이것
 
 
 def words_of(text):
-    return [t for t in _SPLIT.split(str(text or "")) if t]
+    return [t.strip(".") for t in _SPLIT.split(str(text or "")) if t.strip(".")]
 
 
 def is_turn(e):
@@ -43,12 +53,27 @@ def is_turn(e):
 
 
 def is_question(text):
+    """묻는 말: '?'로 끝나거나 누가·뭐·어디·왜로 끝남('사과 뭐야'). '뭐 검색해 봐'처럼 그 낱말이 들어만 간 건 아님."""
     t = str(text or "").strip()
-    return t.endswith("?") or is_wh(t)
+    toks = words_of(t)
+    return t.endswith("?") or bool(toks and toks[-1].startswith(WH))
+
+
+READ_ALOUD = "말:읽은 것"                                       # 아기가 읽은 글을 소리 내 말함(그 말을 고른 까닭)
+# 무엇을 가리키는 말이 아닌 낱말(묻는 말·대답 말·가리키는 말·나·너): 이어 말하기·대화에서 '내용 낱말'로 안 셈
+FUNCTION_WORDS = frozenset(("뭐", "뭐라고", "무엇", "누구", "누가", "어디", "언제", "왜", "어떻게", "응", "몰라", "그래",
+                            "아니", "네", "예", "이거", "이건", "저거", "그거", "여기", "거기", "저기", "내", "나", "너",
+                            "이", "그", "저"))
+
+
+def content_words(e):
+    """그 말 속 내용 낱말(무엇을 가리키는 낱말) — FUNCTION_WORDS는 뺌."""
+    ws = e.get("bases") if e.get("bases") is not None else words_of(e.get("text"))
+    return [w for w in ws if w not in FUNCTION_WORDS]
 
 
 def is_wh(text):
-    return any(w.startswith(WH) for w in words_of(text))
+    return any(w.startswith(WH) and not w.startswith("뭐라고") for w in words_of(text))
 
 
 def is_repair(text):
@@ -59,6 +84,81 @@ def is_repair(text):
 def nwords(e):
     n = e.get("nwords")
     return len(words_of(e.get("text"))) if n is None else n
+
+
+def nitems(e):
+    n = e.get("nitems")
+    return len(words_of(e.get("text"))) if n is None else n
+
+
+def _norm(text):
+    return " ".join(words_of(text))
+
+
+def _heard_set(heard):
+    return heard if isinstance(heard, (set, frozenset)) else {_norm(h) for h in heard}
+
+
+def is_wh_question(e, heard=()):
+    """무엇을 묻는 누가·뭐·어디·왜 물음(위 설명) — 되묻는 말·맨 '뭐?'·묻는 끝이 없는 말·들은 말 그대로는 아님.
+    heard — 그 전에 들은 사람 말들."""
+    text = str(e.get("text") or "").strip()
+    toks = words_of(text)
+    if not toks or is_repair(text) or not is_wh(text) or nitems(e) < 2 or _norm(text) in _heard_set(heard):
+        return False
+    return text.endswith("?") or (toks[-1].startswith(WH) and not toks[-1].startswith("뭐라고"))
+
+
+def is_combination(e, heard=()):
+    """두 낱말 이어 말하기(위 설명): heard — 그 전에 들은 사람 말들(그대로 따라 한 건 아님). 읽은 글 말하기도 아님.
+    덩어리 중 하나는 내용 낱말('그래 뭐라고'처럼 묻는 말·대답 말만 이은 건 아님)."""
+    if nitems(e) < 2 or not content_words(e) or e.get("why") == READ_ALOUD:
+        return False
+    return _norm(e.get("text")) not in _heard_set(heard)
+
+
+def is_conversation(bout, heard=()):
+    """두 번 이상 주고받는 대화(위 설명). heard — 이 주고받기 전에 들은 사람 말들: 아기가 보탠 말이 사람 말을 그대로
+    따라 한 것('시계 켜 봐' ← '시계 켜 봐')이나 앞서 제가 한 말을 또 한 것이면 보탠 게 아님. 아기가 보탠 차례가 둘
+    이상이고, 그중 하나는 사람이 바로 앞에 한 말의 이야기를 이어야."""
+    groups = merged(bout)
+    if len(groups) < 4:
+        return False
+    seen = set(_heard_set(heard))
+    said = []
+    own = 0                    # 아기가 보탠 말: 내용 낱말이 있고, 이 주고받기에서 처음 한 말이고, 사람 말을 따라 한 게 아님
+    on_topic = False           # 그중 하나는 사람이 바로 앞에 한 말의 이야기를 이음
+    for i, g in enumerate(groups):
+        if g[0]["who"] != "baby":
+            seen |= {_norm(p.get("text")) for p in g}
+            continue
+        topic = set()
+        if i > 0:
+            for p in groups[i - 1]:
+                topic |= set(p.get("bases") or words_of(p.get("text")))
+                topic |= {x for x in (p.get("about"), p.get("word")) if x}
+            topic -= FUNCTION_WORDS
+        added = False
+        for e in g:
+            me = _norm(e.get("text"))
+            if me not in said and me not in seen and content_words(e):
+                added = True
+                on_topic = on_topic or any(_uses(e, w) for w in topic)
+            said.append(me)
+        own += added
+    return own >= 2 and on_topic
+
+
+def _conversations(events, turns, start=None, end=None):
+    """[start,end)의 주고받기 중 대화인 것(그 전에 들은 사람 말을 같이 봄)."""
+    persons = [e for e in turns_of(events) if e["who"] == "person"]
+    out = []
+    for b in bouts_of(turns):
+        t0 = b[0]["tick"]
+        heard = {_norm(p.get("text")) for p in persons if p["tick"] < t0}
+        if is_conversation(b, heard):
+            out.append(b)
+    return out
 
 
 def _in(e, start, end):
@@ -173,7 +273,8 @@ def measures(events, start=None, end=None):
         "아기가 먼저 시작한 비율": round(sum(1 for b in bouts if b[0]["who"] == "baby") / len(bouts), 3) if bouts else 0.0,
         "사람이 되물음": repairs, "되물은 뒤 다시 말함": again, "그중 고쳐 말함": fixed,
         "아기가 되물음": asked_back,
-        "아기 물음": len(questions), "누가·뭐·어디·왜 물음": sum(1 for e in questions if is_wh(e.get("text"))),
+        "아기 물음": len(questions), "누가·뭐·어디·왜 물음": sum(1 for e in questions if is_wh_question(e)),
+        "대화(두 번 이상 주고받기)": len(_conversations(events, turns)),
         "같이 본 것 이름 들음": len(labels), "이름 들은 뒤 처음 써 봄": len(used),
         "혼잣말(소리)": sum(1 for e in inside if e.get("who") == "baby" and e.get("kind") == "private_aloud"),
         "혼잣말(속으로)": sum(1 for e in inside if e.get("who") == "baby" and e.get("kind") == "private_inner"),
@@ -181,33 +282,80 @@ def measures(events, start=None, end=None):
     }
 
 
+# 사람 순서(재설계안 3-4): 단계마다 묶음 — 마지막 단계의 '묻기(누가·뭐·어디·왜)·두 번 이상 주고받기'는 같은 단계(3살).
+# 한두 낱말 물음('사과?')은 재설계안 1-5대로 두 낱말과 같은 단계(24개월 '두 낱말 짧은 말, 한두 낱말 물음').
+STAGES = (("주고받기",), ("가리킨 것 해냄",), ("첫 낱말",), ("두 낱말", "묻기"), ("누가·뭐·어디·왜 묻기", "두 번 이상 주고받기"))
+ORDER = tuple(k for st in STAGES for k in st)
+
+
+def _first(xs):
+    xs = [x for x in xs if x is not None]
+    return int(min(xs)) if xs else None                  # 몇 걸음째(걸음 안의 차례 값은 버림)
+
+
 def firsts(events):
     """처음 생긴 걸음(재설계안 3-4의 순서: 소리 주고받기 → 같이 보기·가리키기 → 첫 낱말 → 두 낱말 → 묻기(누가·뭐·어디·왜)·
-    두 번 이상 주고받기). 안 생겼으면 None."""
+    두 번 이상 주고받기 — 이정표 뜻대로, 위 설명). 안 생겼으면 None. '묻기'(한두 낱말 물음 포함)는 두 낱말과 같은 단계,
+    '같이 본 것 이름 써 봄'은 순서 목록 밖에서 덧붙여 봄."""
     turns = turns_of(events)
     bouts = bouts_of(turns)
     baby = [e for e in turns if e["who"] == "baby"]
     _, used = name_learning(events)
     pointed = [e["tick"] for e in events if e.get("kind") == "request_end" and e.get("level") == 1 and e.get("good")
                and e.get("tick") is not None]
-
-    def first(xs):
-        xs = [x for x in xs if x is not None]
-        return int(min(xs)) if xs else None              # 몇 걸음째(걸음 안의 차례 값은 버림)
+    combos, whs, heard = [], [], set()
+    for e in turns:                                       # 그 전에 들은 사람 말(그대로 따라 한 건 스스로 이은 말이 아님)
+        if e["who"] == "person":
+            heard.add(_norm(e.get("text")))
+            continue
+        if is_combination(e, heard):
+            combos.append(e["tick"])
+        if is_wh_question(e, heard):
+            whs.append(e["tick"])
+    def exchanged(b):                                    # 그 주고받기에서 처음으로 다른 쪽이 받은 걸음
+        return next((e["tick"] for e in b if e["who"] != b[0]["who"]), None)
 
     return {
-        "주고받기": first(b[-1]["tick"] for b in bouts),
-        "가리킨 것 해냄": first(pointed),
-        "같이 본 것 이름 써 봄": first(used.values()),
-        "첫 낱말": first(e["tick"] for e in baby if nwords(e) >= 1),
-        "두 낱말": first(e["tick"] for e in baby if nwords(e) >= 2),
-        "묻기": first(e["tick"] for e in baby if is_question(e.get("text"))),
-        "누가·뭐·어디·왜 묻기": first(e["tick"] for e in baby if is_wh(e.get("text"))),
-        "두 번 이상 주고받기": first(b[-1]["tick"] for b in bouts if baby_turns(b) >= 2),
+        "주고받기": _first(exchanged(b) for b in bouts),
+        "가리킨 것 해냄": _first(pointed),
+        "첫 낱말": _first(e["tick"] for e in baby if nwords(e) >= 1),
+        "두 낱말": _first(combos),
+        "누가·뭐·어디·왜 묻기": _first(whs),
+        "두 번 이상 주고받기": _first(b[-1]["tick"] for b in _conversations(events, turns)),
+        "묻기": _first(e["tick"] for e in baby if is_question(e.get("text"))),
+        "같이 본 것 이름 써 봄": _first(used.values()),
     }
+
+
+def firsts_old(events):
+    """⑧ 처음 셈(2026-12-14) — 견주어 보려고 남김: 두 낱말 = 사전 낱말 2개, 누가·뭐·어디·왜 = 그 낱말이 들어감,
+    두 번 이상 주고받기 = 아기가 두 차례 이상인 주고받기."""
+    turns = turns_of(events)
+    bouts = bouts_of(turns)
+    baby = [e for e in turns if e["who"] == "baby"]
+    return {"두 낱말": _first(e["tick"] for e in baby if nwords(e) >= 2),
+            "누가·뭐·어디·왜 묻기": _first(e["tick"] for e in baby if is_wh(e.get("text"))),
+            "두 번 이상 주고받기": _first(b[-1]["tick"] for b in bouts if baby_turns(b) >= 2)}
+
+
+def order_check(f):
+    """사람 순서(STAGES)와 견줌: 앞 단계의 것보다 먼저 생긴 것들 [(뒤에 와야 할 것, 먼저 와야 할 것)].
+    같은 걸음·같은 단계 안의 앞뒤는 어긋남 아님. 앞 단계의 것이 아직 안 생겼는데 생긴 것도 어긋남."""
+    out = []
+    for i, stage in enumerate(STAGES):
+        for later in stage:
+            for prev in STAGES[:i]:
+                for earlier in prev:
+                    a, b = f.get(earlier), f.get(later)
+                    if b is not None and (a is None or b < a):
+                        out.append((later, earlier))
+    return out
 
 
 def report(events, steps):
     """앞 절반·뒤 절반(같은 아기가 겪을수록 나아지나 — 12-08 사용자가 정한 재는 법과 같게) + 처음 생긴 걸음."""
     mid = steps / 2
-    return {"앞 절반": measures(events, 0, mid), "뒤 절반": measures(events, mid, None), "처음 생긴 걸음": firsts(events)}
+    f = firsts(events)
+    return {"앞 절반": measures(events, 0, mid), "뒤 절반": measures(events, mid, None), "처음 생긴 걸음": f,
+            "사람 순서와 어긋남": [f"{a}: {b}보다 먼저" for a, b in order_check(f)],
+            "처음 생긴 걸음(⑧ 처음 셈)": firsts_old(events)}

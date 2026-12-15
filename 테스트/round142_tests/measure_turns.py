@@ -34,40 +34,93 @@ except ImportError:
 seed, steps, out = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 baby.MEMORY_FILE = str(pathlib.Path("memory.json").resolve())
 random.seed(seed)
+import re as _re
 EV = []
 NOW = [None]                                              # 지금 걷고 있는 세상(사람 말에 걸음 수를 붙이려고)
 VOCAB = [None]
+NAMES = set()                                             # 화면에 보인 이름(아이콘·창 제목 — 띄어 쓴 것도 하나)
+KNOWN = [set()]
 ENDS = ("이야", "이네", "야", "요", "네", "지")            # 시뮬 사람이 붙이는 말끝(computer_world) — 낱말 찾을 때만
+_TOK = _re.compile(r"[\s,!?\"'“”‘’()\[\]{}<>:;·…~\-–—/]+")
+
+
+def _see(screen):
+    """화면에 보인 이름을 적어 둔다(말 속에서 한 덩어리로 알아보려고)."""
+    k = getattr(screen, "kind", None)
+    new = set()
+    if k in ("home", "folder"):
+        new |= {str(t) for t in (getattr(screen, "words", None) or [])}
+    t = getattr(screen, "title", None)
+    if t and k in ("file", "output", "folder", "dict"):
+        new.add(str(t))
+    new |= {n.rsplit(".", 1)[0] for n in new if "." in n}
+    if not new <= NAMES:
+        NAMES.update(new)
+        KNOWN[0] = (VOCAB[0] or set()) | NAMES
 
 
 def _base(t):
-    v = VOCAB[0] or set()
-    b = cw.strip_josa(t, v)
+    known = KNOWN[0]
+    stem = t.rsplit(".", 1)[0] if "." in t else t
+    if stem != t and stem in known:
+        return stem
+    if t in known:
+        return t
+    b = cw.strip_josa(t, known)
     if b:
         return b
     for e in ENDS:
-        if t.endswith(e) and t[:-len(e)] in v:
+        if t.endswith(e) and t[:-len(e)] in known:
             return t[:-len(e)]
     return None
 
 
-def _words(text):
-    bs = [_base(t) for t in cw.split_words(text or "")]
-    return [x for x in bs if x]
+def _items(text):
+    """말을 덩어리로: 사전 낱말·보인 이름(띄어 쓴 것도 하나, 조사·끝 뗌)은 ('word', 낱말), 그 밖은 ('other', 덩어리)."""
+    toks = [t.strip(".") for t in _TOK.split(str(text or "")) if t.strip(".")]
+    out, i = [], 0
+    while i < len(toks):
+        hit = None
+        for j in range(min(len(toks), i + 4), i, -1):
+            b = _base(" ".join(toks[i:j]))
+            if b:
+                hit = (j, b)
+                break
+        if hit:
+            out.append(("word", hit[1]))
+            i = hit[0]
+        else:
+            out.append(("other", toks[i]))
+            i += 1
+    return out
 
 
 def _add(e):
-    if e.get("who") == "baby" and e.get("kind") in ("say", "ask"):
-        bs = _words(e.get("text"))
-        e["bases"], e["nwords"] = sorted(set(bs)), len(bs)
+    if e.get("text"):
+        its = _items(e.get("text"))
+        ws = [b for k, b in its if k == "word"]
+        e["bases"] = sorted(set(ws))
+        if e.get("who") == "baby":
+            e["nwords"], e["nitems"] = len(ws), len(its)
     EV.append(e)
 
+
+BABY = [None]
+WHY = [None]                                              # 아기가 그 말을 고른 까닭(말:읽은 것·말:들은 것 …)
+_bsay = baby.Baby._say
+def _say_why(self, env, text, to=None, who=None, why=None):
+    WHY[0] = why
+    try:
+        return _bsay(self, env, text, to=to, who=who, why=why)
+    finally:
+        WHY[0] = None
+baby.Baby._say = _say_why
 
 _say = cw.ComputerWorld.agent_say
 def agent_say(self, text, to=None):
     friend = getattr(self, "friend", None)
     if not (to == "친구" and friend is not None and friend.here > 0):       # 친구에게 한 말은 안 셈(부모 자리만)
-        _add({"tick": self.tick, "who": "baby", "kind": "say", "text": str(text)})
+        _add({"tick": self.tick, "who": "baby", "kind": "say", "text": str(text), "why": WHY[0]})
     return _say(self, text, to)
 cw.ComputerWorld.agent_say = agent_say
 
@@ -76,12 +129,16 @@ def step(self, action, prev_sit=None, years=None, query=None):
     NOW[0] = self
     if VOCAB[0] is None:
         VOCAB[0] = set(getattr(self.source, "vocab", None) or ())
+        KNOWN[0] = VOCAB[0] | NAMES
+    _see(self.screen)
     t0 = self.tick
     r = _step(self, action, prev_sit, years, query)
+    _see(self.screen)
     ans = getattr(self, "last_answer", None)
     if ans is not None and ans.get("who") != "친구":
         # 아기가 물음 칸으로 말하고 사람이 그 걸음 안에 대답함(사람의 다른 말보다 앞: 걸음 사이 값으로)
-        _add({"tick": t0 + 0.1, "who": "baby", "kind": "ask", "text": str(ans.get("asked") or "")})
+        _add({"tick": t0 + 0.1, "who": "baby", "kind": "ask", "text": str(ans.get("asked") or ""),
+              "why": getattr(BABY[0], "_said_self", None)})
         if not ans.get("nobody") and ans.get("text"):
             _add({"tick": t0 + 0.2, "who": "person", "kind": "answer", "text": str(ans["text"]), "about": ans.get("word")})
     return r
@@ -130,6 +187,7 @@ if hasattr(baby.Baby, "_private_guide"):                  # ⑥ 혼잣말이 있
 
 import time as _time
 b = baby.Baby()
+BABY[0] = b
 _t0 = _time.time()
 b.live(steps)
 w = b._active_world()
