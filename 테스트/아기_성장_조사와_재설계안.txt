@@ -387,6 +387,10 @@ https://myhealth.alberta.ca/Health/Pages/conditions.aspx?hwid=ue5419)부터 '200
   Chouinard (2007). Children's questions: a mechanism for cognitive development. Monographs of the Society for Research
     in Child Development 72(1). https://doi.org/10.1111/j.1540-5834.2007.00412.x (PubMed 초록만 — 전문 안 읽음)
     연구 2(부모 68명의 일기, 1~5살): 말로 묻기 전의 아기도 몸짓·소리로 정보를 구함.
+  Kovács, Tauzin, Téglás, Gergely, Csibra (2014). Pointing as epistemic request: 12-month-olds point to receive new
+    information. Infancy 19(6), 543-557. https://doi.org/10.1111/infa.12060 (PMC 전문)
+    12개월 아기 32명씩 두 실험: 가리키면 새 정보를 주는 어른에게 더 자주 가리킴(.83 대 .64, .86 대 .67) — 가리키기가
+    정보를 묻는 몸짓으로도 쓰임. 같이 보려는 마음으로 가리키는 것도 있을 수 있다고 저자가 씀.
   Moulin-Frier, Nguyen, Oudeyer (2014). Self-organization of early vocal development in infants and machines: the role
     of intrinsic motivation. Frontiers in Psychology 4, 1006. https://doi.org/10.3389/fpsyg.2013.01006 (PMC 전문)
     실력이 느는 쪽을 고르는 계산 모델에서 소리 내기 단계(소리 안 남 → 다듬지 않은 소리 → 다듬은 소리)가 미리 짜지
