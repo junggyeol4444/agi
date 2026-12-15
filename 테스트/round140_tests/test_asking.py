@@ -33,6 +33,11 @@ def world(seed=1):
     return cw.ComputerWorld(cw.SimSource(ENTRIES), seed=seed, files=cw.SimFiles(ENTRIES))
 
 
+def said_as(text, base):
+    """시키는 말이 그 말투인가 — 모른다고 믿는 낱말엔 뒤에 꾸밈말이 붙을 수 있다(고를 것 3, round147 시험)."""
+    return text in base or any(text.startswith(b + " ") or text.startswith(b + ", ") for b in base)
+
+
 def stems(screen):
     return {str(w).rsplit(".", 1)[0] for w in screen.words} | {str(w) for w in screen.words}
 
@@ -49,11 +54,11 @@ def part_levels():
     p.ask_level = 3
     p3, e3 = p._visible_request(home)
     point_ok = (e1.get("point") in home.words and p1["word"] == e1["point"].rsplit(".", 1)[0]
-                and e1["text"] in {f(p1["word"]) for fs in cw.POINT_SAYINGS.values() for f in fs})
-    one_ok = ("point" not in e2 and e2["text"] in {f(p2["word"]) for fs in cw.ASK_SAYINGS.values() for f in fs}
+                and said_as(e1["text"], {f(p1["word"]) for fs in cw.POINT_SAYINGS.values() for f in fs}))
+    one_ok = ("point" not in e2 and said_as(e2["text"], {f(p2["word"]) for fs in cw.ASK_SAYINGS.values() for f in fs})
               and p2["word"] in stems(home))
     two_ok = (p3.get("via") == cw.FILES_LINK and p3["level"] == 3
-              and e3["text"] in {f(p3["via"], p3["word"]) for f in cw.TWO_STEP_SAYINGS})
+              and said_as(e3["text"], {f(p3["via"], p3["word"]) for f in cw.TWO_STEP_SAYINGS}))
     out.append(check(f"단계 1 가리키며 '{e1['text']}'+{e1.get('point')}, 단계 2 '{e2['text']}', 단계 3 '{e3['text']}'",
                      point_ok and one_ok and two_ok))
     opts = p._requestables(home)

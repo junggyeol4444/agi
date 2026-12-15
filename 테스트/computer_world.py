@@ -615,6 +615,12 @@ class SimPerson:
     # 다음 단계로 올린다(아기 나이 시계가 아니라 사람이 본 것으로 — 사람 쪽 사정). 시키는 건 아기가 지금 보고 있는 것만.
     ASK_LEVEL_UP = 3       # 이 단계 부탁을 귀띔·해 보임 없이 이만큼 해내면 다음 단계 — 정해 둔 값
     ASK_LEVEL_DOWN = 3     # 잇달아 이만큼 못 하면 한 단계 쉽게 — 정해 둔 값
+    # 낱말마다 아기 수준에 맞춰 말하기(고를 것 3 — Leung·Tunkel·Yurovsky 2021, Psychological Science 32(7): 24~29개월
+    # 41명, 부모가 아이가 안다고 믿는 동물은 짧게 부르고 모른다고 믿는 동물은 더 길게(꾸밈말·견줌을 붙여) 부름. 이름은 거의
+    # 늘 말함(94%). 안다고 믿은 걸 아이가 잘못 고르면 다음에 그걸 부를 때 더 길게. 모른다고 믿은 걸 아이가 맞게 골라도 믿음은
+    # 안 바꿈). 사람 쪽 사정 — 아기는 모른다. 사람이 '안다'고 믿는 건 아기가 그 낱말을 스스로 말하거나 쳐 넣은 걸 볼 때.
+    # 시키는 말(④)에만 씀 — 연구가 '고르라고 부르는 말'을 본 것이라서. 꾸밈말에 넣을 뜻풀이 낱말 수는 정해 둔 값.
+    DESCRIBE_WORDS = 8
     ENDINGS = ("이야", "야", "요", "네", "지")    # 사람이 아기 말을 알아들을 때 떼어 보는 끝(사람 쪽 사정)
 
     def __init__(self, source, rng, talk_rate=0.2, wrong_rate=0.1, unknown_rate=0.1):
@@ -641,6 +647,8 @@ class SimPerson:
         self.level_wins = 0
         self.level_fails = 0
         self.level_log = []           # [단계, 해냄, 귀띔 수, 해 보임] — 재는 데만 씀(아기는 못 봄)
+        self.knows = set()            # 아기가 안다고 사람이 믿는 낱말(아기가 말하거나 쳐 넣은 걸 봄 — 틀릴 수 있음)
+        self.ref_log = []             # [낱말, 안다고 믿었나, 덧붙인 꾸밈말 있나] — 재는 데만 씀(아기는 못 봄)
         self.away = 0                 # 자리를 비운 동안 남은 걸음
         self.beliefs = None           # 사람이 아는 파일 자리 {이름(확장자 뺌): 폴더} — 사람이 본 대로(틀릴 수 있음)
         self.demoing = None           # 사람이 직접 해 보이는 중인 부탁(아기 손 대신 사람 손으로 화면을 움직임)
@@ -1001,6 +1009,7 @@ class SimPerson:
             for w in split_words(t):
                 if w in native:
                     self.seen_written.add(w)
+                    self.knows.add(w)         # 쳐 넣을 줄 알면 안다고 믿는다(고를 것 3)
 
     def _in_view(self, screen):
         """아기가 지금 보고 있는 것 중 사람이 이름을 아는 것(한국어 표제어): 화면 제목, 골라 둔 것, 눈이 간 곳의 낱말 순.
@@ -1019,6 +1028,40 @@ class SimPerson:
                     out.append(c)
                     break
         return out
+
+    def _note_said(self, said):
+        """아기가 스스로 한 말에 든 낱말은 '안다'고 믿는다(고를 것 3 — 사람 쪽 사정, 틀릴 수 있음)."""
+        native = set(self.source.titles())
+        for t in split_words(said or ""):
+            if t in self.NOT_TOPICS:
+                continue
+            self.knows.add(t)
+            base = strip_josa(t, native)
+            if base:
+                self.knows.add(base)
+
+    def _describe(self, word, how, intent=None):
+        """모른다고 믿는 낱말에 붙이는 꾸밈말 한 마디(고를 것 3): 사전 낱말은 뜻풀이 앞부분, 아이콘은 무엇인지(폴더·글·프로그램)."""
+        if how == "press":
+            page = self.source.page(word)
+            if not page:
+                return None
+            first = re.split(r"(?<=[.!?])\s+|\n", str(page.get("text") or "").strip())[0]
+            ws = split_words(first)[:self.DESCRIBE_WORDS]
+            return f"{_josa(word, ('은', '는'))} {' '.join(ws)}" if ws else None
+        kind = {"folder_request": "폴더", "file_request": "글", "run_request": "프로그램"}.get(intent)
+        return f"{_josa(word, ('은', '는'))} {_josa(kind, ('이야', '야'))}" if kind else None
+
+    def _fit_to_baby(self, p, ev, how):
+        """시키는 말을 그 낱말을 아기가 아는지(사람 믿음)에 맞춘다: 안다고 믿으면 그대로(짧게), 모른다고 믿으면 꾸밈말을 붙임."""
+        w = p.get("word")
+        known = w in self.knows
+        desc = None if known else self._describe(w, how, p.get("intent"))
+        if desc:
+            ev = dict(ev, text=f"{ev['text']}, {desc}" if not ev["text"].endswith(("?", "!")) else f"{ev['text']} {desc}")
+            p["described"] = True
+        self.ref_log = (self.ref_log + [[w, known, bool(desc)]])[-1000:]
+        return p, ev
 
     def _label_target(self, screen):
         """아기가 방금 새로 연 것(그 화면 이름)이나 새로 고른 것(아이콘)이 사람이 아는 이름이면 그 이름. 아니면 None."""
@@ -1098,16 +1141,17 @@ class SimPerson:
             if two:
                 intent, word, a, b, path = rng.choice(two)
                 say_b = word if intent != "folder_request" else b
-                return ({"intent": intent, "word": word, "age": 0, "level": 3, "path": path, "via": a},
-                        {"type": "utter", "text": rng.choice(TWO_STEP_SAYINGS)(a, say_b)})
+                how = {"run_request": "start"}.get(intent, "open")
+                return self._fit_to_baby({"intent": intent, "word": word, "age": 0, "level": 3, "path": path, "via": a},
+                                         {"type": "utter", "text": rng.choice(TWO_STEP_SAYINGS)(a, say_b)}, how)
         opts = self._requestables(screen)
         if not opts:
             return None
         intent, word, name, how, path = rng.choice(opts)
         p = {"intent": intent, "word": word, "age": 0, "level": min(self.ask_level, 2), "path": path}
         if self.ask_level <= 1:
-            return p, {"type": "utter", "text": rng.choice(POINT_SAYINGS[how])(word), "point": name}
-        return p, {"type": "utter", "text": rng.choice(ASK_SAYINGS[how])(word)}
+            return self._fit_to_baby(p, {"type": "utter", "text": rng.choice(POINT_SAYINGS[how])(word), "point": name}, how)
+        return self._fit_to_baby(p, {"type": "utter", "text": rng.choice(ASK_SAYINGS[how])(word)}, how)
 
     def _level_after(self, p, ok):
         """시킨 걸 해냈나로 다음에 시킬 단계를 맞춘다(④ — 사람 쪽 사정, 아기가 해낸 만큼). 단계가 붙은 부탁만."""
@@ -1122,6 +1166,8 @@ class SimPerson:
         elif ok:
             self.level_fails = 0
         else:
+            # 안다고 믿었는데 못 했다: 이제 모른다고 보고 다음엔 꾸밈말을 붙여 길게 부른다(고를 것 3). 해냈을 땐 믿음을 안 바꿈.
+            self.knows.discard(p.get("word"))
             self.level_fails += 1
             self.level_wins = 0
             if self.level_fails >= self.ASK_LEVEL_DOWN and self.ask_level > 1:
@@ -1178,6 +1224,8 @@ class SimPerson:
 
     def maybe_talk(self, screen):
         said, self._heard = self._heard, None
+        if said is not None and self.away == 0:
+            self._note_said(said)                 # 아기가 말한 낱말은 안다고 믿는다(고를 것 3)
         self._calls = getattr(self, "_calls", 0) + 1      # 몇 번째 걸음인가(사람 쪽에서 센 것 — 이야기 기억에 씀)
         self._watch_writing(screen)
         if self.away > 0:                         # 자리에 없다: 듣지도 보지도 못함
@@ -1932,6 +1980,7 @@ class ComputerWorld:
                 "person_level": ([self.person.ask_level, self.person.level_wins, self.person.level_fails]
                                  if hasattr(self.person, "ask_level") else None),
                 "person_written": (sorted(self.person.seen_written)[:500] if hasattr(self.person, "seen_written") else None),
+                "person_knows": (sorted(self.person.knows)[:2000] if hasattr(self.person, "knows") else None),
                 # 자리 비움·사람이 아는 파일 자리·옮겨진 파일(다시 켜도 그대로 — 틀린 믿음이 이어지게)
                 "person_away": int(getattr(self.person, "away", 0) or 0),
                 "person_beliefs": (dict(self.person.beliefs) if isinstance(getattr(self.person, "beliefs", None), dict)
@@ -1969,6 +2018,8 @@ class ComputerWorld:
                 self.person.help = dict(d["person_help"])
             if hasattr(self.person, "seen_written") and isinstance(d.get("person_written"), list):
                 self.person.seen_written = set(str(x) for x in d["person_written"])
+            if hasattr(self.person, "knows") and isinstance(d.get("person_knows"), list):
+                self.person.knows = set(str(x) for x in d["person_knows"])
             lv = d.get("person_level")
             if hasattr(self.person, "ask_level") and isinstance(lv, (list, tuple)) and len(lv) == 3:
                 self.person.ask_level, self.person.level_wins, self.person.level_fails = (int(x) for x in lv)
