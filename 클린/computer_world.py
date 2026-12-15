@@ -619,8 +619,11 @@ class SimPerson:
     # 41명, 부모가 아이가 안다고 믿는 동물은 짧게 부르고 모른다고 믿는 동물은 더 길게(꾸밈말·견줌을 붙여) 부름. 이름은 거의
     # 늘 말함(94%). 안다고 믿은 걸 아이가 잘못 고르면 다음에 그걸 부를 때 더 길게. 모른다고 믿은 걸 아이가 맞게 골라도 믿음은
     # 안 바꿈). 사람 쪽 사정 — 아기는 모른다. 사람이 '안다'고 믿는 건 아기가 그 낱말을 스스로 말하거나 쳐 넣은 걸 볼 때.
+    # 묻는 말('배?'·'배는 뭐야?')에 든 낱말은 안다고 안 믿는다 — 물어본 건 모른다는 표시(2026-12-15, 진행기록 126).
     # 시키는 말(④)에만 씀 — 연구가 '고르라고 부르는 말'을 본 것이라서. 꾸밈말에 넣을 뜻풀이 낱말 수는 정해 둔 값.
     DESCRIBE_WORDS = 8
+    # 묻는 말: '?'로 끝나거나 끝이 물음말 — 재는 셈(round142_tests/talk_measure.is_question)과 같은 기준
+    ASK_ENDS = ("누가", "누구", "뭐", "무엇", "어디", "왜")
     ENDINGS = ("이야", "야", "요", "네", "지")    # 사람이 아기 말을 알아들을 때 떼어 보는 끝(사람 쪽 사정)
 
     def __init__(self, source, rng, talk_rate=0.2, wrong_rate=0.1, unknown_rate=0.1):
@@ -1029,8 +1032,17 @@ class SimPerson:
                     break
         return out
 
+    def _is_asking(self, said):
+        """아기 말이 묻는 말인가: '?'로 끝나거나 끝 낱말이 누가·누구·뭐·무엇·어디·왜로 시작('배는 뭐야')."""
+        t = str(said or "").strip()
+        toks = split_words(t)
+        return t.endswith("?") or bool(toks and toks[-1].startswith(self.ASK_ENDS))
+
     def _note_said(self, said):
-        """아기가 스스로 한 말에 든 낱말은 '안다'고 믿는다(고를 것 3 — 사람 쪽 사정, 틀릴 수 있음)."""
+        """아기가 스스로 한 말에 든 낱말은 '안다'고 믿는다(고를 것 3 — 사람 쪽 사정, 틀릴 수 있음).
+        묻는 말('배?'·'배는 뭐야?')이면 안 믿는다 — 물어본 건 모른다는 표시(진행기록 126). 전에 믿던 건 그대로 둔다."""
+        if self._is_asking(said):
+            return
         native = set(self.source.titles())
         for t in split_words(said or ""):
             if t in self.NOT_TOPICS:
