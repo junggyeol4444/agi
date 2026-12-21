@@ -31,10 +31,10 @@ def part_word_question():
     first = f.choose_question()
     q, fr = b._compose_question("사과")
     out.append(check(f"묻는 말투를 아직 모름 → 낱말만 올려 묻기 '{q}'({fr})", first == ll.WORD_Q and q == "사과?" and fr == ll.WORD_Q))
-    # 물음꼴로 들은 말투(진행기록 130) → 말해 본 낱말이 50개가 된 뒤 묻는 말투로 씀(132). 그걸로 물었더니 못 알아들음,
-    # 낱말만 올려 물었더니 대답 옴
-    for i in range(ll.VOCAB_FOR_COMBINING):
-        f.produced[f"낱말{i}"] += 1
+    # 물음꼴로 들었고(진행기록 130) 알려 줬더니 좋아한 말투 → 묻는 말투로 앎. 그걸로 물었더니 못 알아들음, 낱말만 올려
+    # 물었더니 대답 옴
+    for t in range(3):
+        f.update("_ 어디 있어", ll.SAY_HEARD, True, 10 + t)
     f.note_question("_ 어디 있어")
     frames = f.question_frames()
     for _ in range(8):
@@ -44,21 +44,20 @@ def part_word_question():
     picks = [f.choose_question() for _ in range(300)]
     share = picks.count(ll.WORD_Q) / len(picks)
     out.append(check(f"묻는 말투가 안 통하면 낱말만 올려 묻기를 고름: 묻는 말투 {frames}, 300번 중 {share:.0%}",
-                     "_ 어디 있어" in frames and share > 0.8))
-    # 거꾸로 묻는 말투가 더 잘 통하고 많이 들었으면 그걸 고름(낱말만 올려 묻기가 늘 이기는 건 아님)
+                     "_ 어디 있어" in frames and share > 0.9))
+    # 거꾸로 묻는 말투가 더 잘 통하면 그걸 고름(낱말만 올려 묻기가 늘 이기는 건 아님)
     g = ll.FrameLearner(rng=random.Random(6))
-    for i in range(ll.VOCAB_FOR_COMBINING):
-        g.produced[f"낱말{i}"] += 1
-    for _ in range(3):
-        g.note_question("_ ~가 뭐야")
+    for t in range(3):
+        g.update("_ ~가 뭐야", ll.SAY_READ, True, 10 + t)
+    g.note_question("_ ~가 뭐야")
     for _ in range(20):
         g.learn_ask("_ ~가 뭐야", True)
     for _ in range(5):
         g.learn_ask(ll.WORD_Q, True)
         g.learn_ask(ll.WORD_Q, False)
     picks2 = [g.choose_question() for _ in range(300)]
-    out.append(check(f"묻는 말투가 더 잘 통하고 세 번 들었으면 그걸 고름: 300번 중 {picks2.count('_ ~가 뭐야') / 300:.0%}",
-                     picks2.count("_ ~가 뭐야") > 0.75 * 300))
+    out.append(check(f"묻는 말투가 더 잘 통하면 그걸 고름: 300번 중 {picks2.count('_ ~가 뭐야') / 300:.0%}",
+                     picks2.count("_ ~가 뭐야") > 0.9 * 300))
     import json
     d = json.loads(json.dumps(f.snapshot(), ensure_ascii=False))       # 기억 파일에 쓰고 읽은 것처럼
     f2 = ll.FrameLearner()

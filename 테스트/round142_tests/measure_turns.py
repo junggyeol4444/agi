@@ -7,7 +7,6 @@
   MEASURE_EVENTS=파일 → 모은 일(차례 하나하나)을 그 파일에도 남김(따라가 보기).
   MEASURE_GOALS=파일 → 끝난 하던 일 하나하나(낱말·시작·끝·해냄·끝난 까닭·어디서 온 일)를 그 파일에 남김.
   MEASURE_QFRAMES=파일 → 끝날 때 쓸 수 있는 물음 틀과 써 본 결과([대답 옴, 못 알아들음]), 물음꼴로 들은 횟수.
-  MEASURE_FRAMETALK=파일 → 들은 틀로 말하기(진행기록 131)가 열린 걸음·고른 수, 말해 본 낱말 수, 들은 틀, 스스로 말할 때 고른 것.
 결과(한 줄 JSON): 앞 절반·뒤 절반 — 말·주고받기·한 번에 차례 수·아기가 먼저 시작한 비율·되묻기·고쳐 말하기·물음·
   같이 본 것 이름·혼잣말·부탁 해냄·하던 일 해냄, 처음 생긴 걸음(순서).
 옛 코드 폴더도 잴 수 있게, 없는 기능(혼잣말·시키는 말 단계 등)은 없는 대로 센다.
@@ -188,42 +187,6 @@ if hasattr(baby.Baby, "_private_guide"):                  # ⑥ 혼잣말이 있
         return r
     baby.Baby._private_guide = private_guide
 
-FT = {"open_at": None, "allowed": 0, "chosen": 0, "chosen_at": [], "texts": []}   # 들은 틀로 말하기(진행기록 131): 열린 걸음·쓴 수
-if hasattr(baby.Baby, "_responses_for"):
-    _rf = baby.Baby._responses_for
-    def responses_for(self, word, frame):
-        import language_learning as _ll
-        r = _rf(self, word, frame)
-        if getattr(_ll, "SAY_FRAME", None) in r:
-            FT["allowed"] += 1
-            if FT["open_at"] is None:
-                FT["open_at"] = NOW[0].tick if NOW[0] is not None else None
-        return r
-    baby.Baby._responses_for = responses_for
-_sc = baby.Baby._say_content
-def say_content(self, option, word, text=None):
-    import language_learning as _ll
-    r = _sc(self, option, word, text)
-    if hasattr(_ll, "SAY_FRAME") and option == _ll.SAY_FRAME:
-        FT["chosen"] += 1
-        FT["chosen_at"].append(NOW[0].tick if NOW[0] is not None else None)
-        FT["texts"].append(r[0])
-    return r
-baby.Baby._say_content = say_content
-
-
-def _frametalk(f_):
-    """끝날 때 들은 틀로 말하기 쪽 상태(없는 코드는 없는 대로)."""
-    prod = getattr(f_, "produced", None)
-    stated = getattr(f_, "stated_heard", None)
-    st = f_.values.get(getattr(baby.Baby, "SELF_TALK", "")) or {}
-    return dict(FT, produced=len(prod or {}), top_produced=prod.most_common(8) if prod else [],
-                stated=stated.most_common(12) if stated else [],
-                frames=f_.statement_frames() if hasattr(f_, "statement_frames") else None,
-                self_talk={o: list(v) for o, v in st.items()},
-                self_talk_last=f_.last.get(getattr(baby.Baby, "SELF_TALK", "")))
-
-
 import time as _time
 b = baby.Baby()
 BABY[0] = b
@@ -239,8 +202,7 @@ json.dump({"seed": seed, "steps": steps, "world_ticks": w.tick, "seconds": round
                          for g in (b.goal_history or [])],
            "qframes": (lambda f_: {fr: {"ask": list(f_.ask_values.get(fr, [1.0, 1.0])),
                                         "heard_q": (getattr(f_, "asked_heard", {}) or {}).get(fr)}
-                                   for fr in list(f_.question_frames()) + ["(낱말만 올려 묻기)"]})(b._language()[1]),
-           "frametalk": _frametalk(b._language()[1])},
+                                   for fr in list(f_.question_frames()) + ["(낱말만 올려 묻기)"]})(b._language()[1])},
           open(out, "w", encoding="utf-8"), ensure_ascii=False)
 print("ok")
 '''
@@ -276,9 +238,6 @@ def main():
     if os.environ.get("MEASURE_QFRAMES"):                    # 끝날 때 물음 틀(쓸 수 있는 것)과 써 본 결과
         pathlib.Path(os.environ["MEASURE_QFRAMES"]).write_text(json.dumps(got.get("qframes") or {}, ensure_ascii=False),
                                                                encoding="utf-8")
-    if os.environ.get("MEASURE_FRAMETALK"):                  # 들은 틀로 말하기: 열린 걸음·쓴 수·말해 본 낱말·들은 틀
-        pathlib.Path(os.environ["MEASURE_FRAMETALK"]).write_text(json.dumps(got.get("frametalk") or {}, ensure_ascii=False),
-                                                                 encoding="utf-8")
     if os.environ.get("MEASURE_GOALS"):                      # 끝난 하던 일 하나하나(어디서 왔나·어떻게 끝났나 — 따라가 보기)
         pathlib.Path(os.environ["MEASURE_GOALS"]).write_text(json.dumps(got.get("goal_rows") or [], ensure_ascii=False),
                                                              encoding="utf-8")

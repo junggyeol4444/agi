@@ -423,7 +423,8 @@ https://myhealth.alberta.ca/Health/Pages/conditions.aspx?hwid=ue5419)부터 '200
     1235-1240. https://doi.org/10.1016/j.cub.2016.03.026 (PMC 전문)
     11~13개월 36쌍 장난감 놀이: 부모가 아기가 보는 것을 같이 보면 아기가 그것을 더 오래 봄, 같이 보기가 끝난 뒤에도 —
     상관 연구.
-  (2026-12-21 더함 — 진행기록 131~133 '들은 틀로 말하기·여러 낱말 물음·끝까지 붙여 말한 낱말 알아듣기')
+  (2026-12-21 더함 — 진행기록 131~133 '들은 틀로 말하기·여러 낱말 물음·끝까지 붙여 말한 낱말 알아듣기'. 131~133은
+   일반 AI 방식이라 12-22에 되돌림 — 진행기록 134. 아래 넷은 조사해 둔 것으로만 남김)
   Cameron-Faulkner, Lieven, Tomasello (2003). A construction based analysis of child directed speech. Cognitive Science
     27(6), 843-873. https://doi.org/10.1207/s15516709cog2706_2 (초록만 읽음)
     엄마 말의 51%가 52개 덩어리 틀로 시작(대개 두 낱말·형태소), 아이도 같은 틀을 엄마가 쓰는 만큼 씀. 주어-동사-목적어

@@ -13,7 +13,6 @@ import tempfile
 from collections import Counter
 
 import baby
-import language_learning as ll
 import computer_world as cw
 
 
@@ -73,18 +72,14 @@ def main():
             read(b, env, t)
         m, f = b._language()
         # 사람이 '왜'로 물었고 → 아기가 몰라 → 사람이 까닭만 알려 줌: 답의 모양(설명의 일부)을 적는다
-        # (어린 아기는 아직 '곰은'을 못 나눔. 여러 낱말 물음 틀은 짧은 틀만 — 진행기록 132, 그래서 '곰 왜 그런 거야?' 대신)
-        b._hear_utterance("곰 왜 그래?", "simulation", env)
+        b._hear_utterance("곰 왜 그런 거야?", "simulation", env)      # (어린 아기는 아직 '곰은'을 못 나눔)
         pend = b.pending_utterance
         frame = pend.get("frame")
         b._hear_teaching({"word": "곰", "text": cw.SimPerson(env.source, random.Random(0)).reason_of("곰")}, "simulation")
         shape = (b.frame_shapes.get(frame) or [None])[-1]
         results.append(check("아기가 말투마다 답의 모양(설명의 얼마만큼)을 적음", frame and shape is not None and shape < 0.6))
-        # 사람이 그 말투로 여러 번 물어 왔다(대답하는 게 맞았던 말투) — 묻는 말투로 배운 상태. 여러 낱말 물음은 말해 본 낱말이
-        # 50개가 된 뒤부터(진행기록 132)
+        # 사람이 그 말투로 여러 번 물어 왔다(대답하는 게 맞았던 말투) — 묻는 말투로 배운 상태
         f.values[frame]["말:읽은 것"] = [5.0, 1.0]
-        for i in range(ll.VOCAB_FOR_COMBINING):
-            f.produced[f"낱말{i}"] += 1
         b.frame_shapes[frame] = [0.3, 0.4, 0.35]
         results.append(check("일부만 오던 질문 말투 = 까닭을 묻는 말투(겪어서 앎)", b._why_frames()[:1] == [frame]))
 

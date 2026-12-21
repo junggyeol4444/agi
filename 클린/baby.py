@@ -2706,12 +2706,6 @@ class Baby:
         import language_learning as ll
         if frame == ll.WORD_Q:
             return f"{word}?", frame                     # 낱말만 올려 묻기(한 낱말 시기의 물음 — 이것도 겪어서 고름)
-        # 물음꼴(끝이 올라가는 말)로 들은 틀이니 물을 때도 물음꼴로(글로는 '?' — 진행기록 132, 그 전엔 '바다 뭐야'처럼 끝이 안 올라감)
-        return self._render_frame(frame, word).rstrip("?？ ") + "?", frame
-
-    def _render_frame(self, frame, word):
-        """틀의 빈자리에 낱말을 넣어 말을 만든다. 끝부분(~이/~가 등)은 받침 소리에 맞게, 들은 말에서 배운 대로 고른다."""
-        m, f = self._language()
         parts = frame.split()
         out = []
         for i, part in enumerate(parts):
@@ -2729,7 +2723,7 @@ class Baby:
             else:
                 out.append(part)
         import language_learning as ll
-        return ll.SpeechLearner.render(out)
+        return ll.SpeechLearner.render(out), frame
 
     # ───────────── 들은 말에 반응하기(2026-12-08 사용자가 정한 방향) ─────────────
     # 사람 말을 들으면 그 말 속 낱말로 눈길이 간다(타고남 — 같이 보기). 할 수 있는 반응(language_learning.OPTIONS):
@@ -2785,8 +2779,6 @@ class Baby:
         if str(text).rstrip().endswith(("?", "？")):
             # 물음꼴로 들음(끝이 올라가는 말 — 아기도 억양으로 가린다): 물음 틀은 이렇게 들은 틀에서만(진행기록 130)
             f.note_question(frame)
-        else:
-            f.note_statement(frame)                  # 서술·시키는 말로 들은 틀 — 들은 틀로 말하기에 씀(진행기록 131)
         g = self.current_goal or {}
         for d_ in (pend_, g):
             # 같은 말을 새로 나눠 들었다(끝부분을 알게 됨): 기다리던 말·하던 일도 지금 말투로 알아본다
@@ -2844,11 +2836,6 @@ class Baby:
         if self._heard_about(word):
             out.append(ll.SAY_HEARD)
         out += [ll.SAY_ECHO, ll.SAY_ASK, ll.SAY_DUNNO]
-        if len(f.produced) >= ll.VOCAB_FOR_COMBINING and f.statement_frames():
-            # 들은 틀로 말하기(진행기록 131): 말해 본 낱말이 50개가 된 뒤부터, 사람과 주고받는 중에. 처음엔 스스로 말 걸 때(_speak_self)
-            # 고르게 했는데, 그 자리는 세상이 물음으로 받아서(물음꼴이 아니면 '응?') 묻기만 통했고 이긴 건 또 하니 한 번도 안
-            # 골랐다(씨앗 7: 열린 뒤 고를 수 있던 29번 모두 묻기 — 묻기가 299번 통함). 주고받는 중엔 사람이 아기 말을 받아 준다
-            out.append(ll.SAY_FRAME)
         return out
 
     def _heard_about(self, word):
@@ -2871,14 +2858,7 @@ class Baby:
             q, self._asked_frame = self._compose_question(word)
             if not self._asked_frame:
                 q = f"{word}?"                          # 묻는 말투를 아직 모르면 낱말을 올려 말함(한 낱말 시기의 물음)
-            if word:
-                f.produced[word] += 1                   # 스스로 말해 본 낱말(말하는 낱말 수 — 진행기록 131)
             return q, None
-        if option == ll.SAY_FRAME:
-            frame = f.choose_statement_frame()
-            if word:
-                f.produced[word] += 1
-            return (self._render_frame(frame, word) if frame else word), None
         return "몰라", None
 
     def _do_response(self, option, word, frame, source, env, text=None, heard_name=None):
