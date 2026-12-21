@@ -33,6 +33,9 @@
     하나는 묻는 말이 아님 — 물음만 잇달아 한 것은 3살 전에 나오는 '여러 번 묻기'(Ronfard 외 2018 리뷰가 인용한
     Chouinard 2007: 1·2살 아이 물음에서 첫 해엔 거의 한 번씩, 둘째 해로 가며 여러 물음이 잇달아 나옴)라서 3살 대화와
     따로 봄. (3살 CDC '적어도 두 번 주고받는 대화')
+    아기가 보탠 말에서 따라 한 말(아래 두 낱말과 같은 Bloom 기준 — 사람 말을 줄여 되풀이한 '면허?' ← '면허 검색해 봐' 등)도
+    뺌(2026-12-21, 진행기록 129): 새 말을 보태야 하므로 — Bloom·Rocissano·Hood 1976은 같은 이야기에 새 정보를 보탠 아이 말과
+    새 정보 없이 되풀이한 말(따라 함)을 나눠 봄.
 """
 import re
 
@@ -160,10 +163,11 @@ def is_combination(e, heard=(), models=()):
     return _norm(e.get("text")) not in _heard_set(heard)
 
 
-def is_conversation(bout, heard=()):
+def is_conversation(bout, heard=(), imitated=frozenset()):
     """두 번 이상 주고받는 대화(위 설명). heard — 이 주고받기 전에 들은 사람 말들: 아기가 보탠 말이 사람 말을 그대로
-    따라 한 것('시계 켜 봐' ← '시계 켜 봐')이나 앞서 제가 한 말을 또 한 것이면 보탠 게 아님. 아기가 보탠 차례가 둘
-    이상이고, 그중 하나는 사람이 바로 앞에 한 말의 이야기를 잇고, 하나는 묻는 말이 아니어야."""
+    따라 한 것('시계 켜 봐' ← '시계 켜 봐')이나 앞서 제가 한 말을 또 한 것이면 보탠 게 아님. imitated — 따라 한 말로 본
+    아기 말들의 id(imitated_ids): 그것도 보탠 게 아님. 아기가 보탠 차례가 둘 이상이고, 그중 하나는 사람이 바로 앞에 한
+    말의 이야기를 잇고, 하나는 묻는 말이 아니어야."""
     groups = merged(bout)
     if len(groups) < 4:
         return False
@@ -185,7 +189,7 @@ def is_conversation(bout, heard=()):
         added = False
         for e in g:
             me = _norm(e.get("text"))
-            if me not in said and me not in seen and content_words(e):
+            if me not in said and me not in seen and id(e) not in imitated and content_words(e):
                 added = True
                 on_topic = on_topic or any(_uses(e, w) for w in topic)
                 told = told or not is_question(e.get("text"))
@@ -194,14 +198,26 @@ def is_conversation(bout, heard=()):
     return own >= 2 and on_topic and told
 
 
+def imitated_ids(turns):
+    """따라 한 말(is_imitation — 사이 다섯 말까지의 사람 말을 줄여 되풀이)로 본 아기 말들의 id."""
+    out, last = set(), []
+    for e in turns:
+        if e["who"] == "baby" and is_imitation(e, [p.get("text") for p in last if p["who"] == "person"]):
+            out.add(id(e))
+        last = (last + [e])[-(IMITATION_GAP + 1):]
+    return out
+
+
 def _conversations(events, turns, start=None, end=None):
-    """[start,end)의 주고받기 중 대화인 것(그 전에 들은 사람 말을 같이 봄)."""
-    persons = [e for e in turns_of(events) if e["who"] == "person"]
+    """[start,end)의 주고받기 중 대화인 것(그 전에 들은 사람 말을 같이 봄, 따라 한 말은 보탠 말이 아님)."""
+    all_turns = turns_of(events)
+    persons = [e for e in all_turns if e["who"] == "person"]
+    imitated = imitated_ids(all_turns)
     out = []
     for b in bouts_of(turns):
         t0 = b[0]["tick"]
         heard = {_norm(p.get("text")) for p in persons if p["tick"] < t0}
-        if is_conversation(b, heard):
+        if is_conversation(b, heard, imitated):
             out.append(b)
     return out
 

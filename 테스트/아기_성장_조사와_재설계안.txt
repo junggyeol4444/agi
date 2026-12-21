@@ -405,6 +405,9 @@ https://myhealth.alberta.ca/Health/Pages/conditions.aspx?hwid=ue5419)부터 '200
   Stine, Bohannon (1983). Imitations, interactions, and language acquisition. Journal of Child Language 10(3), 589-603.
     https://doi.org/10.1017/s0305000900005389 (CHILDES 공개 원문 — 가져오기 도구로 읽음)
     한 아이(2;8·3;0): 따라 하기와 '뭐?' 대답은 그 꼴을 스스로 말하기 전에 오는 겹친 단계(저자도 잠정이라 함).
+  Bloom, Rocissano, Hood (1976). Adult-child discourse: Developmental interaction between information processing and
+    linguistic knowledge. Cognitive Psychology 8(4), 521-552. https://doi.org/10.1016/0010-0285(76)90017-7 (초록만 읽음)
+    어른 말 바로 뒤 아이 말을 같은 이야기에 새 정보를 보탠 것, 새 정보 없이 되풀이한 것(따라 함), 이야기가 다른 것으로 나눔.
   Yu, Smith (2016). The social origins of sustained attention in one-year-old human infants. Current Biology 26(9),
     1235-1240. https://doi.org/10.1016/j.cub.2016.03.026 (PMC 전문)
     11~13개월 36쌍 장난감 놀이: 부모가 아기가 보는 것을 같이 보면 아기가 그것을 더 오래 봄, 같이 보기가 끝난 뒤에도 —
