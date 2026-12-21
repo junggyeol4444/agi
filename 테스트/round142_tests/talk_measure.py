@@ -22,6 +22,10 @@
   · 두 낱말: 두 덩어리 이상을 이어 말함('사과 줘'), 그중 하나는 낱말. 전에 들은 사람 말을 그대로 따라 한 것과 읽은 글을
     소리 내 말한 것("why": 말:읽은 것)은 아님(스스로 이어 붙인 말만). 띄어 쓴 이름 하나('제목 없음', '가사 행위')는
     한 덩어리. (24개월 '두 낱말 짧은 말')
+    따라 한 말도 아님(2026-12-17, 진행기록 128 — 아래 is_imitation): 사람 말을 줄여 되풀이한 것(사이에 다른 말 다섯
+    개까지 — Bloom·Hood·Lightbown 1974의 따라 하기 기준)과 되묻는 말을 붙여 일부를 되풀이한 것('뭐라고 켜 봐 시계는
+    프로그램이야' — 일부 되풀이 + 물음말은 되묻는 꼴, Schegloff 외 1977. Stine·Bohannon 1983은 '뭐?' 대답을 따라 하기와
+    함께 스스로 말하기 전 단계로 봄).
   · 누가·뭐·어디·왜 묻기: 무엇을 묻는 말('사전이 뭐야?') — 그런 낱말 + 다른 덩어리, 묻는 끝('?'이나 '뭐야'처럼 그
     낱말로 끝남). 되묻는 '뭐?'·'뭐라고'와 '뭐 검색해 봐'(묻는 말 아님), 들은 말을 그대로 따라 한 것은 안 셈. (3살 CDC)
   · 두 번 이상 주고받기: 이쪽저쪽 두 번 넘게 이어진 대화(차례 4개 이상) 안에서 아기가 낱말 든 말을 두 번 이상 했고, 그중
@@ -68,6 +72,38 @@ FUNCTION_WORDS = frozenset(("뭐", "뭐라고", "무엇", "누구", "누가", "�
                             "이", "그", "저"))
 
 
+# 따라 한 말(위 '두 낱말'). Bloom·Hood·Lightbown 1974: 다른 사람이 앞서 한 말의 전부나 일부를 되풀이하고, 줄이는 것(빼먹기)
+# 말고는 더하거나 바꾸지 않았고, 그 말 뒤로 다른 말(아이·다른 사람)이 다섯 개 넘게 끼지 않은 것 — 그 밖은 스스로 한 말.
+# 되묻는 말('뭐라고', 물음꼴 '뭐?'·'응?'·'어?')을 앞이나 끝에 붙여 일부를 되풀이한 것도 따라 한 말로 봄(위 까닭 — 판단).
+IMITATION_GAP = 5
+REPAIR_WORD = "뭐라고"
+REPAIR_SHORT = ("뭐", "응", "어")                          # 묻는 끝('?')일 때만 되묻는 말
+
+
+def _reduced(a, b):
+    """덩어리 a가 b를 줄인 것: 같거나, b = a + 조사·끝(빼먹은 것)."""
+    return a == b or (b.startswith(a) and b[len(a):] in _TAILS)
+
+
+def is_imitation(e, models=()):
+    """따라 한 말(위): 그 말의 덩어리들이 models(그 사이에 다른 말이 다섯 개까지 낀 사람 말들) 하나를 차례 그대로 줄여
+    되풀이한 것 — 앞이나 끝에 되묻는 말이 붙어도."""
+    text = str(e.get("text") or "").strip()
+    toks = words_of(text)
+    asking = text.endswith("?")
+    rep = [i for i, w in enumerate(toks) if w == REPAIR_WORD or (asking and w in REPAIR_SHORT)]
+    if any(0 < i < len(toks) - 1 for i in rep):
+        return False                                          # 되묻는 말이 가운데 끼었으면 새로 이은 말
+    core = [w for i, w in enumerate(toks) if i not in rep]
+    if not core:
+        return False
+    for m in models:
+        rest = iter(words_of(m))
+        if all(any(_reduced(c, w) for w in rest) for c in core):
+            return True
+    return False
+
+
 def content_words(e):
     """그 말 속 내용 낱말(무엇을 가리키는 낱말) — FUNCTION_WORDS는 뺌."""
     ws = e.get("bases") if e.get("bases") is not None else words_of(e.get("text"))
@@ -94,7 +130,9 @@ def nitems(e):
 
 
 def _norm(text):
-    return " ".join(words_of(text))
+    """같은 말인지 볼 때 쓰는 꼴: 덩어리를 띄어 잇고, 이름 속 '.'도 띄움 — 아기가 '시계.exe 켜 봐'를 '시계 exe 켜 봐'로
+    말해도 같은 말(진행기록 128: 씨앗 21에서 사람 귀띔을 22걸음 뒤에 그대로 되풀이한 말이 '.' 때문에 다른 말로 셈)."""
+    return " ".join(p for w in words_of(text) for p in w.split(".") if p)
 
 
 def _heard_set(heard):
@@ -111,10 +149,13 @@ def is_wh_question(e, heard=()):
     return text.endswith("?") or (toks[-1].startswith(WH) and not toks[-1].startswith("뭐라고"))
 
 
-def is_combination(e, heard=()):
+def is_combination(e, heard=(), models=()):
     """두 낱말 이어 말하기(위 설명): heard — 그 전에 들은 사람 말들(그대로 따라 한 건 아님). 읽은 글 말하기도 아님.
-    덩어리 중 하나는 내용 낱말('그래 뭐라고'처럼 묻는 말·대답 말만 이은 건 아님)."""
+    덩어리 중 하나는 내용 낱말('그래 뭐라고'처럼 묻는 말·대답 말만 이은 건 아님). models — 바로 앞(사이 다섯 말까지)
+    사람 말들: 그걸 줄여 되풀이한 것(되묻는 말을 붙여도)은 따라 한 말이라 아님(is_imitation)."""
     if nitems(e) < 2 or not content_words(e) or e.get("why") == READ_ALOUD:
+        return False
+    if is_imitation(e, models):
         return False
     return _norm(e.get("text")) not in _heard_set(heard)
 
@@ -308,14 +349,17 @@ def firsts(events):
     pointed = [e["tick"] for e in events if e.get("kind") == "request_end" and e.get("level") == 1 and e.get("good")
                and e.get("tick") is not None]
     combos, whs, heard = [], [], set()
+    last = []                                             # 바로 앞 말들(두 쪽 다) — 따라 한 말 보기(사이 다섯 말까지)
     for e in turns:                                       # 그 전에 들은 사람 말(그대로 따라 한 건 스스로 이은 말이 아님)
         if e["who"] == "person":
             heard.add(_norm(e.get("text")))
-            continue
-        if is_combination(e, heard):
-            combos.append(e["tick"])
-        if is_wh_question(e, heard):
-            whs.append(e["tick"])
+        else:
+            models = [p.get("text") for p in last if p["who"] == "person"]
+            if is_combination(e, heard, models):
+                combos.append(e["tick"])
+            if is_wh_question(e, heard):
+                whs.append(e["tick"])
+        last = (last + [e])[-(IMITATION_GAP + 1):]
     def exchanged(b):                                    # 그 주고받기에서 처음으로 다른 쪽이 받은 걸음
         return next((e["tick"] for e in b if e["who"] != b[0]["who"]), None)
 

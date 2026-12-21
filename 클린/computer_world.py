@@ -600,6 +600,14 @@ class SimPerson:
     # 이어서 기다림, 없으면 되묻기). 물음·왜에 대답이 오면 맞아/아니야로 끝내지 않고 그 뜻을 말해 주고 이어서 기다린다.
     # (바로 받기 — Goldstein 2003·Gratier 2015·Zhang 2024, 되묻기 — Dingemanse 2013) 사람 쪽 사정, 아기는 모른다.
     REPAIR = "뭐라고?"
+    # 되묻기 고침(2026-12-17, 진행기록 128): 되묻는 꼴에는 열린 것('뭐라고?'·'응?')과 사람이 한 말의 일부를 되풀이한 것
+    # ('처음?' ← '처음 화면으로 가 봐')이 있고, 그러면 처음 말한 쪽이 다시 말해 준다(Schegloff·Jefferson·Sacks 1977,
+    # Dingemanse·Blythe·Dirksmeyer 2014 — 일부 되풀이엔 확인하거나 덧붙여 말함). 그래서 아기가 사람이 방금 한 말을 되물으면
+    # 그 말을 한 번 다시 해 주고('뭐라고?'엔 그대로, '처음?'엔 '응, 처음 화면으로 가 봐'), 사람의
+    # '뭐라고?'도 한 번만 한다 — 되묻거나 다시 말해 준 뒤에도 못 알아들으면 또 묻지 않고 기다린다(물음 기다릴 때 '한 번
+    # 되묻고 기다림'과 같게). 씨앗 21에서 아기 '뭐라고?' ↔ 사람 '뭐라고?'가 1677번 돌고 그동안 부탁이 안 끝났다.
+    OPEN_REPAIRS = ("응?", "뭐?", "어?")      # 아기의 열린 되묻기('뭐라고'로 시작하는 말도)
+    SAID_MEMORY = 3          # 사람이 '방금' 한 말: 몇 걸음 안에 한 말까지 — 정해 둔 값(이야기 뒤 기다림 MENTION_WAIT 3과 같게)
     # 같이 보기(③ 뒷부분, 보호자 1·2·6): 먼저 말을 꺼낼 때(그냥 말·물음) 아기가 보고 있는 것으로 할 비율, 할 일이 없을 때
     # 아기가 새로 연 것·고른 것에 이름을 붙여 주는 비율 — 둘 다 정해 둔 값(연구는 '보는 것에 대해 말한다'까지, 비율은 없음)
     FOLLOW_IN = 0.8
@@ -1093,10 +1101,56 @@ class SimPerson:
                     return c
         return None
 
-    def _reply_text(self, said, screen):
-        """아기 말을 받아 주는 말 하나(하던 부탁·물음은 그대로 둠): 알아들을 낱말이 있으면 그 말로, 없으면 되묻기."""
+    def _is_open_repair(self, said):
+        """아기의 열린 되묻기: '응?'·'뭐?'·'어?'이거나 '뭐라고'로 시작."""
+        t = str(said or "").strip()
+        return t in self.OPEN_REPAIRS or t.startswith("뭐라고")
+
+    def _echo_of_mine(self, said, mine_text):
+        """아기 말이 사람이 한 말(mine_text)의 일부를 차례 그대로 되풀이한 것인가. 되묻는 말·대답 말(NOT_TOPICS)은 빼고
+        보고, 낱말 끝 조사만 다르면 같은 낱말로 본다('처음?' ← '처음 화면으로 가 봐')."""
+        core = [w for w in split_words(said) if w not in self.NOT_TOPICS]
+        mine = [w for w in split_words(mine_text) if w not in self.NOT_TOPICS]
+        if not core or not mine:
+            return False
+
+        def same(a, b):
+            if a == b:
+                return True
+            long_w, short_w = (a, b) if len(a) > len(b) else (b, a)
+            return long_w.startswith(short_w) and long_w[len(short_w):] in _JOSA
+
+        rest = iter(mine)
+        return all(any(same(c, m) for m in rest) for c in core)
+
+    def _answer_talk(self, said, screen):
+        """아기가 건 말에 할 말(위 되묻기 고침) — (할 말 또는 None, 받은 낱말 또는 None). 차례대로:
+        아기가 '뭐라고?'처럼 열어 되물음 → 방금 한 말을 다시(한 번만), 아니면 기다림 / 방금 한 말의 일부를 되풀이함 → 그 말을
+        다시(한 번만) / 알아들을 낱말이 있음 → 그 말로 받음 / 없음 → '뭐라고?' — 단 방금 되묻거나 다시 말해 줬으면 기다림."""
+        ls = getattr(self, "_last_said", None)
+        fresh = ls is not None and self._calls - ls["at"] <= self.SAID_MEMORY
+        mine = fresh and ls["kind"] == "say"
+        if self._is_open_repair(said):
+            if mine:
+                self._said_kind = "again"
+                return ls["text"], None
+            return None, None
+        if mine and self._echo_of_mine(said, ls["text"]):
+            # 일부 되풀이('처음?')엔 맞다고 하며 다시 말해 줌 — 처음 말한 쪽은 확인하거나 덧붙여 말한다(Dingemanse 외 2014)
+            self._said_kind = "again"
+            return (ls["text"] if ls["text"].startswith("응") else f"응, {ls['text']}"), None
         w = self._topic_of(said, screen)
-        return self._talk_rng.choice(REPLY_SAYINGS)(w) if w is not None else self.REPAIR
+        if w is not None:
+            self._said_kind = "say"
+            return self._talk_rng.choice(REPLY_SAYINGS)(w), w
+        if fresh and ls["kind"] in ("repair", "again"):
+            return None, None
+        self._said_kind = "repair"
+        return self.REPAIR, None
+
+    def _reply_text(self, said, screen):
+        """아기 말을 받아 주는 말 하나(하던 부탁·물음은 그대로 둠) — _answer_talk. 할 말이 없으면 None(기다림)."""
+        return self._answer_talk(said, screen)[0]
 
     def _requestables(self, screen):
         """아기가 지금 보고 있는 화면에서 시킬 수 있는 것(④): [(부탁 종류, 낱말, 화면의 이름, 말 종류, 경로)].
@@ -1188,12 +1242,14 @@ class SimPerson:
         self.level_log = (self.level_log + [[p.get("level"), bool(ok), p.get("hints", 0), bool(p.get("demo"))]])[-1000:]
 
     def _reply_to(self, said, screen):
-        """아기가 건 말을 받는다(③): 알아들을 낱말이 있으면 그 말로 받고 이어서 기다리고, 없으면 되묻는다."""
-        w = self._topic_of(said, screen)
-        if w is None:
-            return {"type": "utter", "text": self.REPAIR}
-        self.pending = {"intent": "mention", "word": w, "age": 0, "reply": True}
-        return {"type": "utter", "text": self._talk_rng.choice(REPLY_SAYINGS)(w)}
+        """아기가 건 말을 받는다(③) — _answer_talk: 알아들을 낱말이 있으면 그 말로 받고 이어서 기다리고, 방금 한 말을
+        되물으면 다시 말해 주고, 못 알아들으면 되묻는다(한 번만 — 또 못 알아들으면 기다림)."""
+        text, w = self._answer_talk(said, screen)
+        if text is None:
+            return None
+        if w is not None:
+            self.pending = {"intent": "mention", "word": w, "age": 0, "reply": True}
+        return {"type": "utter", "text": text}
 
     def _tone(self, good):
         return {"type": "tone", "good": good,
@@ -1235,6 +1291,16 @@ class SimPerson:
         return self.beliefs
 
     def maybe_talk(self, screen):
+        """한 걸음에 사람이 하는 말(_maybe_talk). 사람이 방금 한 말을 기억해 둔다(되묻기 고침 — 방금 한 말을 되물으면
+        다시 말해 주고, '뭐라고?'는 한 번만)."""
+        self._said_kind = None
+        ev = self._maybe_talk(screen)
+        if isinstance(ev, dict) and ev.get("text"):
+            kind = self._said_kind or ("repair" if ev["text"] == self.REPAIR else "say")
+            self._last_said = {"text": str(ev["text"]), "at": self._calls, "kind": kind}
+        return ev
+
+    def _maybe_talk(self, screen):
         said, self._heard = self._heard, None
         if said is not None and self.away == 0:
             self._note_said(said)                 # 아기가 말한 낱말은 안다고 믿는다(고를 것 3)
@@ -1298,14 +1364,17 @@ class SimPerson:
                     self.demoing = p
                     self._level_after(p, False)
                     return {"type": "utter", "text": "내가 해 볼게, 봐"}
-                elif said is not None and self._asks_help(said, p):
+                elif said is not None and self._asks_help(said, p) and p["age"] < self.PATIENCE:
                     # 부탁한 그것을 묻는 말투로 되묻는다('시계?') — 어떻게 하는지 묻는 것으로 알아듣고, 지금 화면에서
                     # 다음에 할 것 하나를 알려 준다(아이가 도와 달라고 하면 어른은 돕는다). 부탁은 그대로 기다린다.
                     p["asked"] = p.get("asked", 0) + 1
                     return self._give_hint(p, self._next_step(screen, p))
-                elif said is not None:
-                    # 시킨 걸 하는 대신 말을 했다: '아니야'로 끝내지 않고 그 말을 받아 주고 부탁은 그대로 기다린다(④·③)
-                    return {"type": "utter", "text": self._reply_text(said, screen)}
+                elif said is not None and p["age"] < self.PATIENCE:
+                    # 시킨 걸 하는 대신 말을 했다: '아니야'로 끝내지 않고 그 말을 받아 주고 부탁은 그대로 기다린다(④·③).
+                    # 기다림 끝(PATIENCE)이 지나면 말을 해도 아래에서 부탁을 그만둔다 — 아기가 걸음마다 말하면 부탁이 끝나지
+                    # 않던 것 고침(되묻기 고침). 할 말이 없으면(되묻기 한 번 뒤) 조용히 기다림.
+                    text = self._reply_text(said, screen)
+                    return {"type": "utter", "text": text} if text is not None else None
                 elif p["age"] < self.PATIENCE:   # 기다리는 동안만 귀띔(전에는 귀띔하느라 끝내 그만두지 않을 수 있었음)
                     hint = self._maybe_hint(screen, p)
                     if hint is not None:

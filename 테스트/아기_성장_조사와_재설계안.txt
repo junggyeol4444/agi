@@ -391,6 +391,24 @@ https://myhealth.alberta.ca/Health/Pages/conditions.aspx?hwid=ue5419)부터 '200
     information. Infancy 19(6), 543-557. https://doi.org/10.1111/infa.12060 (PMC 전문)
     12개월 아기 32명씩 두 실험: 가리키면 새 정보를 주는 어른에게 더 자주 가리킴(.83 대 .64, .86 대 .67) — 가리키기가
     정보를 묻는 몸짓으로도 쓰임. 같이 보려는 마음으로 가리키는 것도 있을 수 있다고 저자가 씀.
+  (2026-12-21 더함 — 진행기록 128 '되묻기 고침·따라 한 말 셈·하던 일 놓기'에서 확인)
+  Schegloff, Jefferson, Sacks (1977). The preference for self-correction in the organization of repair in conversation.
+    Language 53(2), 361-382. https://doi.org/10.2307/413107 (전문 안 읽음 — 아래 Dingemanse 외 2014가 정리한 것으로 봄)
+  Dingemanse, Blythe, Dirksmeyer (2014). Formats for other-initiation of repair across languages: An exercise in
+    pragmatic typology. Studies in Language 38(1), 5-43. https://doi.org/10.1075/sl.38.1.01din (가져오기 도구로 읽음)
+    되묻는 꼴: 열린 것('뭐?'), 물음말, 일부 되풀이 + 물음말, 일부 되풀이 등. 일부를 되풀이해 물으면 처음 말한 쪽이
+    확인하거나 덧붙여 말함, 그게 안 받아들여지면 한 번 더 되묻기도 함.
+  Bloom, Hood, Lightbown (1974). Imitation in language development: If, when, and why. Cognitive Psychology 6(3),
+    380-420. https://doi.org/10.1016/0010-0285(74)90018-8 (CHILDES 공개 원문 — 가져오기 도구로 기준 부분 읽음)
+    따라 한 말: 다른 사람이 앞서 한 말의 전부나 일부를 되풀이, 줄이는 것 말고는 더하거나 바꾸지 않음, 그 말 뒤로 다른
+    말이 다섯 개 넘게 끼지 않음 — 그 밖은 스스로 한 말.
+  Stine, Bohannon (1983). Imitations, interactions, and language acquisition. Journal of Child Language 10(3), 589-603.
+    https://doi.org/10.1017/s0305000900005389 (CHILDES 공개 원문 — 가져오기 도구로 읽음)
+    한 아이(2;8·3;0): 따라 하기와 '뭐?' 대답은 그 꼴을 스스로 말하기 전에 오는 겹친 단계(저자도 잠정이라 함).
+  Yu, Smith (2016). The social origins of sustained attention in one-year-old human infants. Current Biology 26(9),
+    1235-1240. https://doi.org/10.1016/j.cub.2016.03.026 (PMC 전문)
+    11~13개월 36쌍 장난감 놀이: 부모가 아기가 보는 것을 같이 보면 아기가 그것을 더 오래 봄, 같이 보기가 끝난 뒤에도 —
+    상관 연구.
   Moulin-Frier, Nguyen, Oudeyer (2014). Self-organization of early vocal development in infants and machines: the role
     of intrinsic motivation. Frontiers in Psychology 4, 1006. https://doi.org/10.3389/fpsyg.2013.01006 (PMC 전문)
     실력이 느는 쪽을 고르는 계산 모델에서 소리 내기 단계(소리 안 남 → 다듬지 않은 소리 → 다듬은 소리)가 미리 짜지
