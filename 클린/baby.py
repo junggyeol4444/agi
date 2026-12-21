@@ -2776,6 +2776,9 @@ class Baby:
             return {"say": "…", "source": "못 알아들음", "mind": "말 조각이 없음"}
         carried = f.carried
         frame = f.frame_of(segs, word)
+        if str(text).rstrip().endswith(("?", "？")):
+            # 물음꼴로 들음(끝이 올라가는 말 — 아기도 억양으로 가린다): 물음 틀은 이렇게 들은 틀에서만(진행기록 130)
+            f.note_question(frame)
         g = self.current_goal or {}
         for d_ in (pend_, g):
             # 같은 말을 새로 나눠 들었다(끝부분을 알게 됨): 기다리던 말·하던 일도 지금 말투로 알아본다

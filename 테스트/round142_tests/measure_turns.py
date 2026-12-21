@@ -6,6 +6,7 @@
   MEASURE_DICT=1 → 사전 세상(받아 둔 국립국어원 기초사전 3000개, dict_cache)에서 잼(없으면 내장 글 24개).
   MEASURE_EVENTS=파일 → 모은 일(차례 하나하나)을 그 파일에도 남김(따라가 보기).
   MEASURE_GOALS=파일 → 끝난 하던 일 하나하나(낱말·시작·끝·해냄·끝난 까닭·어디서 온 일)를 그 파일에 남김.
+  MEASURE_QFRAMES=파일 → 끝날 때 쓸 수 있는 물음 틀과 써 본 결과([대답 옴, 못 알아들음]), 물음꼴로 들은 횟수.
 결과(한 줄 JSON): 앞 절반·뒤 절반 — 말·주고받기·한 번에 차례 수·아기가 먼저 시작한 비율·되묻기·고쳐 말하기·물음·
   같이 본 것 이름·혼잣말·부탁 해냄·하던 일 해냄, 처음 생긴 걸음(순서).
 옛 코드 폴더도 잴 수 있게, 없는 기능(혼잣말·시키는 말 단계 등)은 없는 대로 센다.
@@ -198,7 +199,10 @@ json.dump({"seed": seed, "steps": steps, "world_ticks": w.tick, "seconds": round
            "level_log": list(getattr(person, "level_log", None) or []),
            "goals": [[g.get("done"), bool(g.get("found")), g.get("from")] for g in (b.goal_history or [])],
            "goal_rows": [{k: g.get(k) for k in ("word", "since", "done", "steps", "found", "how", "from")}
-                         for g in (b.goal_history or [])]},
+                         for g in (b.goal_history or [])],
+           "qframes": (lambda f_: {fr: {"ask": list(f_.ask_values.get(fr, [1.0, 1.0])),
+                                        "heard_q": (getattr(f_, "asked_heard", {}) or {}).get(fr)}
+                                   for fr in list(f_.question_frames()) + ["(낱말만 올려 묻기)"]})(b._language()[1])},
           open(out, "w", encoding="utf-8"), ensure_ascii=False)
 print("ok")
 '''
@@ -231,6 +235,9 @@ def main():
         got = json.loads((d / "events.json").read_text(encoding="utf-8"))
     if os.environ.get("MEASURE_EVENTS"):
         pathlib.Path(os.environ["MEASURE_EVENTS"]).write_text(json.dumps(got["events"], ensure_ascii=False), encoding="utf-8")
+    if os.environ.get("MEASURE_QFRAMES"):                    # 끝날 때 물음 틀(쓸 수 있는 것)과 써 본 결과
+        pathlib.Path(os.environ["MEASURE_QFRAMES"]).write_text(json.dumps(got.get("qframes") or {}, ensure_ascii=False),
+                                                               encoding="utf-8")
     if os.environ.get("MEASURE_GOALS"):                      # 끝난 하던 일 하나하나(어디서 왔나·어떻게 끝났나 — 따라가 보기)
         pathlib.Path(os.environ["MEASURE_GOALS"]).write_text(json.dumps(got.get("goal_rows") or [], ensure_ascii=False),
                                                              encoding="utf-8")

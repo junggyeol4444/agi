@@ -408,6 +408,17 @@ https://myhealth.alberta.ca/Health/Pages/conditions.aspx?hwid=ue5419)부터 '200
   Bloom, Rocissano, Hood (1976). Adult-child discourse: Developmental interaction between information processing and
     linguistic knowledge. Cognitive Psychology 8(4), 521-552. https://doi.org/10.1016/0010-0285(76)90017-7 (초록만 읽음)
     어른 말 바로 뒤 아이 말을 같은 이야기에 새 정보를 보탠 것, 새 정보 없이 되풀이한 것(따라 함), 이야기가 다른 것으로 나눔.
+  (2026-12-21 더함 — 진행기록 130 '물음 틀은 들은 물음에서만')
+  Rowland, Pine, Lieven, Theakston (2003). Determinants of acquisition order in wh-questions: Re-evaluating the role of
+    caregiver speech. Journal of Child Language 30(3), 609-635. https://doi.org/10.1017/S0305000903005695
+    (core.ac.uk 공개 원문 — 가져오기 도구로 읽음) 12명(1;8~3;0): 물음말 물음을 배우는 차례는 엄마 말에 그 물음말+풀이말
+    짝이 나오는 횟수가 복잡도보다 거의 늘 더 잘 맞춤(12명 중 10명, 설명하는 몫 13~36%). 처음엔 자주 듣는 짝으로 좁은
+    덩어리 틀을 익힘.
+  Dąbrowska (2000). From formula to schema: The acquisition of English questions. Cognitive Linguistics 11(1-2), 83-102.
+    https://doi.org/10.1515/cogl.2001.013 (초록만 읽음) 한 아이의 물음이 첫 이어 말하기부터 3;8까지 덩어리 말에서 틀로 자람.
+  Frota, Butler, Vigário (2014). Infants' perception of intonation: Is it a statement or a question? Infancy 19(2),
+    194-213. https://doi.org/10.1111/infa.12037 (초록만 읽음) 포르투갈어 아기 5~6·8~9개월이 서술(내림)과 예/아니오
+    물음(내렸다 올림) 억양을 가림.
   Yu, Smith (2016). The social origins of sustained attention in one-year-old human infants. Current Biology 26(9),
     1235-1240. https://doi.org/10.1016/j.cub.2016.03.026 (PMC 전문)
     11~13개월 36쌍 장난감 놀이: 부모가 아기가 보는 것을 같이 보면 아기가 그것을 더 오래 봄, 같이 보기가 끝난 뒤에도 —

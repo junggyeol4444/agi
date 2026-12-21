@@ -133,6 +133,10 @@ class FrameLearner:
         self.history = []                 # (tick, 틀, 선택, 성공) — 얼마나 늘었는지 보기용
         self.targets = defaultdict(Counter)   # 틀 -> 좋은 반응을 받았을 때 보고 있던 화면 종류
         self.ask_values = defaultdict(lambda: [1.0, 1.0])   # 내가 물을 때 쓴 틀 -> [대답 옴+1, 못 알아들음+1]
+        # 틀 -> 물음꼴(끝이 올라가는 말, 글로는 '?')로 들은 횟수. 물음 틀은 들은 물음에서만 — 아이의 첫 물음은 들은 물음의
+        # 덩어리 틀에서 나오고(Dąbrowska 2000, Rowland 외 2003), 물음과 서술은 억양으로 5~9개월이면 가린다(Frota 외 2014).
+        # 이름 붙이기('이건 사전이야')·시키는 말('시계 켜 봐')의 틀을 물음에 쓰던 것 고침(진행기록 130).
+        self.asked_heard = Counter()
         self.forms = defaultdict(Counter)   # 틀 -> 좋은 반응을 받았을 때 누른 이름의 꼬리(''·'.txt'·'.exe' 등)
         self.not_targets = defaultdict(Counter)   # 틀 -> 보여 줬는데 '아니'였던 화면 종류
         self.last = {}                      # 틀 -> [선택, 맞았나]: 그 말투에서 마지막으로 해 보고 겪은 것
@@ -229,6 +233,9 @@ class FrameLearner:
             nav = self.ask_values[new]
             nav[0] += av[0] - 1.0
             nav[1] += av[1] - 1.0
+        aq = self.asked_heard.pop(old, 0)
+        if aq:
+            self.asked_heard[new] += aq
         if ov is not None or lo is not None:
             self.carried += 1
             self.carries = (self.carries + [[old, new]])[-20:]
@@ -319,11 +326,19 @@ class FrameLearner:
                 best, top = r, s
         return best
 
+    def note_question(self, frame):
+        """물음꼴(끝이 올라가는 말)로 들은 틀을 센다(위 asked_heard)."""
+        if isinstance(frame, str):
+            self.asked_heard[frame] += 1
+
     def question_frames(self):
-        """아는 걸 말해 줬을 때(읽은 것·들은 것) 사람이 좋아했던 틀 = 남이 나에게 묻던 말투(배운 것)."""
+        """남이 나에게 묻던 말투(배운 것): 물음꼴로 들은 적 있고(asked_heard), 아는 걸 말해 줬을 때(읽은 것·들은 것) 사람이
+        좋아했던 틀. 물음꼴로 들은 적 없는 틀(이름 붙이기·시키는 말)은 말해 줘서 좋아했어도 물음 틀이 아니다."""
         out = []
         for key, v in self.values.items():
             if not isinstance(key, str) or "_" not in key.split():
+                continue
+            if self.asked_heard.get(key, 0) < 1:
                 continue
             for o in (SAY_READ, SAY_HEARD):
                 a, b = v.get(o, _PRIOR[o])
@@ -455,6 +470,7 @@ class FrameLearner:
                 "tone_words": {k: v for k, v in self.tone_words.items()},
                 "history": self.history,
                 "ask_values": dict(self.ask_values),
+                "asked_heard": dict(self.asked_heard),
                 "targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.targets.items()},
                 "forms": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.forms.items()},
                 "not_targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.not_targets.items()},
@@ -476,6 +492,8 @@ class FrameLearner:
         self.history = [tuple(h) for h in d.get("history", [])]
         for k, v in d.get("ask_values", {}).items():
             self.ask_values[k] = list(v)
+        # 물음꼴로 들은 틀(진행기록 130). 그 전 기억엔 없어서, 물음을 다시 들을 때까지는 낱말만 올려 묻는다.
+        self.asked_heard = Counter(d.get("asked_heard", {}))
         for k, v in d.get("targets", {}).items():
             key = tuple(k.split("\x00")) if "\x00" in k else k
             self.targets[key] = Counter(v)
