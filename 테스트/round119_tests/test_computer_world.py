@@ -300,12 +300,13 @@ with tempfile.TemporaryDirectory() as td:
         assert not any(x in made for x in asked_words), ("request phrasing in a description", t, made)
     f_ = b._language()[1]
     if not f_.question_frames():
-        # 들은 말에 어떤 반응을 할지는 해 보며 고른다(2026-12-08 가): 400걸음 안에 물음에 읽은 것으로 말해서 좋다는 말을
-        # 들은 일이 없을 수 있다(13가지 반응 중 하나). 그 일을 한 번 겪게 한다 — 사람이 '알아?' 하고 묻고, 읽은 것을 말하니 좋아함.
+        # 여러 낱말 물음 틀은 물음꼴로 들은 짧은 틀, 말해 본 낱말이 50개가 된 뒤부터(진행기록 132): 400걸음 안엔 50개가 안 될
+        # 수 있다. 그 때를 만들어 준다 — 말해 본 낱말 50개, 사람이 '알아?' 하고 물은 걸 들음.
+        import language_learning as ll0
+        for i in range(ll0.VOCAB_FOR_COMBINING):
+            f_.produced[f"낱말{i}"] += 1
         qf_ = f_.frame_of(b._language()[0].segments(f"{title} 알아?"), title)
-        b.pending_utterance = {"frame": qf_, "word": title, "option": "말:읽은 것", "tick": b.lived,
-                               "text": f"{title} 알아?", "source": "simulation", "did": [[qf_, "말:읽은 것"]]}
-        b._end_exchange(True)
+        f_.note_question(qf_)
     learned = b._language()[1].question_frames()
     assert learned, "no question phrasing learned from people"
     q, frame = b._compose_question(title, frame=learned[0])           # 사람에게 배운 묻는 말투로 묻는 말을 만든다

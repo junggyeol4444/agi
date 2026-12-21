@@ -22,7 +22,15 @@ SEEK = "찾아보기"        # 그 낱말을 화면에 띄우러 감 — 그 말
 BODY = ("몸:읽기", "몸:누르기", "몸:뒤로", "몸:찾기 칸", "몸:실행", "몸:처음 화면",
         "몸:글자 치기")   # 그 낱말에 몸 동작 하나(글자 치기: 키보드로 그 말을 침 — 2026-12-09)
 SAY_READ, SAY_HEARD, SAY_ECHO, SAY_ASK, SAY_DUNNO = "말:읽은 것", "말:들은 것", "말:따라", "말:물음", "말:몰라"
-SAYS = (SAY_READ, SAY_HEARD, SAY_ECHO, SAY_ASK, SAY_DUNNO)
+# 들은 틀로 말하기(진행기록 131): 사람 말에서 자주 들은 짧은 틀('이건 _야'·'_ 켜 봐')에 낱말을 넣어 스스로 말함 — 아이의 첫
+# 이어 말하기는 들은 말의 덩어리 틀에 낱말을 바꿔 넣는 것이 많고(Lieven·Pine·Baldwin 1997: 이어 말한 것의 평균 60%),
+# 엄마 말의 51%가 52개 덩어리 틀로 시작하며 아이도 같은 틀을 엄마가 쓰는 만큼 씀(Cameron-Faulkner·Lieven·Tomasello 2003).
+# 사람과 주고받는 중에(들은 말에 반응할 때 — baby._responses_for), 스스로 말해 본 낱말이 VOCAB_FOR_COMBINING개가 된 뒤부터.
+SAY_FRAME = "말:틀"
+SAYS = (SAY_READ, SAY_HEARD, SAY_ECHO, SAY_ASK, SAY_DUNNO, SAY_FRAME)
+# 첫 이어 말하기가 나올 때 흔한 말하는 낱말 수는 50~100개(Bates·Goodman 1997이 Bates 외 1988·Nelson 1973 등을 들어 씀) —
+# 그 아래 끝(50)부터 들은 틀로 말하기를 고를 수 있음
+VOCAB_FOR_COMBINING = 50
 OPTIONS = (JUST, SEEK) + BODY + SAYS
 # 낱말만 올려 묻기('사과?' — 한 낱말 시기의 물음). 들은 묻는 말투가 생겨도 이것도 늘 고를 수 있고, 대답이 왔나로 같이 배운다.
 # (전에는 묻는 말투가 하나라도 생기면 이걸 못 골라서, 그 말투들이 다 안 통해도(사람이 '응?') 그것만 써 봤다 — 2026-12-15,
@@ -137,6 +145,8 @@ class FrameLearner:
         # 덩어리 틀에서 나오고(Dąbrowska 2000, Rowland 외 2003), 물음과 서술은 억양으로 5~9개월이면 가린다(Frota 외 2014).
         # 이름 붙이기('이건 사전이야')·시키는 말('시계 켜 봐')의 틀을 물음에 쓰던 것 고침(진행기록 130).
         self.asked_heard = Counter()
+        self.stated_heard = Counter()      # 틀 -> 물음꼴이 아니게(서술·시키는 말) 들은 횟수 — 들은 틀로 말하기(SAY_FRAME)에 씀
+        self.produced = Counter()          # 내가 스스로 말해 본 낱말(묻기·틀로 말하기) -> 횟수: 말하는 낱말 수
         self.forms = defaultdict(Counter)   # 틀 -> 좋은 반응을 받았을 때 누른 이름의 꼬리(''·'.txt'·'.exe' 등)
         self.not_targets = defaultdict(Counter)   # 틀 -> 보여 줬는데 '아니'였던 화면 종류
         self.last = {}                      # 틀 -> [선택, 맞았나]: 그 말투에서 마지막으로 해 보고 겪은 것
@@ -236,6 +246,9 @@ class FrameLearner:
         aq = self.asked_heard.pop(old, 0)
         if aq:
             self.asked_heard[new] += aq
+        sq = self.stated_heard.pop(old, 0)
+        if sq:
+            self.stated_heard[new] += sq
         if ov is not None or lo is not None:
             self.carried += 1
             self.carries = (self.carries + [[old, new]])[-20:]
@@ -331,27 +344,62 @@ class FrameLearner:
         if isinstance(frame, str):
             self.asked_heard[frame] += 1
 
+    def note_statement(self, frame):
+        """물음꼴이 아니게 들은 틀을 센다(위 stated_heard)."""
+        if isinstance(frame, str):
+            self.stated_heard[frame] += 1
+
+    @staticmethod
+    def short_frame(frame):
+        """덩어리 틀로 쓸 만한 짧은 틀: 빈자리 하나, 그 밖의 말(끝부분 '~' 빼고)은 하나나 둘 — 엄마 말의 덩어리 틀은 대개 두
+        낱말·형태소(Cameron-Faulkner 외 2003). 그 밖의 말이 없는 틀('_'·'_ ~네')은 낱말 하나라 이어 말하기가 아님."""
+        parts = frame.split() if isinstance(frame, str) else []
+        return parts.count("_") == 1 and 1 <= len([p for p in parts if p != "_" and not p.startswith("~")]) <= 2
+
+    def statement_frames(self):
+        """들은 틀로 말하기에 쓸 수 있는 틀과 들은 횟수: 물음꼴이 아니게 들은 짧은 틀."""
+        return {fr: n for fr, n in self.stated_heard.items() if n > 0 and self.short_frame(fr)}
+
+    def choose_statement_frame(self):
+        """들은 틀로 말할 때 쓸 틀: 많이 들은 틀일수록 자주(아이도 엄마가 쓰는 만큼 씀 — Cameron-Faulkner 외 2003)."""
+        frames = self.statement_frames()
+        if not frames:
+            return None
+        keys = sorted(frames)
+        r = self.rng.random() * sum(frames[k] for k in keys)
+        for k in keys:
+            r -= frames[k]
+            if r < 0:
+                return k
+        return keys[-1]
+
     def question_frames(self):
-        """남이 나에게 묻던 말투(배운 것): 물음꼴로 들은 적 있고(asked_heard), 아는 걸 말해 줬을 때(읽은 것·들은 것) 사람이
-        좋아했던 틀. 물음꼴로 들은 적 없는 틀(이름 붙이기·시키는 말)은 말해 줘서 좋아했어도 물음 틀이 아니다."""
-        out = []
-        for key, v in self.values.items():
-            if not isinstance(key, str) or "_" not in key.split():
-                continue
-            if self.asked_heard.get(key, 0) < 1:
-                continue
-            for o in (SAY_READ, SAY_HEARD):
-                a, b = v.get(o, _PRIOR[o])
-                if a + b - 2 >= 1 and a / (a + b) > 0.5:
-                    out.append(key)
-                    break
-        return out
+        """물을 때 쓸 수 있는 여러 낱말 물음 틀(배운 것): 물음꼴로 들은 짧은 틀(빈자리 하나, 그 밖의 말 하나나 둘 — short_frame).
+        말해 본 낱말이 VOCAB_FOR_COMBINING개가 된 뒤부터(여러 낱말 물음도 이어 말하기라서 — 그 전엔 낱말만 올려 묻기만).
+        예전엔 '아는 걸 말해 줬을 때 사람이 좋아했던 틀'이어야 했다(물음인지 가릴 길이 그것뿐이던 때). 물음꼴(억양)로 가리게 된
+        뒤(진행기록 130)엔 그 조건 때문에 사람이 물어 준 틀이 하나도 안 생겼다(아기가 물음에 되묻기만 해서 말해 준 적이 없음).
+        아이의 첫 물음도 들은 덩어리 틀에서 시작하고, 많이 들은 것부터 씀(Dąbrowska 2000 — 초록, Rowland 외 2003 — 진행기록 132).
+        해 달라는 말을 물음꼴로 한 틀('_ 켜 줄래')도 들어오지만, 써 보면 대답이 안 와서(사람이 알려 달라는 말로 듣지 않음) 덜 고른다."""
+        if len(self.produced) < VOCAB_FOR_COMBINING:
+            return []
+        return [fr for fr, n in self.asked_heard.items() if n >= 1 and self.short_frame(fr)]
 
     def choose_question(self):
-        """물을 때 쓸 틀: 남이 묻던 틀과 낱말만 올려 묻기(WORD_Q) 중, 내가 써 봤을 때 대답이 잘 왔던 것(해 보면서 배움)."""
-        cands = self.question_frames() + [WORD_Q]
-        samples = {fr: self.rng.betavariate(*self.ask_values[fr]) for fr in cands}
-        return max(samples, key=samples.get)
+        """물을 때 쓸 틀: 물음 틀(question_frames)과 낱말만 올려 묻기(WORD_Q) 중에서. 들은 만큼 자주 고르고(아이도 엄마가 쓰는
+        만큼 같은 틀을 씀 — Cameron-Faulkner 외 2003), 써 봤을 때 대답이 안 오던 틀은 덜 고른다(해 보면서 배움 — 들은 횟수 ×
+        대답이 온 정도를 뽑은 값). 낱말만 올려 묻기의 들은 횟수는 낱말 하나로 물은 것('뭐라고?'·'메모장?' — 틀 '_')에 1을 더함."""
+        frames = self.question_frames()
+        if not frames:
+            self.rng.betavariate(*self.ask_values[WORD_Q])     # (물음 틀이 없을 때 예전과 같은 차례로 뽑음)
+            return WORD_Q
+        weights = {fr: self.asked_heard[fr] * self.rng.betavariate(*self.ask_values[fr]) for fr in sorted(frames)}
+        weights[WORD_Q] = (1 + self.asked_heard.get("_", 0)) * self.rng.betavariate(*self.ask_values[WORD_Q])
+        r = self.rng.random() * sum(weights.values())
+        for fr, w in weights.items():
+            r -= w
+            if r < 0:
+                return fr
+        return WORD_Q
 
     def learn_ask(self, frame, answered):
         if frame:
@@ -471,6 +519,7 @@ class FrameLearner:
                 "history": self.history,
                 "ask_values": dict(self.ask_values),
                 "asked_heard": dict(self.asked_heard),
+                "stated_heard": dict(self.stated_heard), "produced": dict(self.produced),
                 "targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.targets.items()},
                 "forms": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.forms.items()},
                 "not_targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.not_targets.items()},
@@ -494,6 +543,8 @@ class FrameLearner:
             self.ask_values[k] = list(v)
         # 물음꼴로 들은 틀(진행기록 130). 그 전 기억엔 없어서, 물음을 다시 들을 때까지는 낱말만 올려 묻는다.
         self.asked_heard = Counter(d.get("asked_heard", {}))
+        self.stated_heard = Counter(d.get("stated_heard", {}))      # 들은 틀로 말하기(진행기록 131)
+        self.produced = Counter(d.get("produced", {}))
         for k, v in d.get("targets", {}).items():
             key = tuple(k.split("\x00")) if "\x00" in k else k
             self.targets[key] = Counter(v)

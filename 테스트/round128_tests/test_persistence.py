@@ -93,10 +93,11 @@ with tempfile.TemporaryDirectory() as td:
     f.values["_ ~는 뭐야"]["말:읽은 것"] = [5.0, 1.0]
     # 끝부분 고르기를 보는 것이라 말투를 정해 줌(121부터 '낱말만 올려 묻기'도 같이 고를 수 있어서)
     Q = "_ ~는 뭐야"
-    assert n._compose_question("불", frame=Q)[0] == "불는 뭐야"
+    # (틀로 물을 때 끝을 올림 '?' — 진행기록 132)
+    assert n._compose_question("불", frame=Q)[0] == "불는 뭐야?"
     n._hear_recast("불은 뭐야", "불")
-    assert n._compose_question("불", frame=Q)[0] == "불은 뭐야" and n._compose_question("물", frame=Q)[0] == "물은 뭐야"
-    assert n._compose_question("사과", frame=Q)[0] == "사과는 뭐야"
+    assert n._compose_question("불", frame=Q)[0] == "불은 뭐야?" and n._compose_question("물", frame=Q)[0] == "물은 뭐야?"
+    assert n._compose_question("사과", frame=Q)[0] == "사과는 뭐야?"
     w = cw.ComputerWorld(cw.SimSource(baby._sim_entries()), seed=1)
     w.focus = "불"; w.ask_text = "불는 뭐야"; w.step("ask")
     assert w.last_answer.get("recast") == "불은 뭐야"

@@ -1,6 +1,7 @@
-"""Round 146: 물음 틀은 들은 물음에서만(진행기록 130).
+"""Round 146: 물음 틀은 들은 물음에서만(진행기록 130, 132에서 고침).
 
-  1. 말해 줘서 좋아했던 틀이라도 물음꼴('?')로 들은 적 없으면 물음 틀이 아님 — 물음으로 한 번 들으면 물음 틀
+  1. 말해 줘서 좋아했던 틀이라도 물음꼴('?')로 들은 적 없으면 물음 틀이 아님 — 물음으로 한 번 들으면 물음 틀(132부터는
+     말해 줘서 좋아했는지는 안 봄, 말해 본 낱말이 50개가 된 뒤부터)
   2. 물음꼴로 들은 횟수는 기억에 남고(snapshot/restore), 같은 소리를 새로 나눠 들으면 새 틀로 옮겨 감
   3. 아기가 '사과는 뭐야?'를 들으면 그 틀이 물음꼴로 들은 틀이 되고, '이건 사과야'는 아님
 """
@@ -24,9 +25,10 @@ def liked_telling(f, frame):
 def part_learner():
     out = []
     f = ll.FrameLearner(random.Random(1))
+    for i in range(ll.VOCAB_FOR_COMBINING):
+        f.produced[f"낱말{i}"] += 1                       # 말해 본 낱말 50개(여러 낱말 물음을 쓸 수 있는 때)
     label, ask = "이건 _ ~야", "_ ~는 뭐야"
     liked_telling(f, label)
-    liked_telling(f, ask)
     before = set(f.question_frames())
     f.note_question(ask)
     after = set(f.question_frames())

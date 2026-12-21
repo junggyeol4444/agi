@@ -423,6 +423,20 @@ https://myhealth.alberta.ca/Health/Pages/conditions.aspx?hwid=ue5419)부터 '200
     1235-1240. https://doi.org/10.1016/j.cub.2016.03.026 (PMC 전문)
     11~13개월 36쌍 장난감 놀이: 부모가 아기가 보는 것을 같이 보면 아기가 그것을 더 오래 봄, 같이 보기가 끝난 뒤에도 —
     상관 연구.
+  (2026-12-21 더함 — 진행기록 131~133 '들은 틀로 말하기·여러 낱말 물음·끝까지 붙여 말한 낱말 알아듣기')
+  Cameron-Faulkner, Lieven, Tomasello (2003). A construction based analysis of child directed speech. Cognitive Science
+    27(6), 843-873. https://doi.org/10.1207/s15516709cog2706_2 (초록만 읽음)
+    엄마 말의 51%가 52개 덩어리 틀로 시작(대개 두 낱말·형태소), 아이도 같은 틀을 엄마가 쓰는 만큼 씀. 주어-동사-목적어
+    꼴은 15%쯤이고 대부분 물음·시키는 말·'~이다' 말·조각 말.
+  Lieven, Pine, Baldwin (1997). Lexically-based learning and early grammatical development. Journal of Child Language
+    24(1), 187-219. https://doi.org/10.1017/s0305000996002930 (초록만 읽음) 이어 말한 것의 평균 60%가 위치 틀로 설명됨.
+  Bates, Goodman (1997). On the inseparability of grammar and the lexicon: Evidence from acquisition, aphasia and
+    real-time processing. Language and Cognitive Processes 12(5-6), 507-584. https://doi.org/10.1080/016909697386628
+    (가져오기 도구로 읽음) 첫 이어 말하기가 나올 때 흔한 말하는 낱말 수 50~100개, 대개 18~20개월(앞선 연구들을 들어 씀).
+  Chouinard, Clark (2003). Adult reformulations of child errors as negative evidence. Journal of Child Language 30(3),
+    637-669. https://doi.org/10.1017/S0305000903005701 (초록만 읽음) 부모는 아이가 뜻한 걸 자주 확인하고 틀린 말을 맞는
+    꼴로 고쳐 말해 줌. 아이 말과 고친 말은 뜻이 같고 꼴이 달라서 아이가 고쳐 준 걸 알아챔(다음 차례에 고친 부분을
+    되풀이하는 것 등으로 봄).
   Moulin-Frier, Nguyen, Oudeyer (2014). Self-organization of early vocal development in infants and machines: the role
     of intrinsic motivation. Frontiers in Psychology 4, 1006. https://doi.org/10.3389/fpsyg.2013.01006 (PMC 전문)
     실력이 느는 쪽을 고르는 계산 모델에서 소리 내기 단계(소리 안 남 → 다듬지 않은 소리 → 다듬은 소리)가 미리 짜지

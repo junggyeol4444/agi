@@ -556,6 +556,25 @@ TWO_STEP_SAYINGS = [lambda a, b: f"{a} 열고 {b} 열어 봐", lambda a, b: f"{a
 FILE_SAYINGS = [lambda x: f"{x} 파일 열어줘", lambda x: f"{x} 파일 좀 보여줘"]
 RUN_SAYINGS = [lambda x: f"{x} 실행해줘", lambda x: f"{x} 켜줘"]
 WRITE_SAYINGS = [lambda x: f"{x} 적어 줘", lambda x: f"메모장에 {x} 써 줘", lambda x: f"{x} 메모해 줘"]
+# 해 달라는 말의 끝('켜 줄래?'·'눌러 볼래?'·'열어 줘'·'켜 봐' — 물음꼴이어도 뭘 알려 달라는 말이 아님). 사람 쪽 사정, 아기는 모른다.
+REQUEST_ENDS = ("줄래", "볼래", "줘", "봐")
+
+
+def _understands_question(text, word):
+    """아기의 질문을 알아듣나: 그 단어가 들어 있고, 사람이 쓰는 묻는 말투가 있으면. 해 달라는 말을 물음꼴로 한 것('사전 켜
+    줄래?')은 알려 달라는 물음으로 듣지 않는다(진행기록 132 — 그 전엔 '?'만 있으면 뜻을 알려 줌).
+    (사람 쪽 사정. 아기는 이 규칙을 모르고, 대답이 오는지로 배운다)"""
+    text = text or ""
+    if not word or word not in text:
+        return False
+    if any(q in text for q in ("뭐야", "뭐", "알아", "말해", "왜")):
+        return True
+    toks = split_words(text.rstrip(" ?？"))
+    if toks and toks[-1] != word and toks[-1].endswith(REQUEST_ENDS):
+        return False
+    return "?" in text
+
+
 # 까닭을 묻는 말투(세상 쪽). 뜻풀이에 까닭이 들어 있는 말에 대해서만 묻는다.
 WHY_SAYINGS = [lambda x: f"{_josa(x, ('은', '는'))} 왜 그래?", lambda x: f"{x} 왜 그런 거야?", lambda x: f"왜 {x}야?"]
 REASON_MARKS = ("때문", "위해", "해서", "므로", "인해", "라서", "니까")
@@ -664,30 +683,46 @@ class SimPerson:
         self.beliefs = None           # 사람이 아는 파일 자리 {이름(확장자 뺌): 폴더} — 사람이 본 대로(틀릴 수 있음)
         self.demoing = None           # 사람이 직접 해 보이는 중인 부탁(아기 손 대신 사람 손으로 화면을 움직임)
 
+    # 아기가 낱말에 붙은 끝까지 한 낱말로 들어 말하면('사전이?'·'사전이야?') 사람은 무슨 말인지 알아듣고, 맞는 꼴로 되짚어
+    # 확인하며 대답한다('사전? …'). 부모는 아이가 뜻한 걸 자주 확인하고 틀린 말을 맞는 꼴로 고쳐 말해 주며, 아이는 그 다른
+    # 꼴에서 고쳐 준 걸 알아챔(Chouinard·Clark 2003 — 초록만 읽음, 진행기록 133). 그 전엔 '몰라'라서 씨앗 3 아기가 '사전이?'를
+    # 121번 물었다. 끝은 조사와 사람이 아기에게 쓰는 '~이야'·'~이네'. (사람 쪽 사정, 아기는 모른다)
+    MEANT_ENDS = tuple(sorted(set(_JOSA) | {"이야", "야", "이네", "네"}, key=len, reverse=True))
+
+    def meant_word(self, word):
+        """아기가 말한 낱말이 뜻하는 표제어: 표제어면 그대로, 아니면 끝 하나를 떼어 맞춰 봄(없으면 None)."""
+        vocab = self.source.vocab
+        if not word or word in vocab:
+            return word or None
+        for j in self.MEANT_ENDS:
+            if word.endswith(j) and len(word) > len(j) and word[: -len(j)] in vocab:
+                return word[: -len(j)]
+        return None
+
     def answer(self, word):
-        """'묻기'(ask) 행동에 대한 대답. 가끔 모름·틀림."""
+        """'묻기'(ask) 행동에 대한 대답. 가끔 모름·틀림. 끝까지 붙여 말한 낱말은 맞는 꼴로 되짚어 대답(위 meant_word)."""
         titles = self.source.titles()
         r = self.rng.random()
-        if not word or word not in self.source.vocab or r < self.unknown_rate or not titles:
+        meant = self.meant_word(word)
+        if not meant or r < self.unknown_rate or not titles:
             return {"type": "answer", "word": word, "text": "몰라", "truth": None}
         if r < self.unknown_rate + self.wrong_rate:
             other = self.rng.choice(titles)
             page = self.source.page(other)
             return {"type": "answer", "word": word, "text": page["text"], "truth": False}
-        page = self.source.page(word)
-        return {"type": "answer", "word": word, "text": page["text"] if page else "몰라",
-                "truth": True if page else None}
+        page = self.source.page(meant)
+        text = page["text"] if page else "몰라"
+        if page and meant != word:
+            text = f"{meant}? {text}"
+        return {"type": "answer", "word": word, "text": text, "truth": True if page else None}
 
     def hear(self, text):
         """아기가 한 말을 듣는다(다음 걸음에 반응)."""
         self._heard = text
 
     def understands(self, text, word):
-        """아기의 질문을 알아듣나: 그 단어가 들어 있고, 사람이 쓰는 묻는 말투가 있으면.
-        (사람 쪽 사정. 아기는 이 규칙을 모르고, 대답이 오는지로 배운다)"""
-        if not word or word not in (text or ""):
-            return False
-        return any(q in text for q in ("뭐야", "뭐", "알아", "말해", "왜", "?"))
+        """아기의 질문을 알아듣나(_understands_question)."""
+        return _understands_question(text, word)
 
     def reason_of(self, word):
         """그 말의 뜻풀이 중 까닭이 든 문장(없으면 None)."""
@@ -702,7 +737,7 @@ class SimPerson:
     def answer_to(self, text, word):
         """아기가 한 말 그대로에 대답: '왜'로 물으면 까닭만, 아니면 보통 대답."""
         if "왜" in (text or ""):
-            reason = self.reason_of(word)
+            reason = self.reason_of(self.meant_word(word) or word)
             return {"type": "answer", "word": word, "text": reason or "몰라", "truth": True if reason else None,
                     "why": True}
         return self.answer(word)
@@ -1622,9 +1657,8 @@ class SimFriend:
         return {"type": "answer", "word": word, "text": "몰라", "truth": None, "who": self.kind}
 
     def understands(self, text, word):
-        if not word or word not in (text or ""):
-            return False
-        return any(q in text for q in ("뭐야", "뭐", "알아", "말해", "왜", "?"))
+        """아기의 질문을 알아듣나(_understands_question)."""
+        return _understands_question(text, word)
 
     def answer_to(self, text, word):
         return self.answer(word)
