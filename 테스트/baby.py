@@ -1793,8 +1793,11 @@ class Baby:
                 len(f.heard_units), len(f.values), len(getattr(self, "curiosity", None) or {}))
 
     def _pick_problem(self, env=None):
-        """할 일이 없을 때 심심해지면(위) 가장 궁금한 것 하나를 하러 간다. 가장 궁금한 것: 그 낱말에 대한 궁금함(눈앞에 있으면
-        더, 많이 읽었거나 물어도 알맹이 없는 대답만 들었으면 덜 — _computer_interest). 세상이 없으면 마주친 횟수로."""
+        """할 일이 없을 때 심심해지면(위) 가장 궁금한 것 하나를 하러 간다. 가장 궁금한 것: 내가 품은 물음(세운 짐작·물었을 때
+        몰랐던 것·못 푼 것 — 조금 알면서 모르는 것)이 그냥 자꾸 마주친 낱말보다 더 궁금하고, 그중에도 짐작이 있는 것(반쯤 앎)이
+        더 궁금하다(사용자 12-22 고름 — 사람은 조금 아는데 모르는 것을 가장 궁금해함, Kang 외 2009, 진행기록 141). 같은 쪽끼리는
+        그 낱말에 대한 궁금함(눈앞에 있으면 더, 많이 읽었거나 물어도 알맹이 없는 대답만 들었으면 덜 — _computer_interest).
+        세상이 없으면 마주친 횟수로."""
         now = self._knowing_size()
         quiet = getattr(self, "_no_new", None)       # [새로 아는 게 없던 걸음 수, 그때까지 안 것의 크기]
         if (getattr(self, "current_goal", None) or {}).get("word") or quiet is None or quiet[1] != now:
@@ -1807,7 +1810,7 @@ class Baby:
         read = getattr(self, "read_pages", {}) or {}
         cur = getattr(self, "curiosity", None) or {}
         gaps = (getattr(self, "know_state", None) or {}).get("gaps") or {}
-        cands = []                                  # (낱말, 할 일, 적을 말)
+        cands = []                                  # (낱말, 할 일, 적을 말) — 품은 물음은 할 일에 'from'이 self가 아니거나 gap
         for w, pr in probs.items():
             if self.lived - pr.get("last", 0) >= REVISIT_GAP:
                 cands.append((w, {"word": w, "since": self.lived, "from": "retry", "origin": pr.get("from"),
@@ -1831,7 +1834,10 @@ class Baby:
             return                                  # 꺼낼 게 없으면 심심한 채 둘러본다
         interest = self._computer_interest(env) if getattr(env, "screen", None) is not None else None
         pull = (lambda w: interest(w)) if interest else (lambda w: float(cur.get(w, 0) or 0))
-        w, goal, msg = max(cands, key=lambda c: (pull(c[0]), c[0]))
+        # 얼마나 알면서 모르나: 세운 짐작(어느 쪽일 거라고 반쯤 앎) 2, 몰랐던 것·못 푼 것(모른다는 걸 앎) 1, 그냥 자꾸 마주친 것 0.
+        # 읽어서 다 안 것은 꺼낼 거리에서 이미 빠짐 — 조금 아는데 모르는 것일수록 더 궁금하다(Kang 외 2009의 거꾸로 U).
+        knowing = lambda g: 2 if g.get("from") == "hypothesis" else (1 if g.get("from") == "retry" or g.get("gap") else 0)
+        w, goal, msg = max(cands, key=lambda c: (knowing(c[1]), pull(c[0]), c[0]))
         self.current_goal = goal
         self._no_new = [0, now]
         self._clog(msg + " — 심심해서")
