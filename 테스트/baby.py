@@ -1810,6 +1810,9 @@ class Baby:
         probs = getattr(self, "open_problems", None) or {}
         read = getattr(self, "read_pages", {}) or {}
         cur = getattr(self, "curiosity", None) or {}
+        # 해 보고 알아낸 것(풀린 일)은 더는 모르는 것이 아니다 — 어떻게 되는지 헷갈림 없이 본 아이는 새 것으로 옮겨 갔다
+        # (Schulz & Bonawitz 2007, 진행기록 144). 읽어서 다 안 것과 같이 꺼낼 거리에서 뺀다.
+        solved = {p.get("word") for p in (getattr(self, "solved_problems", None) or []) if isinstance(p, dict)}
         gaps = (getattr(self, "know_state", None) or {}).get("gaps") or {}
         cands = []                                  # (낱말, 할 일, 적을 말) — 품은 물음은 할 일에 'from'이 self가 아니거나 gap
         for w, pr in probs.items():
@@ -1821,12 +1824,12 @@ class Baby:
             cands.append((h["about"], {"word": h["about"], "since": self.lived, "from": "hypothesis",
                                        "hypothesis": h["id"], "methods": {}}, f"🔬 확인하러 감: {h['claim']}"))
         for w in gaps:
-            if w not in read and w not in probs:
+            if w not in read and w not in probs and w not in solved:
                 cands.append((w, {"word": w, "since": self.lived, "from": "self", "gap": True, "methods": {}},
                               f"🔎 몰랐던 걸 알아내러 감: '{w}' (물었을 때 몰랐음)"))
         for w, n in cur.items():
             if (isinstance(n, (int, float)) and n >= SELF_GOAL_CURIOSITY and w not in read and w not in probs
-                    and w not in gaps):
+                    and w not in gaps and w not in solved):
                 cands.append((w, {"word": w, "since": self.lived, "from": "self", "methods": {}},
                               f"🤔 스스로 알아내기로 함: '{w}' ({n}번 마주침)"))
         seen_w = set()                              # 같은 낱말이 둘 이상이면 먼저 적은 것(다시 해 보기 → 가설 → 몰랐던 것 → 마주친 것)
@@ -2426,7 +2429,18 @@ class Baby:
             waiting_tone = bool(g.get("frame")) and pend.get("frame") == g.get("frame") and pend.get("word") == goal
             # 말로 받은 부탁은 사람 반응으로 끝난다(보여 줬다고 내가 생각해도, 사람이 좋아해야 끝)
             on_it = env.screen.title == goal or (env.screen.kind == "screen" and goal in (env.screen.title or ""))
+            # 스스로 궁금해서 하러 간 일(자꾸 마주친 것·물었을 때 몰랐던 것, 그것을 다시 해 보기): 그것을 직접 눌러 보고 어떻게
+            # 되는지(새 화면) 봤으면 알아낸 것이다 — 아이는 장난감이 어떻게 되는지 헷갈림 없이 보고 나면 새 장난감으로 옮겨
+            # 갔고(Schulz & Bonawitz 2007), 아기는 뻔해진 것에서 눈을 뗐다(Kidd·Piantadosi·Aslin 2012). 전엔 화면 제목이 그
+            # 낱말과 똑같아야만 해낸 것으로 쳐서, 켜면 제목이 다른 창이 뜨는 프로그램('시계.exe' → '시계')은 끝내 못 끝냈다
+            # (LLM 부모로 잰 1000걸음 중 600~750걸음 — 진행기록 143 잰 것, 144).
+            curious = g.get("from") == "self" or (g.get("from") == "retry" and g.get("origin") in ("self", None))
+            pressed = getattr(self, "_pressed_before", None)
+            tried_it = (curious and action in ("follow", "run") and env.last_effect == "new" and pressed is not None
+                        and self._same_name(pressed, goal))
             if not waiting_tone and (env.screen.kind in self._goal_kinds() or env.screen.kind == "screen") and on_it:
+                self._finish_goal(True, action)
+            elif tried_it:
                 self._finish_goal(True, action)
             elif tick - (self.current_goal.get("since") or tick) >= (
                     SELF_PATIENCE if g.get("from") in ("self", "retry", "hypothesis", "recall") else self.GOAL_PATIENCE):
@@ -3285,6 +3299,12 @@ class Baby:
         self._clog(f"👀 사람이 해 보임 끝: {str(ev.get('text') or '')[:30]}")
         if end:
             self._end_exchange(None, neutral=True)
+
+    @staticmethod
+    def _same_name(a, b):
+        """같은 것의 이름인가: 똑같거나 끝(확장자)을 뗀 것이 같음('시계.exe'와 '시계')."""
+        a, b = str(a or ""), str(b or "")
+        return bool(a) and (a == b or a.rsplit(".", 1)[0] == b.rsplit(".", 1)[0])
 
     def _shows_word(self, env, word):
         """지금 화면에 그 낱말이 떠 있나(그 이름의 글·파일·실행 결과)."""
