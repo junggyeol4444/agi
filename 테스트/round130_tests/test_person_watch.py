@@ -188,7 +188,7 @@ def main():
                              and any("사람이 함" in line for line in b.computer_log)))
         env.io.state = "desktop"
         env.screen = env._look()
-        b.IMITATE_PROB = 1.0
+        # (전엔 따라 하기 확률을 1로 했다. 이제는 사람이 한 것 중 아직 따라 해 본 적 없는 것이면 따라 함 — 진행기록 138)
         n = len(env.io.did)
         for _ in range(3):
             b.current_goal = {}

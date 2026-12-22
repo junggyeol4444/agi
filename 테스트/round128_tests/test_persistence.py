@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as td:
     env = b._active_world()
     env.person.talk_rate = 0.0; env.person.pending = None      # quiet person: only our requests
     b.pending_utterance = {}
-    baby.SELF_GOAL_PROB = 0.0; baby.REVISIT_PROB = 0.0
+    b.NO_NEW_AFTER = 10 ** 9      # 심심해서 다른 걸 꺼내지 않게(진행기록 138 — 전엔 확률을 0으로)
     b.GOAL_PATIENCE = 20
     b.computer_request("수수께끼")                              # not in the world (yet)
     b.live(25)
@@ -34,9 +34,13 @@ with tempfile.TemporaryDirectory() as td:
     print("kept unsolved:", p["methods"], flush=True)
 
     # 2) come back and try again
-    baby.REVISIT_GAP = 0; baby.REVISIT_PROB = 1.0; baby.SELF_PATIENCE = 16
+    baby.REVISIT_GAP = 0; b.NO_NEW_AFTER = 0; baby.SELF_PATIENCE = 16
     b.current_goal = {}
     before = dict(p["methods"])
+    # 새로 아는 게 없는 걸음이 쌓여 심심함 → 꺼낼 것 중 가장 궁금한 것(진행기록 138 — 전엔 다시 해 보기 확률을 1로).
+    # 이 시험에선 꺼낼 거리를 못 푼 '수수께끼' 하나로(자꾸 마주친 다른 말은 비움).
+    b.curiosity = {"수수께끼": b.curiosity.get("수수께끼", 0)}
+    b._no_new = [0, b._knowing_size()]
     b.live(1)
     g = b.current_goal
     assert g.get("word") == "수수께끼" and g.get("from") == "retry", g
@@ -66,9 +70,9 @@ with tempfile.TemporaryDirectory() as td:
     print("solved:", solved[-1]["how"], "on try", solved[-1]["tries"], flush=True)
 
     # 4) its own goal from something it keeps running into
-    baby.REVISIT_PROB = 0.0; baby.SELF_GOAL_PROB = 1.0
     b.curiosity["별자리"] = 10 ** 6
     b.current_goal = {}
+    b._no_new = [0, b._knowing_size()]           # 심심함 — 가장 궁금한 건 자꾸 마주친 '별자리'(진행기록 138)
     b.live(1)
     assert b.current_goal.get("word") == "별자리" and b.current_goal.get("from") == "self", b.current_goal
     b.GOAL_PATIENCE = 300; baby.SELF_PATIENCE = 5

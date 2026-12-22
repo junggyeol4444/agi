@@ -283,11 +283,14 @@ class Imitation:
             self.typed[step["text"]] += 1
         self.recent = (self.recent + [{kk: step.get(kk) for kk in ("app", "do", "word", "text", "keys", "as")}])[-30:]
 
-    def suggest(self, app, visible, last=None):
-        """지금(프로그램·보이는 글자)에서 사람이 했던 것 중 할 수 있는 것: (행동, 대상, 점수) 또는 None."""
+    def suggest(self, app, visible, last=None, skip=()):
+        """지금(프로그램·보이는 글자)에서 사람이 했던 것 중 할 수 있는 것: (행동, 대상, 점수) 또는 None.
+        skip: 빼고 볼 것(아기가 이미 따라 해 본 것 — 진행기록 138)."""
         visible = set(visible or ())
         scores = Counter()
         for k, n in (self.acts.get(app) or {}).items():
+            if k in skip:
+                continue
             act, what = k.split("|", 1)
             if act in ("follow", "run") and what not in visible:
                 continue                   # 누를 글자가 화면에 없으면 따라 할 수 없다

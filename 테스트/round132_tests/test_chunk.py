@@ -114,9 +114,7 @@ def main():
                              interrupted and other_place and unused))
 
         # 엔진: 처음 화면에서 찾기 → (다음 걸음 덩어리로) 누르기 → 목표 이룸
-        baby.SELF_GOAL_PROB = 0.0
-        bb.HYPO_TEST_PROB = 0.0
-        bb.IMITATE_PROB = 0.0
+        bb.NO_NEW_AFTER = 10 ** 9      # 심심해서 다른 걸 꺼내지 않게(진행기록 138 — 전엔 확률들을 0으로)
         env.screen = env._home()
         bb.current_goal = {"word": word, "from": "self", "since": bb.lived, "methods": {}}
         bb._chunk_run = None

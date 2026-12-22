@@ -96,13 +96,12 @@ import computer_world as _computer_world
 ACTIONS=list(_computer_world.ACTIONS)   # 몸이 할 수 있는 것 = 컴퓨터 세상의 몸짓
 IMAGINE_TOP=3   # 컴퓨터 세상에서 행동 하나당 떠올리는 결과 수
 PROSPECT_MASS=0.9   # 컴퓨터 세상: '해 보면 새로울까'를 볼 때 떠올리는 결과(가능성 합이 이만큼 될 때까지)
-REACH_PROB=0.8   # 컴퓨터 세상: 부탁받은 게 화면에 보이면 누르는 끌림(나머지는 평소처럼 고름)
+# (찾던 게 눈앞에 보이면 누르는 건 2026-12-22부터 늘 — 전엔 80% 확률. 눌러 보니 딴 데로 간 것은 빼고. 진행기록 138)
 SCRIBBLE_MAX=4   # 마음에 둔 말 없이 글자 치기를 하면 글쇠를 1~이만큼 마구 누른다(끄적이기, 정해 둔 값 — 바꿔도 됨)
 # 끈질긴 궁금증(사용자 요청): 못 풀면 잊지 않고 남겼다가, 시간이 지나면 안 해 본 방법으로 다시 해 본다
 SELF_GOAL_CURIOSITY=5   # 이만큼 자꾸 마주친 모르는 것은 스스로 '알아낼 것'으로 정한다
-SELF_GOAL_PROB=0.05     # 할 일이 없을 때 한 걸음마다 스스로 목표를 세울 확률
 REVISIT_GAP=200         # 못 푼 것은 이만큼 지난 뒤 다시 꺼낸다
-REVISIT_PROB=0.05       # 할 일이 없을 때 한 걸음마다 못 푼 것을 다시 꺼낼 확률
+# (할 일이 없을 때 이것들을 꺼내는 건 2026-12-22부터 심심해지면 — 전엔 걸음마다 확률로. Baby.NO_NEW_AFTER, 진행기록 138)
 SELF_PATIENCE=150       # 스스로 정한 목표·다시 해 보기는 이만큼 해 보고 일단 내려놓는다(잊지는 않음)
 RECENT_EPISODES=300   # 저장 파일에 같이 두는 최근 경험 수(평생 기억은 장부에 전부)
 # 관측 형식 번호. 세상이 바뀌면 번호도 바뀌어 옛 경험과 섞이지 않는다(3 = 예전 빛·소리 세상, 4 = 컴퓨터 세상).
@@ -1778,43 +1777,66 @@ class Baby:
         self.open_problems[word] = rec
         self._clog(f"📌 아직 못 풂: '{word}' ({rec['tries']}번 해 봄) — 잊지 않고 나중에 다른 방법으로")
 
-    def _pick_problem(self):
-        """할 일이 없을 때: 못 푼 것을 다시 꺼내거나(시간이 지난 것), 자꾸 마주친 모르는 것을 스스로 목표로 정한다."""
-        if (getattr(self, "current_goal", None) or {}).get("word"):
+    # 심심함(2026-12-22 사용자가 고름 — 진행기록 138): 할 일이 없는데 새로 아는 게 없는 걸음이 쌓이면 심심해져서, 못 푼 것·
+    # 확인할 가설·물었을 때 몰랐던 것·자꾸 마주친 모르는 것 중 가장 궁금한 것 하나를 하러 간다. 전엔 걸음마다 확률(5%·5%·10%·5%)로
+    # 꺼냈다. 둘러보며 새로 알아 가는 동안은 하던 대로 둘러본다. 지치거나 하던 일을 놓게 하는 지루함이 아니다 — 할 일이 있을 땐
+    # 생기지 않고, 걸음마다 쉬지 않고 행동한다(컴퓨터 강점 '지치지 않음' 그대로 — 재설계안 3-5).
+    NO_NEW_AFTER = 10        # 할 일 없이 새로 아는 게 없는 걸음이 이만큼 쌓이면 심심하다 — 정해 둔 값
+
+    def _knowing_size(self):
+        """지금까지 안 것의 크기 — 걸음마다 견줘 새로 안 게 있나 본다: 읽은 것, 머릿속 지도(곳·거기서 본 이름·누르면 가는 곳),
+        들어 본 조각·말투, 마주친 모르는 것."""
+        mp = self._maps()
+        f = self._language()[1]
+        return (len(getattr(self, "read_pages", {}) or {}), len(mp["seen"]),
+                sum(len(r) for r in mp["seen"].values()), sum(len(e) for e in mp["edges"].values()),
+                len(f.heard_units), len(f.values), len(getattr(self, "curiosity", None) or {}))
+
+    def _pick_problem(self, env=None):
+        """할 일이 없을 때 심심해지면(위) 가장 궁금한 것 하나를 하러 간다. 가장 궁금한 것: 그 낱말에 대한 궁금함(눈앞에 있으면
+        더, 많이 읽었거나 물어도 알맹이 없는 대답만 들었으면 덜 — _computer_interest). 세상이 없으면 마주친 횟수로."""
+        now = self._knowing_size()
+        quiet = getattr(self, "_no_new", None)       # [새로 아는 게 없던 걸음 수, 그때까지 안 것의 크기]
+        if (getattr(self, "current_goal", None) or {}).get("word") or quiet is None or quiet[1] != now:
+            self._no_new = [0, now]                  # 할 일이 있거나 새로 안 게 있으면 심심하지 않다
+            return
+        quiet[0] += 1
+        if quiet[0] < self.NO_NEW_AFTER:
             return
         probs = getattr(self, "open_problems", None) or {}
-        due = [(p.get("last", 0), w) for w, p in probs.items() if self.lived - p.get("last", 0) >= REVISIT_GAP]
-        if due and random.random() < REVISIT_PROB:
-            _, w = min(due)
-            p = probs[w]
-            self.current_goal = {"word": w, "since": self.lived, "from": "retry", "origin": p.get("from"), "methods": {}}
-            self._clog(f"🔁 다시 해 보기: '{w}' ({p.get('tries', 0) + 1}번째)")
-            return
-        if random.random() < self.HYPO_TEST_PROB:
-            h = self._hypotheses().to_test(getattr(self, "read_pages", {}))
-            if h is not None:
-                self.current_goal = {"word": h["about"], "since": self.lived, "from": "hypothesis",
-                                     "hypothesis": h["id"], "methods": {}}
-                self._clog(f"🔬 확인하러 감: {h['claim']}")
-                return
+        read = getattr(self, "read_pages", {}) or {}
         cur = getattr(self, "curiosity", None) or {}
-        read = getattr(self, "read_pages", {})
         gaps = (getattr(self, "know_state", None) or {}).get("gaps") or {}
-        open_gaps = [w for w in gaps if w not in read and w not in probs]
-        if open_gaps and random.random() < self.GAP_SEEK_PROB:
-            w = max(reversed(open_gaps), key=lambda x: gaps[x].get("tick", 0))   # 가장 최근에 몰랐던 것부터
-            self.current_goal = {"word": w, "since": self.lived, "from": "self", "gap": True, "methods": {}}
-            self._clog(f"🔎 몰랐던 걸 알아내러 감: '{w}' (물었을 때 몰랐음)")
-            return
-        cands = [(n, w) for w, n in cur.items() if isinstance(n, (int, float)) and n >= SELF_GOAL_CURIOSITY
-                 and w not in read and w not in probs]
-        if cands and random.random() < SELF_GOAL_PROB:
-            _, w = max(cands)
-            self.current_goal = {"word": w, "since": self.lived, "from": "self", "methods": {}}
-            self._clog(f"🤔 스스로 알아내기로 함: '{w}' ({cur[w]}번 마주침)")
+        cands = []                                  # (낱말, 할 일, 적을 말)
+        for w, pr in probs.items():
+            if self.lived - pr.get("last", 0) >= REVISIT_GAP:
+                cands.append((w, {"word": w, "since": self.lived, "from": "retry", "origin": pr.get("from"),
+                                  "methods": {}}, f"🔁 다시 해 보기: '{w}' ({pr.get('tries', 0) + 1}번째)"))
+        h = self._hypotheses().to_test(read)
+        if h is not None:
+            cands.append((h["about"], {"word": h["about"], "since": self.lived, "from": "hypothesis",
+                                       "hypothesis": h["id"], "methods": {}}, f"🔬 확인하러 감: {h['claim']}"))
+        for w in gaps:
+            if w not in read and w not in probs:
+                cands.append((w, {"word": w, "since": self.lived, "from": "self", "gap": True, "methods": {}},
+                              f"🔎 몰랐던 걸 알아내러 감: '{w}' (물었을 때 몰랐음)"))
+        for w, n in cur.items():
+            if (isinstance(n, (int, float)) and n >= SELF_GOAL_CURIOSITY and w not in read and w not in probs
+                    and w not in gaps):
+                cands.append((w, {"word": w, "since": self.lived, "from": "self", "methods": {}},
+                              f"🤔 스스로 알아내기로 함: '{w}' ({n}번 마주침)"))
+        seen_w = set()                              # 같은 낱말이 둘 이상이면 먼저 적은 것(다시 해 보기 → 가설 → 몰랐던 것 → 마주친 것)
+        cands = [c for c in cands if not (c[0] in seen_w or seen_w.add(c[0]))]
+        if not cands:
+            return                                  # 꺼낼 게 없으면 심심한 채 둘러본다
+        interest = self._computer_interest(env) if getattr(env, "screen", None) is not None else None
+        pull = (lambda w: interest(w)) if interest else (lambda w: float(cur.get(w, 0) or 0))
+        w, goal, msg = max(cands, key=lambda c: (pull(c[0]), c[0]))
+        self.current_goal = goal
+        self._no_new = [0, now]
+        self._clog(msg + " — 심심해서")
 
     CONCEPT_REBUILD = 5      # 새로 읽은 페이지가 이만큼 쌓이면 다시 묶어 본다
-    HYPO_TEST_PROB = 0.05    # 할 일이 없을 때 이 확률로 가설을 확인하러 간다
     HYPO_PER_REBUILD = 5     # 다시 묶을 때 새로 세우는 구성원 가설 수
 
     def _concepts(self):
@@ -1899,8 +1921,6 @@ class Baby:
             self._clog(f"🔬 가설 확인: {h['claim']} → {h['status']} (물어서)")
             self._why_after_wrong(h)
 
-    IMITATE_PROB = 0.3       # 사람이 이 화면에서 했던 게 있으면 이 확률로 따라 해 본다
-
     # ───────────── 손: 글자 치기(다시 짜기 ⑤, 2026-12-14 사용자 "손 쪽만 먼저") ─────────────
     # 사람 아이는 18개월에 끄적이고, 글자는 한참 뒤에 쓴다. 아기도 처음엔 어느 글쇠가 무슨 글자인지 모른다: 마음에 둔 말이
     # 있어도 모르는 글자는 아무 글쇠나 누르고(끄적이기), 누른 뒤 화면에 나온 글자를 보며 그 글쇠를 익힌다. 익힌 글자로 된
@@ -1982,13 +2002,15 @@ class Baby:
             self._clog(f"👀 사람이 함: {st.get('do')} '{str(what)[:30]}' ({st.get('app')})")
 
     def _imitate(self, w, action, planned_steps, plan_origin):
-        """사람이 이 프로그램에서 하던 것이 지금 할 수 있으면 따라 해 본다."""
-        if not hasattr(w, "person_steps") or random.random() >= self.IMITATE_PROB:
+        """사람이 이 프로그램에서 하던 것 중 내가 아직 따라 해 본 적 없는 것이 지금 할 수 있으면 해 본다(새로움 — 전엔 30%
+        확률로, 진행기록 138). 한 번 해 본 것은 그 뒤로 내 겪음(계획·몸에 밴 덩어리)으로 고른다."""
+        if not hasattr(w, "person_steps"):
             return action, planned_steps, plan_origin
         import person_watch
         im = self._imitation()
         vis = [w.screen.resolve(t) or t for t in w.screen.visible()]
-        sug = im.suggest(person_watch.app_of(w.screen.title), vis, im.last_key)
+        tried = {k for k, n in im.tried.items() if n > 0}
+        sug = im.suggest(person_watch.app_of(w.screen.title), vis, im.last_key, skip=tried)
         if sug is None:
             return action, planned_steps, plan_origin
         act, what, _n = sug
@@ -2198,7 +2220,8 @@ class Baby:
         self._clog(f"🙋 까닭을 물어봄: '{word}' → {str(text)[:40]}")
 
     EMO_TONE = 0.8           # 칭찬·꾸중(사람 목소리의 좋음/아님)에 마음이 움직이는 정도
-    EMO_TEACH = 0.4          # 사람이 알려 줌
+    # (사람이 알려 주면 0.4만큼 마음이 움직이던 것은 뺌 — 알려 주는 건 타고난 신호가 아님. 사람과 함께 익히면 더 세게
+    #  기억하는 건 _social_boost로 그대로. 진행기록 139)
     EMO_LOG_AT = 0.6         # 이만큼 넘게 움직이면 기록에 적는다
 
     def _feel(self, arousal, why):
@@ -2856,10 +2879,11 @@ class Baby:
             self._note_guidance(env_, frame, word, text)    # 하던 일 중에 들은 말을 몸으로 따라 함: 들은 자리와 같이(⑥)
         if waiting and self.lived - pend_.get("tick", self.lived) < self.UTTERANCE_PATIENCE:
             pend = pend_                                 # 같은 사람과 주고받는 중(그 사람이 또 말함)
-            if (word == pend_.get("word") and text != pend_.get("text")
+            if (word == pend_.get("word") and not self._says_again(segs, text, pend_.get("text"))
                     and self.lived - pend_.get("tick", self.lived) <= self.UPTAKE_STEPS):
-                # 내 차례 바로 뒤에 하던 이야기를 새 말로 이어 갔다: 받아 줌(③). 같은 말을 그대로 되풀이한 건 내가 한 걸
-                # 받은 게 아니다(귀띔을 안 따르면 사람은 같은 귀띔을 되풀이함).
+                # 내 차례 바로 뒤에 하던 이야기를 새 말로 이어 갔다: 받아 줌(③). 같은 말을 되풀이한 건 내가 한 걸 받은 게
+                # 아니다(귀띔을 안 따르면 사람은 같은 귀띔을 되풀이함) — 앞에 말을 붙여 되풀이한 것도('바탕화면으로 가 봐' →
+                # '응, 바탕화면으로 가 봐', 진행기록 139).
                 self._credit_uptake(pend)
         else:
             if pend_:
@@ -3194,6 +3218,18 @@ class Baby:
             return t == word or t.rsplit(".", 1)[0] == word
         return kind == "screen" and word in t
 
+    def _says_again(self, segs, text, before):
+        """방금 그 사람이 한 말을 다시 한 것인가: 똑같거나, 앞의 말(두 조각 이상)이 고스란히 다시 들어 있음 — 같은 말을 또 들은
+        걸 알아챔(진행기록 139). 낱말 하나가 다시 나온 건 되풀이로 안 봄('응' → '응, 그게 사전')."""
+        if not before:
+            return False
+        if str(text or "").strip() == str(before).strip():
+            return True
+        b = list(self._language()[0].segments(str(before)))
+        n = len(b)
+        seq = list(segs or [])
+        return n >= 2 and any(seq[i:i + n] == b for i in range(len(seq) - n + 1))
+
     def _credit_uptake(self, pend):
         """그 사람이 내 차례를 곧바로 받아 하던 이야기를 이었다(③): 아직 결과를 못 받은 내 차례는 통한 것으로 배운다.
         '하던 대로'(가만히)는 받을 게 없어서 셈하지 않는다. 받아 준 차례는 주고받음이 끝날 때 다시 셈하지 않는다."""
@@ -3390,8 +3426,6 @@ class Baby:
         st["bins"].pop("읽음·흐림", None)                 # 예전 기억에 남은 칸(2026-12-08부터 기억은 흐려지지 않음)
         st.pop("gist_said", None)
         return st
-
-    GAP_SEEK_PROB = 0.1      # 물었을 때 몰랐던 게 남아 있으면, 할 일이 없을 때 이 확률로 알아내러 감(정해 둔 값)
 
     def _note_gap(self, word, source):
         """물었는데 몰랐다: 모르는 걸 안 것 — 나중에 할 일이 없을 때 스스로 찾아 읽어 알아낸다. 누가 물어서 모르는 걸
@@ -3868,7 +3902,6 @@ class Baby:
         word, text = ev.get("word"), ev.get("text") or ""
         if not word:
             return
-        self._feel(self.EMO_TEACH, "사람이 알려 줌")
         self._person_here(self.lived, [word])
         m, f = self._language()
         m.observe(text)
@@ -4024,8 +4057,8 @@ class Baby:
         goal_cont = False
         # 오래 깨어 있었으면 잔다: 그동안 겪은 것을 다시 돌려 봐서 굳히고 정리한다
         self._maybe_sleep(self.lived)
-        # 할 일이 없으면 못 푼 것을 다시 꺼내거나, 자꾸 마주친 모르는 것을 스스로 목표로 정한다
-        self._pick_problem()
+        # 할 일이 없는데 심심해지면 못 푼 것·확인할 가설·몰랐던 것·자꾸 마주친 모르는 것 중 가장 궁금한 것을 하러 간다
+        self._pick_problem(w)
         # 주의: 보이는 것 중 가장 궁금한 단어. 부탁받은 게 있으면 그걸 계속 마음에 둔다.
         self._computer_focus(w)
         # Nothing is learned between here and world.step: reuse identical
@@ -4085,8 +4118,9 @@ class Baby:
                     if not getattr(self, "_plan_watch", None):
                         # 이 계획이 내다본 대로 되는지 지켜본다(한 번에 하나)
                         self._plan_watch = {"tick": self.lived, "steps": goal_steps, "i": 0}
-                elif self._sees_what_it_seeks(w) and random.random() < REACH_PROB:
-                    # 찾던 게 눈앞에 보이면 손을 뻗는다 — 타고난 끌림. 누를지 두 번 누를지(열기·실행)는 겪은 대로.
+                elif self._sees_what_it_seeks(w):
+                    # 찾던 게 눈앞에 보이면 손을 뻗는다 — 타고난 끌림(늘, 눌러 보니 딴 데로 간 것만 빼고 — 진행기록 138).
+                    # 누를지 두 번 누를지(열기·실행)는 겪은 대로.
                     action, planned_steps, plan_origin = self._reach_action(w), [], "unplanned"
                 elif (nav := self._map_route(w, sg["word"])):
                     # 가는 길(계획)이 안 떠오르고 눈앞에도 없다: 그걸 어디서 봤는지 떠올려 그쪽으로 간다(머릿속 지도)

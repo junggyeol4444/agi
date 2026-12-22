@@ -65,10 +65,11 @@ with tempfile.TemporaryDirectory() as td:
     assert h and h["status"] == "확인 중" and c.groups[h["group"]]["members"][0] in ("개", "고양이", "소", "말"), hb.items
     print("hypothesis:", h["claim"], "—", h["why"], flush=True)
 
-    b.HYPO_TEST_PROB = 1.0
-    baby.REVISIT_PROB = 0.0
-    baby.SELF_GOAL_PROB = 0.0
+    # 할 일이 없는데 새로 아는 게 없는 걸음이 쌓여 심심함 → 가장 궁금한 것(호랑이 — 가설이 있는 말)을 하러 감
+    # (진행기록 138 — 전엔 가설 확인 확률을 1로, 다른 건 0으로 했다). 이 시험에선 자꾸 마주친 말을 호랑이 하나로.
+    b.curiosity = {"호랑이": b.curiosity.get("호랑이", 9)}
     b.current_goal = {}
+    b._no_new = [b.NO_NEW_AFTER, b._knowing_size()]
     b.live(1)
     assert (b.current_goal or {}).get("from") == "hypothesis" and b.current_goal["word"] == "호랑이", b.current_goal
     for _ in range(60):

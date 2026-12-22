@@ -30,9 +30,7 @@ def main():
         env = bb._active_world()
         env.person.talk_rate = 0.0
         env.person.pending = None
-        baby.SELF_GOAL_PROB = 0.0
-        bb.HYPO_TEST_PROB = 0.0
-        bb.IMITATE_PROB = 0.0
+        bb.NO_NEW_AFTER = 10 ** 9      # 심심해서 다른 걸 꺼내지 않게(진행기록 138 — 전엔 확률들을 0으로)
         word = sorted(t for t in env.source.titles() if len(t) >= 2)[0]
         GK = "page,file,output"
         key = f"home|{GK}|search>follow"

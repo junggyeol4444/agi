@@ -51,13 +51,17 @@ def main():
                              and gaps.get(other, {}).get("who") == "친구"
                              and (known is None or known not in bb._knows()["gaps"])))
 
-        # 2. 할 일이 없을 때 가장 최근에 몰랐던 것을 알아내러 감
-        bb.GAP_SEEK_PROB = 1.0
+        # 2. 할 일이 없는데 심심해지면 몰랐던 것 중 가장 궁금한 것을 알아내러 감(진행기록 138 — 전엔 10% 확률로 가장
+        #    최근 것). 이 시험에선 꺼낼 거리를 몰랐던 둘로만 두고, target을 조금 더 마주친 것으로.
         bb.current_goal = {}
         bb.pending_utterance = {}
+        kept_cur = dict(bb.curiosity)
+        bb.curiosity = {other: 1, target: 2}
+        bb._no_new = [bb.NO_NEW_AFTER, bb._knowing_size()]
         bb._pick_problem()
         goal = dict(bb.current_goal or {})
-        results.append(check(f"할 일이 없을 때 가장 최근에 몰랐던 것을 알아내러 감: {goal.get('word')} "
+        bb.curiosity = {**kept_cur, **{w_: max(kept_cur.get(w_, 0), n_) for w_, n_ in bb.curiosity.items()}}
+        results.append(check(f"할 일이 없는데 심심해지면 몰랐던 것 중 가장 궁금한 것을 알아내러 감: {goal.get('word')} "
                              f"(스스로 정함 {goal.get('from')}, 몰랐던 것 {goal.get('gap')})",
                              goal.get("word") == target and goal.get("from") == "self" and goal.get("gap") is True))
 

@@ -36,6 +36,13 @@ except ImportError:
 seed, steps, out = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 baby.MEMORY_FILE = str(pathlib.Path("memory.json").resolve())
 random.seed(seed)
+# 아기 쪽엔 이제 운이 없어서(진행기록 136·138) 씨앗을 바꿔도 아기가 똑같이 산다(세상 주사위는 아기가 세상을 만들 때의
+# 나이 0으로 늘 같았음). 판마다 다른 날을 보려고 세상 주사위(가짜 부모가 언제 무슨 말을 꺼낼지 등)의 씨앗을 이 씨앗으로 준다 —
+# 가짜 부모 코드는 그대로(진행기록 140). 130~139의 잰 것은 세상 주사위는 같고 아기 쪽 주사위만 씨앗마다 달랐다.
+_cw_init = cw.ComputerWorld.__init__
+def _world_seeded(self, source, person=None, seed=None, files=None, _s=seed):
+    _cw_init(self, source, person=person, seed=_s, files=files)
+cw.ComputerWorld.__init__ = _world_seeded
 import re as _re
 EV = []
 NOW = [None]                                              # 지금 걷고 있는 세상(사람 말에 걸음 수를 붙이려고)
