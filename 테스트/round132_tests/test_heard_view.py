@@ -2,7 +2,7 @@
 칸에 보여야 내가 가르친 게 들어갔는지 안다(사용자: "저렇게 되어 있는데 내가 어떻게 학습 시키고 알 수 있을까").
 
   1. /view(site_view)의 배운 것에 '들어서 안 것'(최근 것부터): 무슨 말을, 누가 알려 줬나, 읽어서 확인했나(맞음·다름·아직).
-  2. '몰라'·'응?' 같은 건 안 넣음.
+  2. '몰라'·'응?' 같은 건 안 넣음 — 무엇을 물어도 같던 대답이라는 걸 겪어서 앎(진행기록 137, 전엔 처음부터 앎).
   3. 화면(index.html)에 그 칸이 있고, 밖에서 온 글은 esc로 감싸서 그림.
 """
 import pathlib
@@ -49,6 +49,11 @@ def main():
         bb.chat(f"{w1} 뭐야?")                                  # 몰라
         fl.choose = choose
         bb.chat(f"{w1}는 털이 있는 동물이야")                   # 알려 줌
+        # '몰라'가 그것에 대해 아무것도 알려 주지 않는 말이라는 건 겪어서 앎(진행기록 137): 서로 다른 것 둘을 물었을 때 같은
+        # '몰라'를 들었음(전에는 '몰라'·'응?'을 처음부터 알았다)
+        for other in titles[2:4]:
+            bb.heard_answers.setdefault(other, []).append({"text": "몰라", "tick": bb.lived, "from": "simulation",
+                                                           "asked": f"{other} 뭐야?"})
         bb.heard_answers.setdefault(w2, []).append({"text": "몰라", "tick": bb.lived, "from": "simulation"})
         bb.heard_answers[w2].append({"text": "바다에 사는 것", "tick": bb.lived + 1, "from": "simulation",
                                      "matches_reading": False})

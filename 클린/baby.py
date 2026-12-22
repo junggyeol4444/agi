@@ -1462,15 +1462,16 @@ class Baby:
         seen = getattr(self, "grounding", {})
         heard = getattr(self, "heard_answers", {})
         morph = self._language()[0]
+        idx = self._reply_words()
         def interest(word):
-            # 궁금함 + 누를 수 있음 + 새로움. 많이 읽었거나, 물어도 '몰라'만 들었거나
-            # 못 알아들었다는 반응만 받은 건 덜 궁금하다.
+            # 궁금함 + 누를 수 있음 + 새로움. 많이 읽었거나, 물어도 알맹이 없는 대답만 들었거나('몰라' 같은 것 — 겪어서 가림,
+            # 진행기록 137) 못 알아들었다는 반응만 받은 건 덜 궁금하다.
             link = 1.0 if env.screen.resolve(word) else 0.0
             # 본 횟수는 내가 단어를 나눈 대로 센다(본 것과 같은 이름으로 봐야 새로움이 줄어든다)
             key = word if word in seen else morph.split(word)[0]
             novelty = 1.0 / (1.0 + seen.get(key, {}).get("글자로만", 0))
             dead_ends = sum(1 for a in heard.get(word, [])
-                            if a.get("text") == "몰라" or a.get("understood") is False)
+                            if ("asked" in a and self._empty_reply(a.get("text"), idx)) or a.get("understood") is False)
             dead_ends += 1 if word in (getattr(self, "open_questions", None) or {}) else 0   # 물어 놓고 기다리는 중
             opened = read.get(word, {}).get("times", 0) + seen.get(word, {}).get("열어봄", 0)
             # 요즘 배움이 느는 곳(무리)의 말이면 더 끌린다
@@ -1891,7 +1892,7 @@ class Baby:
 
     def _hear_for_hypotheses(self, word, text, tick):
         """사람에게 들은 말로도 가설을 확인한다."""
-        if not text or text in ("몰라", "응?"):
+        if self._empty_reply(text):
             return
         morph, _ = self._language()
         for h in self._hypotheses().check(word, morph.segments(text), self._concepts(), "물어서", tick):
@@ -2147,7 +2148,7 @@ class Baby:
     def _note_answer_shape(self, frame, word, text):
         """이 말투로 물었을 때(또는 물어 왔을 때) 오간 답이 내가 읽은 설명의 얼마만큼이었나."""
         page = (getattr(self, "read_pages", {}) or {}).get(word) or {}
-        if not frame or not text or text in ("몰라", "응?") or not page.get("text"):
+        if not frame or self._empty_reply(text) or not page.get("text"):
             return
         m, _ = self._language()
         whole = {x for x in m.segments(page["text"]) if x and not x.startswith("~")}
@@ -2275,7 +2276,7 @@ class Baby:
                     self._look_and_listen(title, tick)
                 self._clog(f"📖 '{title}' 읽음 — {text[:40]}")
             for a in self.heard_answers.get(title, []):
-                if a.get("text") not in (None, "몰라"):
+                if not self._empty_reply(a.get("text")):
                     a["matches_reading"] = (a["text"] == text)
         elif (read and read["kind"] == "answer" and read.get("first_chunk") and getattr(env, "last_answer", None)
               and env.last_answer.get("waiting")):
@@ -2297,7 +2298,7 @@ class Baby:
             rec = {"text": ans.get("text"), "tick": tick, "from": ans.get("who") or getattr(env.person, "kind", None),
                    "how": "대답"}                   # 물어서 들은 말(사람이 그냥 한 말·알려 준 말과 가려서 겪는다)
             page = self.read_pages.get(word)
-            if page and rec["text"] not in (None, "몰라"):
+            if page and not self._empty_reply(rec["text"]):
                 rec["matches_reading"] = (rec["text"] == page.get("text"))
             self.heard_answers.setdefault(word, []).append(rec)
             if rec["text"]:
@@ -2312,7 +2313,7 @@ class Baby:
                 self._said_self = None
             rec["asked"] = ans.get("asked")
             rec["understood"] = answered
-            if answered and str(rec["text"] or "").strip(" ?") not in ("", "몰라", "응", "…"):
+            if answered and not self._empty_reply(rec["text"]):
                 learned_now = word
             if ans.get("recast"):
                 self._hear_recast(ans["recast"], word)
@@ -2323,7 +2324,7 @@ class Baby:
             self._clog(f"👂 '{word}' 물어봄 — 들은 말: {str(rec['text'])[:40]}")
             g = self.current_goal or {}
             if (g.get("word") == word and g.get("from") in ("self", "retry") and answered
-                    and rec["text"] not in (None, "몰라", "응?")):
+                    and not self._empty_reply(rec["text"])):
                 self._finish_goal(True, "물어서 들음")
         self._see_person(env, tick)
         if getattr(env, "last_demo", None):
@@ -2658,10 +2659,11 @@ class Baby:
         """화면용: 사람에게 들은 말(최근 것부터) — 누가 말했고, 읽어서 확인했나(맞음·다름·아직). 2026-12-08부터 아기는 들은
         말을 모두 그 낱말에 대해 들은 것으로 남긴다(알려 주는 말인지 가리는 규칙 없음)."""
         rows = []
+        idx = self._reply_words()
         for w, recs in (getattr(self, "heard_answers", {}) or {}).items():
             for i, r in enumerate(recs or []):
                 t = r.get("text")
-                if not t or str(t).strip(" ?") in ("몰라", "응", "…"):
+                if self._empty_reply(t, idx):
                     continue
                 rows.append((r.get("tick") or 0, i, w, r))
         rows.sort(key=lambda x: (-x[0], -x[1]))
@@ -2683,7 +2685,7 @@ class Baby:
         self._language()
         self._semantic_fresh()
         page = self.read_pages.get(word) or {}
-        heard = [a for a in self.heard_answers.get(word, []) if a.get("text") not in (None, "몰라")]
+        heard = [a for a in self.heard_answers.get(word, []) if not self._empty_reply(a.get("text"))]
         return {"word": word, "읽은 설명": page.get("text"), "출처": page.get("source"),
                 "읽은 횟수": page.get("times", 0),
                 "함께 나온 말": self._semantic.related(word),
@@ -2904,10 +2906,39 @@ class Baby:
             out.append(ll.SAY_DUNNO)                 # 사람이 '몰라' 하는 걸 되풀이해 들은 뒤에야(진행기록 135)
         return out
 
+    # 알맹이 없는 대답 — 겪어서 앎(진행기록 137). 전에는 '몰라'·'응'·'응?'이 아무것도 알려 주지 않는 말이라는 걸 처음부터
+    # 넣어 뒀다. 이제는 서로 다른 것을 물었을 때 똑같이 돌아온 대답이면 그것에 대해 알려 주는 게 없는 말로 본다 — 사람 아이도
+    # 말이 쓰이는 자리를 겪어서 뜻을 안다(무엇을 물어도 같은 대답은 그 무엇에 대한 말이 아님). 빈 말·소리 없음('…')은 들은 게 없음.
+    GENERIC_AFTER = 2        # 서로 다른 것 이만큼을 물었을 때 같은 대답을 들었으면 알맹이 없는 대답 — 정해 둔 값(둘이면 벌써 그것에 대한 말이 아님)
+
+    def _reply_words(self):
+        """내가 물어서 들은 대답 -> 그 대답을 들은 것(물은 낱말)들. 걸음이나 들은 말 수가 바뀔 때만 다시 센다."""
+        ha = getattr(self, "heard_answers", {}) or {}
+        n = (sum(len(v or ()) for v in ha.values()), getattr(self, "lived", 0))
+        c = getattr(self, "_reply_cache", None)
+        if c is not None and c[0] == n and c[1] is ha:
+            return c[2]
+        idx = {}
+        for w, recs in ha.items():
+            for r in recs or ():
+                if isinstance(r, dict) and "asked" in r and r.get("text"):
+                    idx.setdefault(str(r["text"]).strip(), set()).add(w)
+        self._reply_cache = (n, ha, idx)
+        return idx
+
+    def _empty_reply(self, text, idx=None):
+        """들은 말이 그것에 대해 알려 주는 게 없나(위)."""
+        t = str(text or "").strip()
+        if not t or t == "…":
+            return True
+        idx = idx if idx is not None else self._reply_words()
+        return len(idx.get(t, ())) >= self.GENERIC_AFTER
+
     def _heard_about(self, word):
-        """그 낱말에 대해 남에게 들은 말(내가 한 말 빼고, 알맹이 있는 것)."""
+        """그 낱말에 대해 남에게 들은 말(내가 한 말 빼고, 알맹이 있는 것 — 위 '알맹이 없는 대답'은 뺌)."""
+        idx = self._reply_words()
         return [r for r in (getattr(self, "heard_answers", {}) or {}).get(word) or []
-                if r.get("text") and str(r.get("text")).strip(" ?") not in ("몰라", "…", "응")]
+                if not self._empty_reply(r.get("text"), idx)]
 
     def _say_content(self, option, word, text=None):
         """말할 것: 그 반응의 기억에서 따라 함(들은·읽은 건 그대로, 따로 쓰는 말은 되풀이해 들은 것만 — 위 '말할 수 있는 것').
@@ -3236,10 +3267,11 @@ class Baby:
         return st
 
     def _known_word_count(self):
-        """아는 낱말: 직접 읽은 것 + 사람에게 뜻을 들은 것('몰라' 빼고)."""
+        """아는 낱말: 직접 읽은 것 + 사람에게 뜻을 들은 것(알맹이 없는 대답 빼고 — 진행기록 137)."""
         known = set(getattr(self, "read_pages", {}) or {})
+        idx = self._reply_words()
         for w, v in (getattr(self, "heard_answers", {}) or {}).items():
-            if any(a.get("text") not in (None, "몰라", "응?") for a in v):
+            if any(not self._empty_reply(a.get("text"), idx) for a in v):
                 known.add(w)
         return len(known)
 
@@ -3900,15 +3932,15 @@ class Baby:
                 if save:
                     self.save()
                 return {"applied": True, "word": word, "understood": False}
-            text = (text or "").strip() or "몰라"
+            text = (text or "").strip() or "몰라"         # 화면에서 대답 없이 낸 것 = 사람이 '몰라'라고 한 것(화면 쪽)
             m.observe(text)
-            if text != "몰라":
+            if not self._empty_reply(text):
                 for sent in re.split(r"[.!?]\s*", text):
                     if sent.strip():
                         self._speech.observe(m.segments(sent))
             rec = {"text": text, "tick": self.lived, "from": who, "asked": q.get("asked"), "understood": True}
             page = self.read_pages.get(word)
-            if page and text != "몰라":
+            if page and not self._empty_reply(text):
                 rec["matches_reading"] = (text == page.get("text"))
             self.heard_answers.setdefault(word, []).append(rec)
             self._note_answer_shape(q.get("frame"), word, text)
