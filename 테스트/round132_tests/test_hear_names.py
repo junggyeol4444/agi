@@ -8,7 +8,8 @@
   2. 그래도 토씨는 뗌: '시계가' → '시계'+'~가', '학교에서' → '학교'+'~에서'.
   3. 사전에 없어도 겪어서 아는 이름(화면에서 본 파일 '주사위')은 통째로 — 알기 전엔 '주사'+'~위'로 뗐음.
   4. 엔진: 머릿속 지도에 '시계.exe'를 본 적 있으면 '시계 켜줘'를 듣고 '시계'를 할 일로 잡음(틀은 '_ 켜줘'),
-     본 적 없으면(사전에도 없으면) 전처럼 '시'로 잡음.
+     본 적 없으면(사전에도 없으면) '시'+'~계'로 나눠 들어 화면의 '시계'와 맞지 않으니 무엇에 대한 말인지 모름
+     (진행기록 143 — 전엔 '시'를 붙잡았다. 이제 가리킨 것·같이 보는 것·아는 것이 아닌 말은 붙잡지 않음).
 """
 import pathlib
 import random
@@ -72,7 +73,7 @@ def main():
         pend = bb.pending_utterance or {}
         results.append(check(f"엔진: 본 적 없으면 '{unseen}', 화면에서 '시계.exe'를 본 뒤엔 '{pend.get('word')}'"
                              f"(틀 '{pend.get('frame')}')",
-                             unseen == "시" and pend.get("word") == "시계" and pend.get("frame") == "_ 켜줘"))
+                             unseen is None and pend.get("word") == "시계" and pend.get("frame") == "_ 켜줘"))
 
     print(f"{sum(results)}/{len(results)} 통과")
     return 0 if all(results) else 1

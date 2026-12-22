@@ -55,6 +55,8 @@ def main():
         titles = sorted(t for t in env.source.titles() if len(t) >= 2 and (env.source.page(t) or {}).get("text"))
         w1, w2, w3, w4 = titles[:4]
         m.add_names(titles[:4])
+        # 아기가 사전에서 본 적 있는 낱말로 함 — 가리킨 것·같이 보는 것·아는 것이 아닌 말은 붙잡지 않음(진행기록 143)
+        bb._maps()["seen"].setdefault("사전:결과", {}).update({t: [1, 0] for t in titles[:4]})
 
         # 2. 처음엔 찾아보기 없음 → 화면에 그 낱말이 떠 있을 때 좋아함 → 생김
         bb._hear_utterance(f"{w1} 찾아줘", "simulation", env)

@@ -104,6 +104,8 @@ def main():
             m.observe(w)
             m.observe(w + "줘")
         new_split = m.segments("배 찾아줘")
+        # '배'는 사전에서 본 적 있는 것(아는 것) — 가리킨 것·같이 보는 것·아는 것이 아닌 말은 붙잡지 않으므로(진행기록 143)
+        bb._maps()["seen"].setdefault("사전:결과", {})["배"] = [1, 0]
         pend_frame = None
         got = bb._hear_utterance("배 찾아줘", "친구", env)      # 다른 사람(친구)이 같은 말을 함
         pend_frame = bb.pending_utterance.get("frame")

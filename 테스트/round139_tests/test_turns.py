@@ -142,6 +142,8 @@ def part_baby():
     out = []
     b = baby.reset_baby()
     env = b._active_world()
+    # 아기가 사전에서 본 적 있는 낱말로 함 — 가리킨 것·같이 보는 것·아는 것이 아닌 말은 붙잡지 않음(진행기록 143)
+    b._maps()["seen"].setdefault("사전:결과", {}).update({t: [1, 0] for t in ("사과", "바다", "배")})
     out.append(check(f"아기에 _take_turn 없음: {not hasattr(b, '_take_turn')}", not hasattr(b, "_take_turn")))
     f = b._language()[1]
     orig_choose = f.choose

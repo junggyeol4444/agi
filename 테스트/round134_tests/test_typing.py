@@ -115,6 +115,8 @@ def main():
         env.screen = env._launch("프로그램/메모장.exe")
         m, fl = bb._language()
         m.add_names([word])
+        # 아기가 사전에서 본 적 있는 낱말로 함 — 가리킨 것·같이 보는 것·아는 것이 아닌 말은 붙잡지 않음(진행기록 143)
+        bb._maps()["seen"].setdefault("사전:결과", {})[word] = [1, 0]
         env.person.pending = {"intent": "write_request", "word": word, "age": 0}
         bb.pending_utterance = {}
         choose = fl.choose

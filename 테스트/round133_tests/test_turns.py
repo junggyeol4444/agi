@@ -53,6 +53,8 @@ def main():
                         and t not in bb.read_pages)
         w1, w2, w3, w4 = titles[:4]
         m.add_names(titles[:4])
+        # 아기가 사전에서 본 적 있는 낱말로 함 — 가리킨 것·같이 보는 것·아는 것이 아닌 말은 붙잡지 않음(진행기록 143)
+        bb._maps()["seen"].setdefault("사전:결과", {}).update({t: [1, 0] for t in titles[:4]})
         picks = []
         real_choose = fl.choose
         fl.choose = lambda frame, allowed=None: picks.pop(0) if picks else real_choose(frame, allowed=allowed)

@@ -61,7 +61,8 @@ def main():
                          and isinstance(v.get("questions"), list) and "running" in (v.get("auto") or {})
                          and "internet" in (v.get("settings") or {})))
 
-    st, body = call("POST", "/chat", {"text": "사과 찾아줘"})
+    # 아기가 본 적 있는 것으로 말함(바탕화면의 '시계.exe') — 가리킨 것·같이 보는 것·아는 것이 아닌 말은 붙잡지 않음(진행기록 143)
+    st, body = call("POST", "/chat", {"text": "시계 찾아줘"})
     reply = (json.loads(body).get("reply") or {})
     st2, body2 = call("POST", "/feedback", {"good": True})
     fb = json.loads(body2).get("learned") or {}

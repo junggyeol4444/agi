@@ -385,6 +385,7 @@ class Baby:
         # 컴퓨터 세상에서 겪은 것
         self.read_pages={}        # 직접 읽은 페이지 {제목: {text, source, times, first_tick, last_tick}}
         self.heard_answers={}     # 사람에게 물어서 들은 말 {단어: [{text, tick, from, matches_reading}]}
+        self.cross_sit_state={}   # 가리킨 것·같이 보는 것 없이 들은 낱말 → {n: 들은 수, with: 매번 같이 있던 것}(진행기록 143)
         self.current_goal={}      # 지금 부탁받은 것 {word, since, from}
         self.goal_history=[]      # 부탁 기록 [{word, since, done, steps, found}]
         self.open_problems={}     # 풀지 못한 것(포기하지 않고 남김) {단어: {from, since, tries, methods, last, why}}
@@ -2844,49 +2845,92 @@ class Baby:
         env_ = env if env is not None else getattr(self, "_env", None)
         things = set(getattr(self, "read_pages", {}) or {}) | set(getattr(getattr(env_, "source", None), "vocab", ()) or ())
         pend_ = getattr(self, "pending_utterance", None) or {}
-        # 무엇에 대한 말인가(눈길): 좋다·아니다로 겪어 온 반응 말은 무엇을 가리키는 말이 아니다. 주고받는 중인 그 사람이
-        # 또 말하면 하던 이야기의 그것, 아니면 지금 같이 보고 있는 것의 이름을 먼저 본다 — 아이는 같이 하던 일에 비춰
-        # 어른이 무엇을 말하는지 가린다(Tomasello & Akhtar 1995).
+        # 무엇에 대한 말인가(눈길) — 사람 아기가 하는 대로(진행기록 143). 처음 듣는 말을 무엇과 짝지을지는 말한 사람이
+        # 가리키는 것·같이 보고 있는 것에서 찾는다: 16~19개월 아기는 말한 사람이 보는 것을 그 이름으로 삼았고(Baldwin 1991),
+        # 18~20개월은 말한 사람이 그것을 가리키는 낌새가 있을 때만 말과 물건을 짝지었다(Baldwin 외 1996). 그래서 차례는
+        # 가리킨 것 → 하던 이야기 → 같이 보고 있는 것 → (바로 이어 한 말이면) 하던 이야기 → 내가 보던 것 → 겪어서 아는 것(본 이름·읽은 것)
+        # → 익은 부탁 말투의 그 자리 → 여러 번 들으며 맞춘 것. 어느 것도 아니면 무엇에 대한 말인지 모른다: 찾으러 가거나 궁금해하지 않고 그때 같이 있던
+        # 것을 모아 둔다 — 12·14개월 아기는 한 번에 정하지 않고 여러 번 들으며 짝을 알아냈다(Smith & Yu 2008). 전엔 같이
+        # 보는 것을 주고받는 중에만 보고, 아니면 말 속에서 가장 드문 낱말로 눈길이 갔다('…사전이 보이네. 마치 마법 같은
+        # 곳 같아!' → '마치'를 붙잡고 되풀이해 물음 — LLM 부모로 재 봄). 좋다·아니다로 겪어 온 반응 말은 가리키는 말이 아니다.
         cands = [s_ for s_ in segs if not f.reaction_word(s_)]
-        if not [s_ for s_ in cands if not s_.startswith("~")]:
+        content = [s_ for s_ in cands if not s_.startswith("~")]
+        if not content:
             return {"say": "…", "source": "반응 말만 들음", "mind": "무엇에 대한 말인지 없음"}
         waiting = bool(pend_.get("word") and pend_.get("source") == source and source in self.PERSON_SOURCES)
         # 하던 이야기의 그것: 주고받는 중이면 그 낱말, 아니면 그 사람이 방금 '맞아·아니야'로 끝낸 이야기(바로 이어 한 말)
-        topic, right_after, invited = None, False, False
+        topic, right_after, invited, my_turn = None, False, False, False
         if waiting:
             topic = pend_["word"]
             right_after = self.lived - pend_.get("tick", self.lived) <= self.UPTAKE_STEPS
             last_did = (pend_.get("did") or [[None, None]])[-1]
             invited = bool(last_did) and last_did[1] in (ll.SAY_ASK, ll.SAY_DUNNO)   # 내가 묻거나 모른다고 함 — 대답을 기다림
+            my_turn = (bool(last_did) and str(last_did[1] or "").startswith("말:")
+                       and bool(pend_.get("said")))                                # 내가 방금 무언가 말함
         elif source in self.PERSON_SOURCES:
             lt = getattr(self, "_last_topic", None)
             if lt and lt[1] == source and self.lived - lt[2] <= self.UPTAKE_STEPS:
                 topic, right_after, invited = lt[0], True, True
-        word = None
-        if topic and topic in cands:
-            word = topic
-        elif topic:
-            view = self._in_view(env_)
-            stems = view | {n.rsplit(".", 1)[0] for n in view if n and "." in n}
-            shown = [s_ for s_ in cands if not s_.startswith("~") and s_ in stems]
-            if shown:
-                word = f.content_word(shown, self._known_words(), things)
-            elif (right_after and invited and not str(text).rstrip().endswith(("?", "？"))
-                  and not any(s_ in seen_names for s_ in cands)):
-                # 내가 묻거나 모른다고 한 바로 뒤에 그 사람이 이어 한 말은, 그것을 다시 말하지 않아도 하던 이야기의 그것이다 —
-                # 물은 것에 대한 대답·설명('사과가 뭐야?' → '몰라' → '사과나무의 열매.'). '맞아·아니야'에 바로 이어 한 말도.
-                # 아이도 주고받는 흐름에 비춰 무엇에 대한 말인지 가린다(Tomasello & Akhtar 1995). 묻는 말(끝이 올라감)이나
-                # 컴퓨터에서 본 다른 이름을 부르는 말은 새 이야기로 본다. 전엔 세상이 '알려 줌' 표시와 그 낱말을 붙여 줬다
-                # (진행기록 142).
-                word = topic
+        question = str(text).rstrip().endswith(("?", "？"))
+        view = self._in_view(env_)
+        stems = view | {n.rsplit(".", 1)[0] for n in view if n and "." in n}
+        shown = [s_ for s_ in content if s_ in stems]
+        mine_at = {(getattr(self, "current_goal", None) or {}).get("word"), getattr(env_, "focus", None)} - {None, ""}
+        mine_at |= {str(n).rsplit(".", 1)[0] for n in mine_at if "." in str(n)}
+        mine = [s_ for s_ in content if s_ in mine_at]
+        names_in = any(s_ in seen_names for s_ in cands)
+        word, how, about_mine = None, None, False
+        # 익은 부탁 말투로 들리는 자리(그 사람이 그것을 두고 무엇을 바라는지 알아들음 — 아래 '익은 말투')
+        acted = [c for c in content if f.acted_on(" ".join("_" if s_ == c else s_ for s_ in segs))]
         if point:
             # 가리키며 말했다: 그 말 속 낱말보다 가리킨 것으로 눈길이 간다('이거 열어 봐' + 손짓). 이름은 화면에 보이는 대로
             # 끝(확장자)을 뗀 것으로 마음에 둔다(다른 부탁에서 그것을 부르던 대로).
-            word = str(point).rsplit(".", 1)[0] or str(point)
+            word, how = str(point).rsplit(".", 1)[0] or str(point), "가리킴"
+        elif topic and topic in cands:
+            word, how = topic, "하던 이야기"
+        elif shown:
+            word, how = f.content_word(shown, self._known_words(), things), "같이 보는 것"
+        elif topic and right_after and invited and not question and not acted:
+            # 내가 묻거나 모른다고 한 바로 뒤에 그 사람이 이어 한 말은, 그것을 다시 말하지 않아도 하던 이야기의 그것이다 —
+            # 물은 것에 대한 대답·설명('사과가 뭐야?' → '몰라' → '빨갛고 둥근 과일. 나무에서 열린다.' — 아는 낱말이 들어
+            # 있어도). '맞아·아니야'에 바로 이어 한 말도(Tomasello & Akhtar 1995, 진행기록 142). 묻는 말(끝이 올라감)이나 익은
+            # 부탁 말투('과일 열어 봐')는 새 이야기로 본다(전엔 컴퓨터에서 본 이름이 들어 있으면 새 이야기로 봤다 — 143에서 바꿈).
+            word, how = topic, "하던 이야기"
+        elif topic and right_after and my_turn and question and not names_in and not acted:
+            # 내가 무언가 말한 바로 뒤에 그 사람이 끝을 올려 물었는데 그 물음에 그것만의 것(가리킨 것·같이 보는 것·아는 이름·
+            # 익은 부탁 말투)이 없으면 내가 한 말에 대한 물음이다('뭐라고?' — 진행기록 143). 내가 한 말을 다시 해 볼 수 있다.
+            word, how = topic, "내 말에 대한 물음"
+            about_mine = True
+        elif mine:
+            # 내가 하던 일의 그것·내 눈길이 가 있던 것을 그 사람이 말함: 아기가 보던 것에 어른이 이름을 붙이면 그것으로
+            # 짝지었다(Baldwin 1991 — 아기의 눈길을 따라 이름 붙이기)
+            word, how = f.content_word(mine, self._known_words(), things), "내가 보던 것"
         if word is None:
-            word = f.content_word(cands, self._known_words(), things)
+            known = [s_ for s_ in content if s_ in seen_names]
+            if known:
+                word, how = f.content_word(known, self._known_words(), things), "아는 것"
+        if word is None and acted:
+            # 익은 말투로 그 사람이 무엇을 바라는지 알아들음('_ 찾아줘'·'_ 적어 줘'에서 해 보고 통한 적이 있음) — 그 자리의 것이
+            # 눈앞에 없어도 그것을 두고 하는 말이다(Tomasello & Barton 1994)
+            word, how = f.content_word(acted, self._known_words(), things), "익은 말투"
         if word is None:
-            return {"say": "…", "source": "못 알아들음", "mind": "말 조각이 없음"}
+            word = self._xsit_referent(content, stems)
+            how = "여러 번 들으며 맞춘 것" if word else None
+        if word is None:
+            # 무엇에 대한 말인지 모른다: 찾으러 가거나 궁금해하거나 이야기로 붙잡지 않고(눈길이 가지 않음) 그때 같이 있던 것을
+            # 모아 둔다. 들은 말 자체는 잊지 않는다(컴퓨터 강점 — 잊지 않음): 그 말 속 낱말에 대해 들은 것으로 남겨 두면,
+            # 나중에 그것을 보거나 읽어 알게 됐을 때 그때 들은 말을 꺼낼 수 있다(나중에 맞춰 봄).
+            self._xsit_note(content, stems)
+            heard_w = f.content_word(cands, self._known_words(), things)
+            if heard_w:
+                frame_h = f.frame_of(segs, heard_w)
+                if question:
+                    f.note_question(frame_h)          # 물음꼴로 들은 말투는 무엇에 대한 물음인지 몰라도 그 꼴을 익힌다(진행기록 130)
+                self._note_heard(heard_w, text, source, frame_h)
+            # 사람이 곁에서 말했다(무엇에 대한 말인지 몰라도 사람이 있음 — 들은 낱말은 그 사람이 꺼낸 것)
+            self._person_here(self.lived, [heard_w] if heard_w else [])
+            return {"say": "…", "source": "무엇에 대한 말인지 모름",
+                    "mind": "가리킨 것·같이 보는 것·아는 것이 없음 — 그때 같이 있던 것을 모아 둠"}
         if waiting and right_after and invited and word == topic:
             # 내가 모른다고 하거나 물었더니 그 사람이 곧바로 이어 준 말: 그 사람이 물어 온 말투에 오가는 답의 모양(설명의
             # 얼마만큼)을 적는다 — 전엔 세상이 붙인 '알려 줌' 표시로 했다(진행기록 142)
@@ -2907,6 +2951,8 @@ class Baby:
         heard_name = next((s_ for s_ in segs if s_ == word or (isinstance(s_, str) and s_.split(".")[0] == word)), word)
         # 반응 고르기(그 말투에서 겪은 결과로) — 지금 들은 말은 아직 '들은 것'에 넣기 전
         allowed = self._responses_for(word, frame, text)
+        if about_mine and pend_.get("said") and ll.SAY_AGAIN not in allowed:
+            allowed.append(ll.SAY_AGAIN)          # 방금 내가 한 말이 있다: 다시 해 볼 수 있음(언제 통하는지는 겪어서)
         option = f.choose(frame, allowed=allowed)
         if source in self.PERSON_SOURCES and option in self.BODY_ACTIONS:
             self._note_guidance(env_, frame, word, text)    # 하던 일 중에 들은 말을 몸으로 따라 함: 들은 자리와 같이(⑥)
@@ -2929,16 +2975,11 @@ class Baby:
         self._wonder(word)
         reply = self._do_response(option, word, frame, source, env, text, heard_name)
         # 들은 말은 모두 그 낱말에 대해 들은 것으로 남긴다(어떤 말투로 들었는지도) — 나중에 말할 거리
-        if source in self.PERSON_SOURCES or source == "친구":
-            rec = {"text": text, "tick": self.lived, "from": source, "how": "들음", "frame": frame}
-            page = (getattr(self, "read_pages", {}) or {}).get(word)
-            if page:
-                rec["matches_reading"] = (text == page.get("text"))
-            self.heard_answers.setdefault(word, []).append(rec)
-            del self.heard_answers[word][:-20]
+        self._note_heard(word, text, source, frame)
         belief = f.belief(frame)
         tops = sorted(((v, o) for o, v in belief.items() if o in allowed), reverse=True)[:3]
-        mind = f"틀 '{frame}' → {option} (겪은 것: " + ", ".join(f"{o} {v:.2f}" for v, o in tops) + ")"
+        mind = (f"틀 '{frame}' → {option} (겪은 것: " + ", ".join(f"{o} {v:.2f}" for v, o in tops) + ")"
+                + (f" · 눈길: {how}" if how else ""))
         self._clog(f"🗣 '{text}' → {option}" + (f": {str(reply)[:30]}" if option.startswith("말:") else ""))
         return {"say": reply, "source": option, "mind": mind}
 
@@ -3016,6 +3057,8 @@ class Baby:
             return q or "…", None
         if option == ll.SAY_DUNNO:
             return ("몰라" if self._sayable_text("몰라") else "…"), None
+        if option == ll.SAY_AGAIN:
+            return ((getattr(self, "pending_utterance", None) or {}).get("said") or "…"), None   # 방금 내가 한 말 그대로
         return "…", None
 
     def _do_response(self, option, word, frame, source, env, text=None, heard_name=None):
@@ -3034,6 +3077,8 @@ class Baby:
             pend = getattr(self, "pending_utterance", None) or {}
             if how:
                 pend["heard_how"] = how
+            if say and say != "…":
+                pend["said"] = say                    # 이 주고받음에서 내가 마지막으로 한 말(다시 해 볼 수 있게 — 진행기록 143)
             if option == ll.SAY_DUNNO:
                 self._note_gap(word, source)
             if env is not None:
@@ -3877,6 +3922,54 @@ class Baby:
         st = self._social()
         return {"혼자 익힘": st.get("alone", 0), "사람과 함께 익힘": st.get("with", 0),
                 "사람이 말한 그것을 같이 보며 익힘": st.get("joint", 0), "최근": list(st["log"][-6:])}
+
+    def _note_heard(self, word, text, source, frame):
+        """사람(·친구)에게 들은 말을 그 낱말에 대해 들은 것으로 남긴다(어떤 말투로 들었는지도) — 나중에 말할 거리."""
+        if not word or not (source in self.PERSON_SOURCES or source == "친구"):
+            return
+        rec = {"text": text, "tick": self.lived, "from": source, "how": "들음", "frame": frame}
+        page = (getattr(self, "read_pages", {}) or {}).get(word)
+        if page:
+            rec["matches_reading"] = (text == page.get("text"))
+        self.heard_answers.setdefault(word, []).append(rec)
+        del self.heard_answers[word][:-20]
+
+    # ───────────── 여러 번 들으며 짝 맞추기(진행기록 143) ─────────────
+    # 가리킨 것도, 같이 보는 것도, 아는 것도 없이 들은 낱말은 찾으러 가지 않고 그때 화면에 같이 있던 것들을 모아 둔다. 그
+    # 낱말을 들을 때마다 늘 같이 있던 것이 하나로 좁혀지면 그 낱말은 그것을 가리킨다고 본다 — 12·14개월 아기는 한 장면으로는
+    # 모르는 짝을 여러 장면에 걸쳐 알아냈다(Smith & Yu 2008). 한 번 들은 장면만으로는 우연인지 모르니 두 장면부터 맞춰 본다.
+    # 이름은 끝(확장자)을 뗀 것으로 모은다('사전.exe'와 '사전'은 하나).
+
+    @staticmethod
+    def _scene_of(stems):
+        return sorted({str(n).rsplit(".", 1)[0] if "." in str(n) else str(n) for n in stems if n})
+
+    def _xsit(self):
+        st = getattr(self, "cross_sit_state", None)
+        if not isinstance(st, dict):
+            st = self.cross_sit_state = {}
+        return st
+
+    def _xsit_note(self, content, stems):
+        """무엇에 대한 말인지 모르고 들은 낱말: 그때 같이 있던 것과 겹치는 것만 남긴다(늘 같이 있던 것)."""
+        st, scene = self._xsit(), self._scene_of(stems)
+        for w in dict.fromkeys(content):
+            row = st.get(w)
+            if not isinstance(row, dict):
+                st[w] = {"n": 1, "with": scene}
+            else:
+                row["n"] = int(row.get("n", 0) or 0) + 1
+                row["with"] = sorted(set(row.get("with") or ()) & set(scene))
+
+    def _xsit_referent(self, content, stems):
+        """들은 낱말 중에, 들을 때마다 늘 같이 있던 것이 하나뿐이고 그게 지금 화면에 있는 것 — 그것(없으면 None)."""
+        st, scene = self._xsit(), set(self._scene_of(stems))
+        for w in content:
+            row = st.get(w)
+            if (isinstance(row, dict) and int(row.get("n", 0) or 0) >= 2 and len(row.get("with") or ()) == 1
+                    and row["with"][0] in scene):
+                return row["with"][0]
+        return None
 
     # ───────────── 도와주는 말(귀띔) ─────────────
 
@@ -4932,6 +5025,7 @@ class Baby:
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
         "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "concept_state", "hypothesis_state", "imitation_state", "hand_state", "private_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "social_state", "map_state", "milestone_state", "plan_state", "chunk_state", "know_state", "run_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "outside_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
+        "cross_sit_state",
     ]
 
     def _memory_snapshot(self, checkpoint=None):

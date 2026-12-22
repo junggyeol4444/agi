@@ -23,7 +23,11 @@ SEEK = "찾아보기"        # 그 낱말을 화면에 띄우러 감 — 그 말
 BODY = ("몸:읽기", "몸:누르기", "몸:뒤로", "몸:찾기 칸", "몸:실행", "몸:처음 화면",
         "몸:글자 치기")   # 그 낱말에 몸 동작 하나(글자 치기: 키보드로 그 말을 침 — 2026-12-09)
 SAY_READ, SAY_HEARD, SAY_ECHO, SAY_ASK, SAY_DUNNO = "말:읽은 것", "말:들은 것", "말:따라", "말:물음", "말:몰라"
-SAYS = (SAY_READ, SAY_HEARD, SAY_ECHO, SAY_ASK, SAY_DUNNO)
+# 내가 방금 한 말을 다시 함(진행기록 143): 내 말 바로 뒤에 그 사람이 한 말에 그 말만의 것이 없을 때('뭐라고?')만 할 수 있다.
+# 말 못 하는 아기도 엄마가 못 알아들으면 했던 신호를 다시 하거나 바꿔서 다시 했고(Golinkoff 1986), 아이는 '뭐?' 하고
+# 되물으면 한 말을 통째로 다시 했다(Anselmi·Tomasello·Acunzo 1986). 언제 하면 통하는지는 다른 반응처럼 겪어서 배운다.
+SAY_AGAIN = "말:다시"
+SAYS = (SAY_READ, SAY_HEARD, SAY_ECHO, SAY_ASK, SAY_DUNNO, SAY_AGAIN)
 OPTIONS = (JUST, SEEK) + BODY + SAYS
 # (낱말만 올려 묻기 '사과?'는 처음부터 넣어 두던 것을 뺌 — 진행기록 135. 사람이 낱말 하나로 물은 걸('메모장?'·'뭐라고?' — 틀
 #  '_') 물음꼴로 들은 뒤에야 그 꼴로 묻는다. 묻기도 들은 말을 따라 하며 생긴다 — 사용자 방향 2026-12-08·12-22)
@@ -288,6 +292,26 @@ class FrameLearner:
             new = (a + b) <= sum(_PRIOR[o]) + 1e-9        # 이 말투(비슷한 말투 포함)에서 아직 안 해 봄
             return (a / (a + b) + (NEW_PULL if new else 0.0), -(a + b), -self.tries.get(o, 0), -order.index(o))
         return max(order, key=rank)
+
+    def acted_on(self, frame):
+        """익은 말투인가: 빈자리를 둘러싼 말이 있는 말투('_ 찾아줘' — 낱말 하나뿐인 '_'은 아님)에서 그 자리의 것에 무언가
+        해 보고(찾기·몸 동작·말) 통한 적이 있나(비슷한 말투에서 빌린 것 포함). 겪은 것은 바꾸지 않고 본다. 아이는 어른이
+        익은 말로 무엇을 하겠다고 하면('Let's find the toma') 그 낱말이 가리키는 것이 눈앞에 없어도 그것으로 알아들었다
+        (Tomasello & Barton 1994, 24개월 / Tomasello·Strosberg·Akhtar 1996, 18개월) — 진행기록 143."""
+        frame = self.current(frame)
+        parts = frame.split() if isinstance(frame, str) else []
+        if "_" not in parts or not [p for p in parts if p != "_" and not p.startswith("~")]:
+            return False
+        own = self.values.get(frame) or {}
+        b = self._backoff(frame)
+        other = (self.values.get(b) or {}) if b is not None else {}
+        for o in OPTIONS:
+            if o == JUST:
+                continue
+            pa = _PRIOR[o][0]
+            if own.get(o, _PRIOR[o])[0] - pa + 0.5 * (other.get(o, _PRIOR[o])[0] - pa) >= 1:
+                return True
+        return False
 
     def experienced(self, frame):
         """이 말투(빈자리에 무엇이 들어가든 같은 말)에 무언가 해 보고(찾기·대답) 사람 반응을 겪은 적이 있나 — 겪어 온
