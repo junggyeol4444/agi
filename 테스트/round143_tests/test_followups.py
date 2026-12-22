@@ -1,7 +1,7 @@
 """⑧ 재 보고 고친 것 시험(2026-12-15, 사용자 "알아서 수정해").
 
-  1. 낱말만 올려 묻기('사과?')는 들은 묻는 말투가 생겨도 늘 고를 수 있고 대답이 왔나로 같이 배운다. 묻는 말투가 다 안 통하면
-     (사람이 '응?') 낱말만 올려 묻기를 많이 고른다. 배운 것은 저장된다.
+  1. (진행기록 135에서 바꿈) 묻는 말투를 들은 적 없으면 못 묻는다(처음부터 넣어 두던 '낱말?' 없음). 사람이 낱말 하나로 묻는
+     걸('메모장?') 되풀이해 들으면 그 꼴로 묻고('사과?'), 다른 묻는 말투가 안 통하면 통하던 쪽을 고른다. 배운 것은 저장된다.
   2. 가짜 부모(시험용 SimPerson)는 귀띔한 걸 아기가 안 하면 걸음마다 되풀이하지 않고 HINT_GAP걸음 기다렸다 같은 말을 다시 한다.
      기다리는 동안 아기가 하면 그 걸음에 알아챈다(다음 귀띔은 HINT_GAP 뒤). 화면이 바뀌어 못 하게 되면 지금 화면에서 새로 귀띔.
   3. (2026-12-15 사람 순서로) 가짜 부모는 이야기 뒤 아기 차례를 MENTION_WAIT걸음만 기다리고 그 뒤엔 먼저 말을 꺼낼 수 있다.
@@ -27,42 +27,36 @@ def part_word_question():
     out = []
     import baby
     b = baby.reset_baby()
-    f = b._language()[1]
-    first = f.choose_question()
-    q, fr = b._compose_question("사과")
-    out.append(check(f"묻는 말투를 아직 모름 → 낱말만 올려 묻기 '{q}'({fr})", first == ll.WORD_Q and q == "사과?" and fr == ll.WORD_Q))
-    # 물음꼴로 들었고(진행기록 130) 알려 줬더니 좋아한 말투 → 묻는 말투로 앎. 그걸로 물었더니 못 알아들음, 낱말만 올려
-    # 물었더니 대답 옴
-    for t in range(3):
-        f.update("_ 어디 있어", ll.SAY_HEARD, True, 10 + t)
-    f.note_question("_ 어디 있어")
-    frames = f.question_frames()
+    m, f = b._language()
+    q0 = b._compose_question("사과")
+    out.append(check(f"묻는 말투를 들은 적 없음 → 못 물음 {q0}", q0 == (None, None)))
+    # 사람이 낱말 하나로 묻는 걸('메모장?') 되풀이해 들음 → 그 꼴로 물음
+    for t in ("메모장?", "시계?"):
+        segs = m.segments(t)
+        f.hear_units(segs)
+        f.note_question(f.frame_of(segs, segs[0]))
+    q1, fr1 = b._compose_question("사과")
+    out.append(check(f"낱말 하나로 묻는 걸 두 번 들은 뒤: '{q1}'({fr1})", q1 == "사과?" and fr1 == "_"))
+    # 다른 묻는 말투도 되풀이해 들음 — 그걸로 물었더니 못 알아들음, 낱말 하나로 물었더니 대답 옴 → 통하던 쪽을 고름
+    for t in ("바다 어디 있어?", "배 어디 있어?"):
+        segs = m.segments(t)
+        f.hear_units(segs)
+        f.note_question(f.frame_of(segs, segs[0]))
+    frames = sorted(b._usable_question_frames())
     for _ in range(8):
         f.learn_ask("_ 어디 있어", False)
-        f.learn_ask(ll.WORD_Q, True)
+        f.learn_ask("_", True)
     f.rng = random.Random(5)
-    picks = [f.choose_question() for _ in range(300)]
-    share = picks.count(ll.WORD_Q) / len(picks)
-    out.append(check(f"묻는 말투가 안 통하면 낱말만 올려 묻기를 고름: 묻는 말투 {frames}, 300번 중 {share:.0%}",
+    picks = [f.choose_question(frames) for _ in range(300)]
+    share = picks.count("_") / len(picks)
+    out.append(check(f"쓸 수 있는 묻는 말투 {frames}, 안 통하던 것 말고 통하던 것: 300번 중 {share:.0%}",
                      "_ 어디 있어" in frames and share > 0.9))
-    # 거꾸로 묻는 말투가 더 잘 통하면 그걸 고름(낱말만 올려 묻기가 늘 이기는 건 아님)
-    g = ll.FrameLearner(rng=random.Random(6))
-    for t in range(3):
-        g.update("_ ~가 뭐야", ll.SAY_READ, True, 10 + t)
-    g.note_question("_ ~가 뭐야")
-    for _ in range(20):
-        g.learn_ask("_ ~가 뭐야", True)
-    for _ in range(5):
-        g.learn_ask(ll.WORD_Q, True)
-        g.learn_ask(ll.WORD_Q, False)
-    picks2 = [g.choose_question() for _ in range(300)]
-    out.append(check(f"묻는 말투가 더 잘 통하면 그걸 고름: 300번 중 {picks2.count('_ ~가 뭐야') / 300:.0%}",
-                     picks2.count("_ ~가 뭐야") > 0.9 * 300))
     import json
     d = json.loads(json.dumps(f.snapshot(), ensure_ascii=False))       # 기억 파일에 쓰고 읽은 것처럼
     f2 = ll.FrameLearner()
     f2.restore(d)
-    out.append(check(f"저장: {f2.ask_values.get(ll.WORD_Q)}", f2.ask_values.get(ll.WORD_Q) == f.ask_values[ll.WORD_Q]))
+    out.append(check(f"저장: {f2.ask_values.get('_')}, 들은 조각 '어디' {f2.heard_units.get('어디')}",
+                     f2.ask_values.get("_") == f.ask_values["_"] and f2.heard_units == f.heard_units))
     return out
 
 

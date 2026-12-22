@@ -114,7 +114,9 @@ def main():
                              same and quick and f"{w4} 뭐야?" in heard and f"{w4}는 이런 거야" in heard
                              and ll.SAY_HEARD in bb._responses_for(w4, fr)))
 
-        # 5. 할 일 부탁에 '몰라' → 해 보임 → 보고 배움
+        # 5. 할 일 부탁에 '몰라' → 해 보임 → 보고 배움('몰라'는 사람이 하는 걸 되풀이해 들은 뒤에야 말함 — 진행기록 135)
+        for _ in range(2):
+            fl.hear_units(["몰라"])
         fl.last.clear()
         env.screen = env._home()
         person.pending = {"intent": "request", "word": w2, "age": 0}

@@ -82,16 +82,17 @@ def main():
         for _ in range(200):
             bb._computer_focus(env)
             picks2.append(env.focus)
-        old = bb._runs_ok
-        bb._runs_ok = lambda tail: 0.5                         # 전 방식(켜지는지 겪은 걸 안 씀)
+        # 겪은 게 거꾸로면(.txt가 켜지고 .exe가 안 켜졌으면) 글 파일 쪽 — 겪은 대로 고른다는 것(운으로 뽑지 않아 늘 같음, 진행기록 136.
+        # 전에는 켜지는지 겪은 걸 안 쓰는 전 방식이 반쯤만 프로그램을 고르는 것과 견줬다)
+        st["tails"] = {".exe": [0, 3], ".txt": [3, 0]}
         picks3 = []
         for _ in range(200):
             bb._computer_focus(env)
             picks3.append(env.focus)
-        bb._runs_ok = old
-        results.append(check(f"켜지던 끝 이름(.exe 3번 됨, .txt 3번 안 됨)일수록 먼저: 프로그램 {picks2.count('시계.exe')}/200 "
-                             f"(전 방식 {picks3.count('시계.exe')}/200)",
-                             picks2.count("시계.exe") > picks3.count("시계.exe") + 30))
+        st["tails"] = {".exe": [3, 0], ".txt": [0, 3]}
+        results.append(check(f"켜지던 끝 이름일수록 먼저: .exe 3번 됨·.txt 3번 안 됨이면 프로그램 {picks2.count('시계.exe')}/200, "
+                             f"거꾸로 겪었으면 글 {picks3.count('시계.txt')}/200",
+                             picks2.count("시계.exe") == 200 and picks3.count("시계.txt") == 200))
 
         # 3. 엔진: 프로그램을 두 번 눌러 켬
         bb.current_goal = {"word": "시계", "since": bb.lived, "from": "simulation", "frame": fr, "no_run": ["시계.txt"]}

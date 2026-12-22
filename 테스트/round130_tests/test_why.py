@@ -78,8 +78,11 @@ def main():
         b._hear_teaching({"word": "곰", "text": cw.SimPerson(env.source, random.Random(0)).reason_of("곰")}, "simulation")
         shape = (b.frame_shapes.get(frame) or [None])[-1]
         results.append(check("아기가 말투마다 답의 모양(설명의 얼마만큼)을 적음", frame and shape is not None and shape < 0.6))
-        # 사람이 그 말투로 여러 번 물어 왔다(대답하는 게 맞았던 말투) — 묻는 말투로 배운 상태
+        # 사람이 그 말투로 여러 번 물어 왔다(대답하는 게 맞았던 말투) — 묻는 말투로 배운 상태(물음 꼴은 되풀이해 들어야
+        # 다른 낱말에 써 봄 — 진행기록 135: 한 번 더 들은 것으로)
         f.values[frame]["말:읽은 것"] = [5.0, 1.0]
+        f.hear_units(m.segments("곰 왜 그런 거야?"))
+        f.note_question(frame)
         b.frame_shapes[frame] = [0.3, 0.4, 0.35]
         results.append(check("일부만 오던 질문 말투 = 까닭을 묻는 말투(겪어서 앎)", b._why_frames()[:1] == [frame]))
 

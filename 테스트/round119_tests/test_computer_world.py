@@ -299,21 +299,21 @@ with tempfile.TemporaryDirectory() as td:
         made = b.compose_sentence(t) or ""
         assert not any(x in made for x in asked_words), ("request phrasing in a description", t, made)
     f_ = b._language()[1]
-    if not f_.question_frames():
-        # 들은 말에 어떤 반응을 할지는 해 보며 고른다(2026-12-08 가): 400걸음 안에 물음에 읽은 것으로 말해서 좋다는 말을
-        # 들은 일이 없을 수 있다(13가지 반응 중 하나). 그 일을 한 번 겪게 한다 — 사람이 '알아?' 하고 묻고, 읽은 것을 말하니 좋아함.
-        qf_ = f_.frame_of(b._language()[0].segments(f"{title} 알아?"), title)
-        b.pending_utterance = {"frame": qf_, "word": title, "option": "말:읽은 것", "tick": b.lived,
-                               "text": f"{title} 알아?", "source": "simulation", "did": [[qf_, "말:읽은 것"]]}
-        b._end_exchange(True)
-    learned = b._language()[1].question_frames()
+    m_ = b._language()[0]
+    if not b._usable_question_frames():
+        # 묻는 말투는 사람이 물음꼴로 한 말을 되풀이해 들은 뒤에야 쓴다(진행기록 135): 400걸음 안에 그만큼 못 들었을 수
+        # 있다 — 사람이 '알아?' 하고 묻는 걸 두 번 듣게 한다.
+        for w_ in (title, next((t for t in sorted(b.read_pages) if t != title), title)):
+            segs_ = m_.segments(f"{w_} 알아?")
+            f_.hear_units(segs_)
+            f_.note_question(f_.frame_of(segs_, w_))
+    learned = b._usable_question_frames()
     assert learned, "no question phrasing learned from people"
     q, frame = b._compose_question(title, frame=learned[0])           # 사람에게 배운 묻는 말투로 묻는 말을 만든다
-    assert title in q and "_" not in q and frame == learned[0]
-    # 스스로 고를 땐 배운 말투나 낱말만 올려 묻기('X?') 중 대답이 잘 오던 것(121부터 낱말만 올려 묻기도 늘 고를 수 있음)
-    import language_learning as ll_
+    assert title in q and "_" not in q and q.endswith("?") and frame == learned[0]
+    # 스스로 고를 땐 쓸 수 있는 묻는 말투 중 대답이 잘 오던 것(처음부터 넣어 두던 '낱말?'은 없음 — 진행기록 135)
     q2, frame2 = b._compose_question(title)
-    assert title in q2 and (frame2 in learned or (frame2 == ll_.WORD_Q and q2 == f"{title}?"))
+    assert title in q2 and frame2 in learned
     assert b._compose_question("") == (None, None)
     g = b.growth_view()
     assert {"기억", "읽은 페이지", "나이(걸음)", "말"} <= set(g) and g["읽은 페이지"] == len(b.read_pages)

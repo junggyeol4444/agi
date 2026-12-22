@@ -202,7 +202,7 @@ json.dump({"seed": seed, "steps": steps, "world_ticks": w.tick, "seconds": round
                          for g in (b.goal_history or [])],
            "qframes": (lambda f_: {fr: {"ask": list(f_.ask_values.get(fr, [1.0, 1.0])),
                                         "heard_q": (getattr(f_, "asked_heard", {}) or {}).get(fr)}
-                                   for fr in list(f_.question_frames()) + ["(낱말만 올려 묻기)"]})(b._language()[1])},
+                                   for fr in list(f_.question_frames())})(b._language()[1])},   # (낱말만 올려 묻기는 135에서 뺌)
           open(out, "w", encoding="utf-8"), ensure_ascii=False)
 print("ok")
 '''

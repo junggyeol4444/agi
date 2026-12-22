@@ -32,7 +32,9 @@ def main():
         near = [t for t in titles if t in home] or titles
         target, other = near[0], [t for t in titles if t != near[0]][0]
 
-        # 1. '몰라' → 몰랐던 것
+        # 1. '몰라' → 몰랐던 것. '몰라'는 사람이 하는 걸 되풀이해 들은 뒤에야 말함(진행기록 135) — 두 번 들은 것으로
+        for _ in range(2):
+            bb._language()[1].hear_units(["몰라"])
         bb.pending_utterance = {"frame": "_ 뭐 ~야", "word": other, "option": "말:몰라", "tick": bb.lived,
                                 "text": f"{other} 뭐야?", "source": "친구"}
         r1 = (bb._do_response("말:몰라", other, "_ 뭐 ~야", "친구", env),)

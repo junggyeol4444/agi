@@ -39,13 +39,13 @@ def main():
     b = f.frame_of(["배", "찾아", "~줘"], "배")
     moved = f.values[b]
     picks = [f.choose(b) for _ in range(100)]
-    fresh = ll.FrameLearner(random.Random(3))
-    fresh_picks = [fresh.choose("_ 켜 ~줘") for _ in range(100)]
+    # (전에는 처음 듣는 말투면 찾기가 100번보다 적게 나오는 것과 견줬다. 운으로 뽑지 않게 된 뒤(진행기록 136)엔 처음 듣는
+    #  말투도 차례상 찾기가 먼저라 견줄 수 없어, 마지막에 한 것(이긴 건 또 함)까지 이어받았나를 본다.)
     results.append(check(f"새로 나눈 말투 '{b}'가 겪은 걸 이어받음: 찾기 {before['찾아보기']} → {moved['찾아보기']}, 대답 {moved['말:읽은 것']}, "
-                         f"옛 말투엔 안 남음({a in f.values}), 100번 다 찾기({picks.count('찾아보기')}) — 처음 듣는 말투면 "
-                         f"찾기 {fresh_picks.count('찾아보기')}번",
+                         f"옛 말투엔 안 남음({a in f.values}), 100번 다 찾기({picks.count('찾아보기')}), "
+                         f"마지막에 한 것도 이어받음({f.last.get(b)})",
                          b == "_ 찾아 ~줘" and moved["찾아보기"] == before["찾아보기"] and moved["말:읽은 것"] == before["말:읽은 것"]
-                         and a not in f.values and picks.count("찾아보기") == 100 and fresh_picks.count("찾아보기") < 100))
+                         and a not in f.values and picks.count("찾아보기") == 100 and f.last.get(b) == ["찾아보기", True]))
     results.append(check(f"보여 준 화면·누른 꼬리도 이어받음: 화면 {f.target_kind(b)}, 꼬리 {dict(f.form_counts(b))}, "
                          f"비슷한 말투 몫도 옮겨 감(빈자리 뒤 '찾아줘' 묶음 찾기 {tail_old} → {f.values[('tail', '찾아줘')]['찾아보기']}, "
                          f"'찾아' 묶음 {f.values[('tail', '찾아')]['찾아보기']})",

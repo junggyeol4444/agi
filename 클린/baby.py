@@ -971,7 +971,8 @@ class Baby:
         # 겪어 보니 아무것도 안 바뀌는 행동은 덜 하게 된다. 조금은 계속 해 본다.
         effect = self.expected_change(forecasts)
         weights = {a: w * (0.2 + effect[a]) for a, w in weights.items()}
-        return random.choices(ACTIONS, weights=[weights[a] for a in ACTIONS], k=1)[0]
+        # 끌림이 가장 큰 것을 한다(같으면 몸 동작 차례) — 운으로 뽑지 않는다(진행기록 136). 해 볼수록 그 끌림이 줄어 다른 걸 해 본다.
+        return max(ACTIONS, key=lambda a: (weights[a], -ACTIONS.index(a)))
 
     def expected_change(self, forecasts):
         """행동마다 '겪어 본 바로는 지금 보이는 것이 얼마나 바뀌나'(0~1). 안 해 본 건 1."""
@@ -1076,7 +1077,7 @@ class Baby:
                             for p in self.imagine_action_sequences(depth=2, width=8, first_action=candidate)
                             if set(p["signal"]) == repair_target]
             if repair_paths:
-                path = random.choices(repair_paths, weights=[p["weight"] * self.plan_reliability(p["steps"]) for p in repair_paths], k=1)[0]
+                path = max(repair_paths, key=lambda p: p["weight"] * self.plan_reliability(p["steps"]))   # 운으로 안 뽑음(136)
                 return path["steps"][0]["action"], path["steps"], "repaired"
         if not paths:
             return action, [], "unplanned"
@@ -1087,7 +1088,7 @@ class Baby:
                 f = self.experience_forecasts(key)
                 coverage[key] = sum(v["exploration_weight"] for v in f.values()) / len(ACTIONS)
         weights = [p["weight"] * self.plan_reliability(p["steps"]) * coverage[tuple(sorted(set(p["signal"])))] for p in paths]
-        path = random.choices(paths, weights=weights, k=1)[0]
+        path = paths[max(range(len(paths)), key=lambda i: (weights[i], -i))]    # 가장 나은 길(운으로 안 뽑음 — 136)
         return action, path["steps"], "formed"
 
     def grounded_object_evidence(self):
@@ -1534,8 +1535,8 @@ class Baby:
                 cands = tried               # 실행해 봤는데 안 된 것은 빼고(같은 이름의 다른 것을 해 봄)
             counts = self._language()[1].form_counts(g.get("frame")) if g.get("frame") else {}
             if len(set(cands)) > 1:
-                score = {c: random.betavariate(1 + counts.get(c[len(goal):], 0), 1 + sum(counts.values()) - counts.get(c[len(goal):], 0))
-                         for c in sorted(set(cands))}
+                # 이 말투에서 좋아했던 끝 이름일수록(겪은 비율 — 운으로 안 뽑음, 136)
+                score = {c: (1 + counts.get(c[len(goal):], 0)) / (2 + sum(counts.values())) for c in sorted(set(cands))}
                 if self._wants_output():
                     # 실행해야 하는 부탁: 해 보니 실행되던 끝 이름(.exe 등)일수록 먼저(무엇으로 무엇을 할 수 있는지 겪은 대로)
                     score = {c: s * self._runs_ok(self._tail(c)) for c, s in score.items()}
@@ -1589,7 +1590,7 @@ class Baby:
             found.append(((ok + 1) / (n + 2), [{"action": acts[0], "after": [], "chunk": key}]))
         if not found:
             return None
-        return random.choices([f[1] for f in found], weights=[f[0] for f in found], k=1)[0]
+        return max(found, key=lambda f: f[0])[1]          # 가장 잘 되던 덩어리(운으로 안 뽑음 — 136)
 
     CONTENT_KINDS = ("page", "file", "output")
 
@@ -1620,7 +1621,7 @@ class Baby:
         effect = self.expected_change(self.experience_forecasts())
         f, r = effect.get("follow", 1.0), effect.get("run", 1.0)
         if abs(f - r) < 1e-9:
-            return random.choice(("follow", "run"))
+            return "follow"                              # 아직 모르면 먼저 눌러 본다(안 되면 그 결과로 다음엔 두 번 — 136)
         return "follow" if f > r else "run"
 
 
@@ -2161,8 +2162,7 @@ class Baby:
 
     def _why_frames(self):
         """까닭을 묻는 말투(배운 것): 답이 설명의 일부만 오던 질문 말투. 많이 겪은 순."""
-        _, f = self._language()
-        asked = set(f.question_frames())
+        asked = set(self._usable_question_frames())     # 물음꼴로 들었고 그 조각을 말할 수 있는 틀(진행기록 135)
         out = []
         for fr, row in (getattr(self, "frame_shapes", None) or {}).items():
             if fr in asked and len(row) >= 2 and sum(row) / len(row) < self.WHY_SHAPE:
@@ -2300,6 +2300,9 @@ class Baby:
             if page and rec["text"] not in (None, "몰라"):
                 rec["matches_reading"] = (rec["text"] == page.get("text"))
             self.heard_answers.setdefault(word, []).append(rec)
+            if rec["text"]:
+                m_, f_ = self._language()
+                f_.hear_units(m_.segments(str(rec["text"])))   # 대답도 사람 말 — '몰라'도 여기서 들음(진행기록 135)
             # 내가 물은 말투를 사람이 알아들었나(못 알아들으면 갸웃하는 반응 — 타고난 신호처럼 본다).
             # 알아듣고 '몰라'라고 한 건 말투는 통한 것이다.
             answered = bool(ans.get("understood"))
@@ -2695,17 +2698,16 @@ class Baby:
                 "기억 속 순간": len(self.recall(word, limit=1000))}
 
     def _compose_question(self, word, frame=None):
-        """배운 질문 틀에 단어를 넣어 묻는 말을 만든다. 끝부분(~이/~가 등)은 받침 소리에 맞게,
-        들은 말에서 배운 대로 고른다. 아직 질문 틀을 모르면 단어만 말한다."""
+        """배운 질문 틀에 단어를 넣어 묻는 말을 만든다. 끝부분(~이/~가 등)은 받침 소리에 맞게, 들은 말에서 배운 대로 고른다.
+        물음 틀은 사람이 물음꼴로 한 말에서 들은 것 중 그 조각을 말할 수 있는 것만(_usable_question_frames). 물음꼴로 들었으니
+        물을 때도 끝을 올린다('?'). 쓸 틀이 없으면 (None, None) — 처음부터 넣어 두던 '낱말?'은 뺌(진행기록 135)."""
         if not word:
             return None, None
         m, f = self._language()
-        frame = frame or f.choose_question()
+        frame = frame or f.choose_question(self._usable_question_frames())
         if not frame:
-            return word, None
+            return None, None
         import language_learning as ll
-        if frame == ll.WORD_Q:
-            return f"{word}?", frame                     # 낱말만 올려 묻기(한 낱말 시기의 물음 — 이것도 겪어서 고름)
         parts = frame.split()
         out = []
         for i, part in enumerate(parts):
@@ -2713,7 +2715,6 @@ class Baby:
                 out.append(word)
             elif part.startswith("~") and i > 0 and parts[i - 1] == "_":
                 # 같은 자리에 들어가 본 끝부분들 중 이 단어 소리에 맞는 것
-                import language_learning as ll
                 same_slot = {p2.split()[i] for p2 in f.values if isinstance(p2, str)
                              and len(p2.split()) == len(parts) and p2.split()[i].startswith("~")
                              and p2.split()[:i] == parts[:i] and p2.split()[i + 1:] == parts[i + 1:]}
@@ -2722,8 +2723,65 @@ class Baby:
                 out.append(max(sorted(same_slot or {part}), key=lambda x: (snd.get(x, 0), x == part)))
             else:
                 out.append(part)
-        import language_learning as ll
-        return ll.SpeechLearner.render(out), frame
+        return ll.SpeechLearner.render(out).rstrip("?？ ") + "?", frame
+
+    # ───────────── 말할 수 있는 것(진행기록 135) ─────────────
+    # 아기가 말할 수 있는 건 배운 것뿐이다: 들은 말·읽은 글은 그대로 기억해 그대로 따라 하고(컴퓨터의 강점 — 잊지 않음),
+    # 낱말 하나만 따로 말할 땐 타고난 사전 낱말·겪어서 아는 이름이나 사람 말에서 되풀이해 들은 조각만. 들은 꼴을 다른
+    # 낱말에 써 보는 것(물음 틀·'몰라')도 되풀이해 들은 뒤에야 — 한 번 들은 걸로는 되풀이되는 꼴인지 모른다. 그래서 처음엔
+    # 배운 게 없어 짧고, 배운 만큼 길어진다(정해 둔 한도는 없다). 처음부터 넣어 두던 말('낱말?' 물음·'몰라')은 뺐다: 묻기·
+    # '몰라'도 사람이 하는 걸 들은 뒤에 따라 한다.
+    UNIT_AFTER = 2           # 사람 말 이만큼(서로 다른 말)에서 들어야 그 조각·꼴을 따로 쓸 수 있음 — 정해 둔 값(한 번 들은
+                             # 건 아직 되풀이되는 것인지 모름)
+
+    def _sayable_names(self):
+        """타고난 사전 낱말과 겪어서 아는 이름(읽은 글 제목·화면에서 본 이름)."""
+        env = getattr(self, "_env", None)
+        names = set(self._seen_names())
+        if env is not None:
+            names |= set(getattr(env.source, "vocab", ()) or ())
+        return names
+
+    def _sayable(self, seg, f=None, names=None):
+        """그 조각을 말할 수 있나(위)."""
+        if not isinstance(seg, str) or not seg:
+            return False
+        f = f if f is not None else self._language()[1]
+        names = names if names is not None else self._sayable_names()
+        if not seg.startswith("~") and seg in names:
+            return True
+        return f.heard_units.get(seg, 0) >= self.UNIT_AFTER
+
+    def _sayable_text(self, text):
+        """그 말을 따로 쓸 수 있나: 나눈 조각이 다 말할 수 있는 것('몰라'처럼 들은 말을 다른 자리에 쓸 때)."""
+        m, f = self._language()
+        names = self._sayable_names()
+        segs = m.segments(str(text or ""))
+        return bool(segs) and all(self._sayable(sg, f, names) for sg in segs)
+
+    def _reproduce(self, text):
+        """들은 말·읽은 글을 따라 할 때 나오는 말: 기억한 그대로(컴퓨터는 들은 걸 잊지 않는다). 없으면 None."""
+        if not text or not str(text).strip():
+            return None
+        return str(text)
+
+    def _usable_question_frames(self):
+        """물을 때 쓸 수 있는 틀: 물음꼴로 되풀이해 들은 틀(조각처럼 UNIT_AFTER번 — 한 번 들은 꼴을 바로 쓰지 않음) 중
+        빈자리 밖 조각을 다 말할 수 있는 것."""
+        m, f = self._language()
+        names = self._sayable_names()
+        return [fr for fr in f.question_frames()
+                if f.asked_heard.get(fr, 0) >= self.UNIT_AFTER
+                and all(self._sayable(p, f, names) for p in fr.split() if p != "_")]
+
+    def _heard_sayable(self, word):
+        """그 낱말에 대해 들은 말 중 따라 할 수 있는 것(따라 하면 나오는 말을 'said'로)."""
+        out = []
+        for r in self._heard_about(word):
+            said = self._reproduce(r.get("text"))
+            if said:
+                out.append(dict(r, said=said))
+        return out
 
     # ───────────── 들은 말에 반응하기(2026-12-08 사용자가 정한 방향) ─────────────
     # 사람 말을 들으면 그 말 속 낱말로 눈길이 간다(타고남 — 같이 보기). 할 수 있는 반응(language_learning.OPTIONS):
@@ -2745,6 +2803,7 @@ class Baby:
         m.add_names(self._seen_names())             # 겪어서 아는 이름은 통째로 알아듣는다
         segs = m.segments(text)
         f.observe_utterance(segs)
+        f.hear_units(segs)                          # 들은 조각(되풀이해 들으면 말할 수 있게 됨 — 진행기록 135)
         # 받침 소리 뒤 끝부분은 어디서 들었든 같은 소리 규칙이라 사람 말에서도 배운다.
         self._speech.observe_sounds(segs)
         env_ = env if env is not None else getattr(self, "_env", None)
@@ -2789,7 +2848,7 @@ class Baby:
         self._person_here(self.lived, [word])
         heard_name = next((s_ for s_ in segs if s_ == word or (isinstance(s_, str) and s_.split(".")[0] == word)), word)
         # 반응 고르기(그 말투에서 겪은 결과로) — 지금 들은 말은 아직 '들은 것'에 넣기 전
-        allowed = self._responses_for(word, frame)
+        allowed = self._responses_for(word, frame, text)
         option = f.choose(frame, allowed=allowed)
         if source in self.PERSON_SOURCES and option in self.BODY_ACTIONS:
             self._note_guidance(env_, frame, word, text)    # 하던 일 중에 들은 말을 몸으로 따라 함: 들은 자리와 같이(⑥)
@@ -2824,18 +2883,25 @@ class Baby:
         self._clog(f"🗣 '{text}' → {option}" + (f": {str(reply)[:30]}" if option.startswith("말:") else ""))
         return {"say": reply, "source": option, "mind": mind}
 
-    def _responses_for(self, word, frame):
-        """지금 할 수 있는 반응: 하던 대로, 몸 동작, 말(그 기억이 있을 때), 찾아보기(그 말투에서 통한 걸 겪은 뒤)."""
+    def _responses_for(self, word, frame, text=None):
+        """지금 할 수 있는 반응: 하던 대로, 몸 동작, 말(따라 할 수 있는 것이 있을 때), 찾아보기(그 말투에서 통한 걸 겪은 뒤).
+        말은 다 기억에서 따라 하는 것이다: 방금 들은 말·그 낱말에 대해 읽은 것·들은 것, 들어 본 묻는 말투, 들어 본 '몰라'
+        (진행기록 135 — 처음부터 넣어 두던 '낱말?'·'몰라'는 뺌)."""
         import language_learning as ll
         f = self._language()[1]
         out = [ll.JUST] + list(self.BODY_ACTIONS)
         if f.evidence(frame, ll.SEEK)[0] >= 1:
             out.append(ll.SEEK)
-        if ((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"):
+        if self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text")):
             out.append(ll.SAY_READ)
-        if self._heard_about(word):
+        if self._heard_sayable(word):
             out.append(ll.SAY_HEARD)
-        out += [ll.SAY_ECHO, ll.SAY_ASK, ll.SAY_DUNNO]
+        if self._reproduce(text) if text else self._sayable(word):
+            out.append(ll.SAY_ECHO)
+        if self._usable_question_frames():
+            out.append(ll.SAY_ASK)
+        if self._sayable_text("몰라"):
+            out.append(ll.SAY_DUNNO)                 # 사람이 '몰라' 하는 걸 되풀이해 들은 뒤에야(진행기록 135)
         return out
 
     def _heard_about(self, word):
@@ -2844,22 +2910,25 @@ class Baby:
                 if r.get("text") and str(r.get("text")).strip(" ?") not in ("몰라", "…", "응")]
 
     def _say_content(self, option, word, text=None):
-        """말할 것: 그 반응의 기억에서. (말, 들은 말이면 그 말을 어떻게 들었나)"""
+        """말할 것: 그 반응의 기억에서 따라 함(들은·읽은 건 그대로, 따로 쓰는 말은 되풀이해 들은 것만 — 위 '말할 수 있는 것').
+        (말, 들은 말이면 그 말을 어떻게 들었나). 말할 게 없으면 ('…', None)."""
         import language_learning as ll
         f = self._language()[1]
         if option == ll.SAY_READ:
-            return ((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text") or word, None
+            return self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text")) or "…", None
         if option == ll.SAY_HEARD:
-            r = f.pick_heard(self._heard_about(word))
-            return (r.get("text"), r.get("how") or "들음") if r else (word, None)
+            r = f.pick_heard(self._heard_sayable(word))
+            return (r.get("said"), r.get("how") or "들음") if r else ("…", None)
         if option == ll.SAY_ECHO:
-            return (text or word), None                 # 들은 말 따라 하기(스스로 말할 땐 그 낱말)
+            # 들은 말 따라 하기(스스로 말할 땐 그 낱말)
+            said = self._reproduce(text) if text else (word if self._sayable(word) else None)
+            return said or "…", None
         if option == ll.SAY_ASK:
             q, self._asked_frame = self._compose_question(word)
-            if not self._asked_frame:
-                q = f"{word}?"                          # 묻는 말투를 아직 모르면 낱말을 올려 말함(한 낱말 시기의 물음)
-            return q, None
-        return "몰라", None
+            return q or "…", None
+        if option == ll.SAY_DUNNO:
+            return ("몰라" if self._sayable_text("몰라") else "…"), None
+        return "…", None
 
     def _do_response(self, option, word, frame, source, env, text=None, heard_name=None):
         """고른 반응을 한다. 말이면 친 말을 돌려줌."""
@@ -2945,9 +3014,6 @@ class Baby:
         view = self._in_view(w)
         view = view | {n.rsplit(".", 1)[0] for n in view if n and "." in n}
         f = self._language()[1]
-        rng = getattr(self, "_private_rng", None)
-        if rng is None:
-            rng = self._private_rng = random.Random(0x6B6B)   # 이 일만 쓰는 주사위(다른 걸음의 흐름은 그대로)
         best = None
         for e in rows:
             if e.get("kinds") != kinds or e.get("ok", 0) < 1:
@@ -2958,7 +3024,8 @@ class Baby:
             for opt in self.BODY_ACTIONS:
                 g_, b_ = f.evidence(e["frame"], opt)
                 if g_ >= 1 and g_ > b_:
-                    pick = rng.betavariate(e["ok"] + 1.0, e.get("fail", 0) + 1.0) * rng.betavariate(g_ + 1.0, b_ + 1.0)
+                    # 그 말로 해낸 비율 × 그 몸 동작이 통한 비율(운으로 안 뽑음 — 136)
+                    pick = ((e["ok"] + 1.0) / (e["ok"] + e.get("fail", 0) + 2.0)) * ((g_ + 1.0) / (g_ + b_ + 2.0))
                     if best is None or pick > best[0]:
                         best = (pick, e, opt, fill)
         return best[1:] if best else None
@@ -3043,11 +3110,17 @@ class Baby:
         """스스로 말 걸기: 할 수 있는 말 중에서 겪은 결과로 고름. (친 말, 고른 반응)"""
         import language_learning as ll
         f = self._language()[1]
-        allowed = [ll.SAY_ASK, ll.SAY_ECHO]
-        if ((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"):
+        allowed = []
+        if self._usable_question_frames():
+            allowed.append(ll.SAY_ASK)
+        if self._sayable(word):
+            allowed.append(ll.SAY_ECHO)
+        if self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text")):
             allowed.append(ll.SAY_READ)
-        opt = f.choose(self.SELF_TALK, allowed=allowed)
         self._asked_frame = None
+        if not allowed:
+            return "…", None                          # 아직 할 수 있는 말이 없다(소리만 — 진행기록 135)
+        opt = f.choose(self.SELF_TALK, allowed=allowed)
         text, _ = self._say_content(opt, word)
         return text, opt
 
@@ -3767,6 +3840,7 @@ class Baby:
         self._person_here(self.lived, [word])
         m, f = self._language()
         m.observe(text)
+        f.hear_units(m.segments(text))              # 알려 준 말도 사람 말(진행기록 135)
         for sent in re.split(r"[.!?]\s*", text):
             if sent.strip():
                 self._speech.observe(m.segments(sent))

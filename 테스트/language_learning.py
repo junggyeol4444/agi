@@ -5,8 +5,9 @@
                  단어를 나눈다(조사·어미를 미리 넣지 않음). 사전 표제어는 컴퓨터가
                  원래 가진 기본 지식으로만 쓴다.
   FrameLearner : 사람 말에서 단어 자리를 비운 '틀'(예: "_ 찾아줘")을 기억하고,
-                 그 틀을 들었을 때 찾기 / 대답하기 / 그냥 두기 중 무엇을 하면
-                 사람이 좋아하는지 겪으면서 배운다(톰슨 표집 = 해 보면서 배우기).
+                 그 틀을 들었을 때 무엇을 하면 사람이 좋아하는지 겪으면서 배운다
+                 (통한 건 또 하고, 안 되면 겪은 결과가 가장 나은 다른 걸 — 운으로
+                 뽑지 않는다, 진행기록 136).
                  사람 목소리의 좋음/아님만 타고난 신호로 받고, "고마워" 같은
                  단어가 그 신호와 함께 나온다는 것도 배운다.
 처음엔 아무 말도 못 알아듣는다. 많이 겪을수록 는다.
@@ -24,12 +25,15 @@ BODY = ("몸:읽기", "몸:누르기", "몸:뒤로", "몸:찾기 칸", "몸:실�
 SAY_READ, SAY_HEARD, SAY_ECHO, SAY_ASK, SAY_DUNNO = "말:읽은 것", "말:들은 것", "말:따라", "말:물음", "말:몰라"
 SAYS = (SAY_READ, SAY_HEARD, SAY_ECHO, SAY_ASK, SAY_DUNNO)
 OPTIONS = (JUST, SEEK) + BODY + SAYS
-# 낱말만 올려 묻기('사과?' — 한 낱말 시기의 물음). 들은 묻는 말투가 생겨도 이것도 늘 고를 수 있고, 대답이 왔나로 같이 배운다.
-# (전에는 묻는 말투가 하나라도 생기면 이걸 못 골라서, 그 말투들이 다 안 통해도(사람이 '응?') 그것만 써 봤다 — 2026-12-15,
-# ⑧ 재 보니 씨앗 13: '응?' 240번, 뒤 절반 물음 7번. 낱말만 올린 물음은 대답이 왔는데도 다시 못 썼다)
-WORD_Q = "(낱말만 올려 묻기)"
+# (낱말만 올려 묻기 '사과?'는 처음부터 넣어 두던 것을 뺌 — 진행기록 135. 사람이 낱말 하나로 물은 걸('메모장?'·'뭐라고?' — 틀
+#  '_') 물음꼴로 들은 뒤에야 그 꼴로 묻는다. 묻기도 들은 말을 따라 하며 생긴다 — 사용자 방향 2026-12-08·12-22)
 # 처음 믿음(겪기 전). '그냥'은 결과를 알기 어려워 조금 낮게 — 아기는 들으면 뭐든 해 본다(해 봐야 배운다).
 _PRIOR = {o: ((1.0, 2.0) if o == JUST else (1.0, 1.0)) for o in OPTIONS}
+# 새로움에 끌림(운으로 뽑지 않고 해 본 적 없는 걸 해 보는 길 — 진행기록 136): 이 말투(비슷한 말투 포함)에서 한 번도 안 해 본
+# 반응은 겪은 결과에 이만큼 더 끌린다(안 해 본 것 0.5 + 0.2 = 0.7). 정해 둔 값 — 한 번 통한 것(0.67)보다는 안 해 본 게 더
+# 끌리고, 여러 번 통한 것(네 번 맞고 한 번 틀림 0.71, 두 번 다 맞음 0.75)보다는 덜 끌리게: 한 번 된 것만 되풀이하지 않고,
+# 거의 늘 되던 것을 한 번 틀렸다고 버리지도 않는다.
+NEW_PULL = 0.2
 _OLD_NAMES = {SEEK: "find", SAY_READ: "answer", JUST: "ignore"}   # 예전 기억(찾기·대답·그냥 듣기)을 옮길 때
 MAX_SUFFIX = 3
 _SPLIT = re.compile(r"[\s\.,!?\"'“”‘’()\[\]{}<>:;·…~\-–—/？！]+")
@@ -131,12 +135,16 @@ class FrameLearner:
         self.heard = Counter()            # 말 조각이 사람 말에 나온 횟수(내용어/기능어 구분용)
         self.tone_words = defaultdict(lambda: [0, 0])   # 단어 -> [좋음과 같이, 아님과 같이]
         self.history = []                 # (tick, 틀, 선택, 성공) — 얼마나 늘었는지 보기용
+        self.tries = Counter()            # 반응 -> 해 보고 결과를 겪은 횟수(모든 말투 합) — 같으면 덜 해 본 반응부터
         self.targets = defaultdict(Counter)   # 틀 -> 좋은 반응을 받았을 때 보고 있던 화면 종류
         self.ask_values = defaultdict(lambda: [1.0, 1.0])   # 내가 물을 때 쓴 틀 -> [대답 옴+1, 못 알아들음+1]
         # 틀 -> 물음꼴(끝이 올라가는 말, 글로는 '?')로 들은 횟수. 물음 틀은 들은 물음에서만 — 아이의 첫 물음은 들은 물음의
         # 덩어리 틀에서 나오고(Dąbrowska 2000, Rowland 외 2003), 물음과 서술은 억양으로 5~9개월이면 가린다(Frota 외 2014).
         # 이름 붙이기('이건 사전이야')·시키는 말('시계 켜 봐')의 틀을 물음에 쓰던 것 고침(진행기록 130).
         self.asked_heard = Counter()
+        # 사람 말(그냥 한 말·대답·알려 준 말)에 나온 조각 -> 그 조각이 나온 말 수. 아기가 말할 수 있는 건 타고난 사전 낱말·아는
+        # 이름과, 사람 말에서 되풀이해 들어 조각으로 익힌 것뿐(baby._sayable — 진행기록 135. 말 길이는 배운 만큼, 한도 없음).
+        self.heard_units = Counter()
         self.forms = defaultdict(Counter)   # 틀 -> 좋은 반응을 받았을 때 누른 이름의 꼬리(''·'.txt'·'.exe' 등)
         self.not_targets = defaultdict(Counter)   # 틀 -> 보여 줬는데 '아니'였던 화면 종류
         self.last = {}                      # 틀 -> [선택, 맞았나]: 그 말투에서 마지막으로 해 보고 겪은 것
@@ -264,16 +272,22 @@ class FrameLearner:
                 for o in OPTIONS}
 
     def choose(self, frame, allowed=OPTIONS):
-        """그 말투에서 마지막으로 한 게 맞았으면 또 그걸 하고(이긴 건 또 함), 틀렸거나 처음 듣는 말투면 겪은 만큼 골라 본다
-        (해 보면서 배우기). 아이도 맞았던 생각은 그대로 두고 틀렸을 때만 다른 걸 골라 본다(win-stay, lose-sample —
-        Bonawitz 외 2014). 전에는 '찾아 줘'에 찾기가 여러 번 맞았어도, 해 본 적 없는 '말로 대답'을 가끔 골라 봤다."""
+        """그 말투에서 마지막으로 한 게 맞았으면 또 그걸 하고(이긴 건 또 함), 틀렸거나 처음 듣는 말투면 겪은 결과가 가장
+        나은 것을 한다(맞은 비율 — 안 해 본 건 반반으로 침). 이 말투(비슷한 말투 포함)에서 한 번도 안 해 본 반응엔 새로움의
+        끌림(NEW_PULL)이 더해져, 하나가 통했다고 그것만 하지 않고 안 해 본 것도 해 본다. 같으면 이 말투에서 덜 해 본 것,
+        그다음은 모든 말투에서 덜 해 본 것(늘 하던 것보다 안 해 본 것), 그다음은 고를 수 있는 차례. 운으로 뽑지 않는다
+        (진행기록 136 — 그 전엔 겪은 횟수로 확률을 뽑아 골랐다. 사용자: "인간이 운으로 학습을 해?")."""
         frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         last = self.last.get(frame) if self.WIN_STAY else None
         if last and last[1] and last[0] in allowed:
             return last[0]
         c = self._counts(frame)
-        samples = {o: self.rng.betavariate(max(1e-3, c[o][0]), max(1e-3, c[o][1])) for o in allowed}
-        return max(samples, key=samples.get)
+        order = list(dict.fromkeys(allowed))
+        def rank(o):
+            a, b = max(1e-3, c[o][0]), max(1e-3, c[o][1])
+            new = (a + b) <= sum(_PRIOR[o]) + 1e-9        # 이 말투(비슷한 말투 포함)에서 아직 안 해 봄
+            return (a / (a + b) + (NEW_PULL if new else 0.0), -(a + b), -self.tries.get(o, 0), -order.index(o))
+        return max(order, key=rank)
 
     def experienced(self, frame):
         """이 말투(빈자리에 무엇이 들어가든 같은 말)에 무언가 해 보고(찾기·대답) 사람 반응을 겪은 적이 있나 — 겪어 온
@@ -299,6 +313,7 @@ class FrameLearner:
             return
         v = self.values[frame]
         v.setdefault(option, list(_PRIOR[option]))[0 if success else 1] += 1.0
+        self.tries[option] += 1
         self.last[frame] = [option, bool(success)]
         b = self._backoff(frame)
         if b is not None:
@@ -315,16 +330,20 @@ class FrameLearner:
             self.heard_how[how][0 if success else 1] += 1.0
 
     def pick_heard(self, records):
-        """들은 말 가운데 말할 것: 어떻게 들은 말(대답·알려 줌·그냥 한 말)을 말했을 때 좋아했나를 겪은 대로(해 보며 배움)."""
+        """들은 말 가운데 말할 것: 어떻게 들은 말(대답·알려 줌·그냥 한 말)을 말했을 때 좋아했나를 겪은 대로(맞은 비율이
+        가장 나은 것, 같으면 가장 최근에 들은 것 — 운으로 뽑지 않음, 진행기록 136)."""
         if not records:
             return None
-        best, top = None, -1.0
-        for r in records:
+        def rank(r):
             a, b = self.heard_how[r.get("how") or "들음"]
-            s = self.rng.betavariate(a, b) + 1e-6 * (r.get("tick") or 0)
-            if s > top:
-                best, top = r, s
-        return best
+            return (a / (a + b), r.get("tick") or 0)
+        return max(records, key=rank)
+
+    def hear_units(self, segs):
+        """사람 말 하나를 들음: 그 말에 나온 조각을 한 번씩 센다(위 heard_units)."""
+        for s in set(segs or ()):
+            if isinstance(s, str) and s:
+                self.heard_units[s] += 1
 
     def note_question(self, frame):
         """물음꼴(끝이 올라가는 말)로 들은 틀을 센다(위 asked_heard)."""
@@ -332,26 +351,20 @@ class FrameLearner:
             self.asked_heard[frame] += 1
 
     def question_frames(self):
-        """남이 나에게 묻던 말투(배운 것): 물음꼴로 들은 적 있고(asked_heard), 아는 걸 말해 줬을 때(읽은 것·들은 것) 사람이
-        좋아했던 틀. 물음꼴로 들은 적 없는 틀(이름 붙이기·시키는 말)은 말해 줘서 좋아했어도 물음 틀이 아니다."""
-        out = []
-        for key, v in self.values.items():
-            if not isinstance(key, str) or "_" not in key.split():
-                continue
-            if self.asked_heard.get(key, 0) < 1:
-                continue
-            for o in (SAY_READ, SAY_HEARD):
-                a, b = v.get(o, _PRIOR[o])
-                if a + b - 2 >= 1 and a / (a + b) > 0.5:
-                    out.append(key)
-                    break
-        return out
+        """남이 나에게 물을 때 쓰던 말투(배운 것): 물음꼴로 들은 틀(낱말 하나로 물은 '_'도). 그 틀의 조각을 말할 수 있어야
+        쓸 수 있는 건 아기 쪽에서 봄(baby._usable_question_frames). 예전엔 '아는 걸 말해 줬을 때 사람이 좋아했던 틀'이어야
+        했고, 낱말만 올려 묻기는 처음부터 넣어 뒀다 — 묻기도 들은 말을 따라 하며 생기게 뺌(진행기록 135)."""
+        return [fr for fr, n in self.asked_heard.items() if isinstance(fr, str) and n >= 1 and "_" in fr.split()]
 
-    def choose_question(self):
-        """물을 때 쓸 틀: 남이 묻던 틀과 낱말만 올려 묻기(WORD_Q) 중, 내가 써 봤을 때 대답이 잘 왔던 것(해 보면서 배움)."""
-        cands = self.question_frames() + [WORD_Q]
-        samples = {fr: self.rng.betavariate(*self.ask_values[fr]) for fr in cands}
-        return max(samples, key=samples.get)
+    def choose_question(self, frames):
+        """물을 때 쓸 틀: 쓸 수 있는 물음 틀(frames) 중, 내가 써 봤을 때 대답이 잘 왔던 것(대답 온 비율 — 안 써 본 건 반반,
+        같으면 물음꼴로 더 많이 들은 것 — 운으로 뽑지 않음, 진행기록 136). 없으면 None."""
+        if not frames:
+            return None
+        def rank(fr):
+            a, b = self.ask_values[fr]
+            return (a / (a + b), self.asked_heard.get(fr, 0), fr)
+        return max(sorted(frames), key=rank)
 
     def learn_ask(self, frame, answered):
         if frame:
@@ -468,9 +481,9 @@ class FrameLearner:
         return {"values": {k if isinstance(k, str) else "\x00".join(k): v for k, v in self.values.items()},
                 "heard": dict(self.heard),
                 "tone_words": {k: v for k, v in self.tone_words.items()},
-                "history": self.history,
+                "history": self.history, "tries": dict(self.tries),
                 "ask_values": dict(self.ask_values),
-                "asked_heard": dict(self.asked_heard),
+                "asked_heard": dict(self.asked_heard), "heard_units": dict(self.heard_units),
                 "targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.targets.items()},
                 "forms": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.forms.items()},
                 "not_targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.not_targets.items()},
@@ -490,10 +503,13 @@ class FrameLearner:
         for k, v in d.get("tone_words", {}).items():
             self.tone_words[k] = list(v)
         self.history = [tuple(h) for h in d.get("history", [])]
+        # 반응마다 해 본 횟수(진행기록 136). 그 전 기억엔 없어서 남아 있는 겪은 기록에서 센다.
+        self.tries = Counter(d.get("tries") or Counter(h[2] for h in self.history if len(h) >= 3))
         for k, v in d.get("ask_values", {}).items():
             self.ask_values[k] = list(v)
-        # 물음꼴로 들은 틀(진행기록 130). 그 전 기억엔 없어서, 물음을 다시 들을 때까지는 낱말만 올려 묻는다.
+        # 물음꼴로 들은 틀(진행기록 130). 그 전 기억엔 없어서, 물음을 다시 들을 때까지는 묻지 못한다(진행기록 135).
         self.asked_heard = Counter(d.get("asked_heard", {}))
+        self.heard_units = Counter(d.get("heard_units", {}))
         for k, v in d.get("targets", {}).items():
             key = tuple(k.split("\x00")) if "\x00" in k else k
             self.targets[key] = Counter(v)
