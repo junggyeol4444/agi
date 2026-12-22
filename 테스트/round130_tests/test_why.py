@@ -14,6 +14,7 @@ from collections import Counter
 
 import baby
 import computer_world as cw
+import language_learning as ll
 
 
 def check(name, ok):
@@ -75,7 +76,9 @@ def main():
         b._hear_utterance("곰 왜 그런 거야?", "simulation", env)      # (어린 아기는 아직 '곰은'을 못 나눔)
         pend = b.pending_utterance
         frame = pend.get("frame")
-        b._hear_teaching({"word": "곰", "text": cw.SimPerson(env.source, random.Random(0)).reason_of("곰")}, "simulation")
+        pend["did"][-1][1] = ll.SAY_DUNNO                              # 아기가 '몰라'라고 함
+        # 사람이 곧바로 까닭만 알려 줌 — 그냥 사람 말로 들음(진행기록 142): 모른다고 한 뒤 이어 준 말이라 그 말투의 답 모양을 적음
+        b._hear_utterance(cw.SimPerson(env.source, random.Random(0)).reason_of("곰"), "simulation", env)
         shape = (b.frame_shapes.get(frame) or [None])[-1]
         results.append(check("아기가 말투마다 답의 모양(설명의 얼마만큼)을 적음", frame and shape is not None and shape < 0.6))
         # 사람이 그 말투로 여러 번 물어 왔다(대답하는 게 맞았던 말투) — 묻는 말투로 배운 상태(물음 꼴은 되풀이해 들어야

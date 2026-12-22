@@ -95,24 +95,31 @@ def main():
                              not bb.pending_utterance
                              and ((a3 == b3) if d3[1] == ll.JUST else (a3[1] == b3[1] + 1))))
 
-        # 4. 알려 줌은 셈 안 함, 들은 말은 모두 남음
+        # 4. 늦게 알려 주면 받아 준 게 아님(셈 안 함), 바로 뒤에 알려 주면 받아 줌, 들은 말은 모두 남음. 알려 주는 말도 그냥
+        #    사람 말로 들음(진행기록 142 — 전엔 세상이 붙인 '알려 줌' 표시로 따로 들었다)
         bb._hear_utterance(f"{w4} 뭐야?", "simulation", env)
+        bb.pending_utterance["did"][-1][1] = ll.SAY_DUNNO   # 아기가 '몰라'라고 함 — 가짜 부모는 그 뒤에 알려 줌
         d4 = [list(d) for d in bb.pending_utterance["did"]]
         v4 = {tuple(d): list(fl.values[d[0]].get(d[1], ll._PRIOR[d[1]])) for d in d4}
         bb.lived += bb.UPTAKE_STEPS + 1                     # 늦게 알려 줌: 받아 준 게 아님 → 셈 안 함
-        bb._hear_teaching({"word": w4, "text": f"{w4}는 이런 거야"}, "simulation")
+        bb._hear_utterance(f"{w4}는 이런 거야", "simulation", env)
         same = all(list(fl.values[a].get(o, ll._PRIOR[o])) == v for (a, o), v in v4.items())
-        heard = [r.get("text") for r in bb.heard_answers.get(w4, [])]
+        kept_late = any(r.get("text") == f"{w4}는 이런 거야" for recs in bb.heard_answers.values() for r in recs)
+        bb.pending_utterance = {}                           # 한참 뒤 새로 주고받음
+        bb.lived += bb.UTTERANCE_PATIENCE
         bb._hear_utterance(f"{w4} 뭐야?", "simulation", env)
+        bb.pending_utterance["did"][-1][1] = ll.SAY_DUNNO
         d4b = list(bb.pending_utterance["did"][0])
         v4b = list(fl.values[d4b[0]].get(d4b[1], ll._PRIOR[d4b[1]]))
-        bb._hear_teaching({"word": w4, "text": f"{w4}는 이런 거야"}, "simulation")     # 내 차례 바로 뒤에 알려 줌
+        bb._hear_utterance(f"{w4}는 이런 거야", "simulation", env)     # 내 차례 바로 뒤에 알려 줌
         a4b = list(fl.values[d4b[0]].get(d4b[1], ll._PRIOR[d4b[1]]))
         quick = (a4b == v4b) if d4b[1] == ll.JUST else (a4b[0] == v4b[0] + 1 and a4b[1] == v4b[1])
+        heard = [r.get("text") for r in bb.heard_answers.get(w4, [])]
         results.append(check(f"늦게 알려 줌은 셈 안 함({same}), 바로 뒤에 알려 줌은 받아 줌({d4b[1]} {v4b} → {a4b}), "
-                             f"들은 말 모두 남음 {heard[:3]}, '말:들은 것' 생김",
-                             same and quick and f"{w4} 뭐야?" in heard and f"{w4}는 이런 거야" in heard
+                             f"들은 말 모두 남음({kept_late}) {heard[:3]}, '말:들은 것' 생김",
+                             same and quick and kept_late and f"{w4} 뭐야?" in heard and f"{w4}는 이런 거야" in heard
                              and ll.SAY_HEARD in bb._responses_for(w4, fr)))
+        bb._end_exchange(None, neutral=True)                 # (다음 확인과 섞이지 않게 이 주고받음은 끝냄)
 
         # 5. 할 일 부탁에 '몰라' → 해 보임 → 보고 배움('몰라'는 사람이 하는 걸 되풀이해 들은 뒤에야 말함 — 진행기록 135)
         for _ in range(2):

@@ -211,9 +211,10 @@ with tempfile.TemporaryDirectory() as td:
     b.pending_utterance = {"frame": "_ ~는 뭐야", "word": "사과", "option": "말:몰라", "tick": b.lived, "text": "사과는 뭐야?",
                            "did": [["_ ~는 뭐야", "말:몰라"]], "source": "simulation"}
     n_before = len(b.heard_answers.get("사과", []))
-    b._hear_teaching(ev, "simulation")
-    assert b.heard_answers["사과"][-1]["taught"] and len(b.heard_answers["사과"]) == n_before + 1
-    assert not b.pending_utterance                 # 알려 줌은 좋다·아니다가 아님(셈 안 함) — 주고받음은 끝
+    # 알려 주는 말도 그냥 사람 말로 들음(진행기록 142): '몰라' 바로 뒤에 이어 준 말이라 사과 이야기로 남기고 주고받음은 이어짐
+    b._hear_utterance(ev["text"], "simulation")
+    assert b.heard_answers["사과"][-1]["text"] == ev["text"] and len(b.heard_answers["사과"]) == n_before + 1
+    assert (b.pending_utterance or {}).get("word") == "사과"
     print("taught when it said it did not know ok", flush=True)
 
     # 13) real files: only inside the allowed folder, read only, nothing written

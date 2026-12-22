@@ -193,14 +193,19 @@ def part_baby():
         same = wins(frame, opt)
         out.append(check(f"받아 줌 아님: 늦게 온 말(3걸음) 좋음 {w0}→{late}, 딴 얘기 {w0b}→{other}, 같은 말 되풀이 {w0c}→{same}",
                          late == w0 and other == w0b and same == w0c))
-        # 내 차례 바로 뒤에 알려 줌 → 받아 줌
-        pend, frame, opt = first_turn()
+        # 내가 되물은 바로 뒤에 알려 줌 → 받아 줌. 알려 주는 말도 그냥 사람 말로 들음(진행기록 142): '사과'를 다시 말하지
+        # 않아도 내가 물은 바로 뒤에 이어 준 말이라 사과 이야기
+        pend, frame, _ = first_turn()
+        pend["did"][-1][1] = opt = ll.SAY_ASK              # 아기가 되물음('사과?')
         w0 = wins(frame, opt)
         b.lived += 1
-        b._hear_teaching({"type": "teach", "word": "사과", "text": "사과나무의 열매."}, "simulation")
+        b._hear_utterance("사과나무의 열매.", "simulation", env)
         taught = wins(frame, opt)
-        out.append(check(f"바로 뒤에 알려 줌: 좋음 {w0}→{taught}, 주고받음 끝 {not b.pending_utterance}",
-                         taught == w0 + 1 and not b.pending_utterance))
+        heard_ = [r.get("text") for r in b.heard_answers.get("사과", [])]
+        out.append(check(f"바로 뒤에 알려 줌: 좋음 {w0}→{taught}, 사과에 대해 들은 것으로 남음({'사과나무의 열매.' in heard_}), "
+                         f"주고받음은 사과 이야기로 이어짐({(b.pending_utterance or {}).get('word')})",
+                         taught == w0 + 1 and "사과나무의 열매." in heard_
+                         and (b.pending_utterance or {}).get("word") == "사과"))
     finally:
         f.choose = orig_choose
     return out

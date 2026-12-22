@@ -2376,11 +2376,14 @@ class Baby:
             elif kind == "tone":
                 self._hear_tone(ev.get("text", ""), bool(ev.get("good")))
                 if ev.get("expand"):
-                    self._hear_expansion(ev.get("word"), ev["expand"], getattr(env.person, "kind", None))
+                    # '맞아·아니야'에 이어 한 말도 그냥 사람 말로 듣는다 — 무엇에 대한 말인지는 방금 끝난 이야기로(진행기록 142)
+                    self._hear_utterance(ev["expand"], getattr(env.person, "kind", None), env)
             elif kind == "teach":
                 if ev.get("demo_done"):
                     self._demo_done(env, ev, end=False)       # 같이 찾아서 그 글을 보여 주며 알려 줌
-                self._hear_teaching(ev, getattr(env.person, "kind", None))
+                # 알려 주는 말도 그냥 사람 말로 듣는다. 가짜 부모가 붙이는 '알려 줌' 표시와 그 낱말은 안 쓴다 — 실제 부모 자리
+                # (사용자·올라마)는 말만 보낸다(진행기록 142).
+                self._hear_utterance(ev.get("text", ""), getattr(env.person, "kind", None), env, point=ev.get("point"))
             elif kind in ("thanks", "knew", "away", "back"):
                 self._clog(f"👂 사람: {ev.get('text', '')}")   # 그 말에 무엇을 할지는 정해 두지 않음(들은 것으로만)
         self._run_note(env, action)                   # 연 파일을 실행해 봤으면 됐나
@@ -2831,7 +2834,8 @@ class Baby:
         import language_learning as ll
         m, f = self._language()
         m.observe(text)
-        m.add_names(self._seen_names())             # 겪어서 아는 이름은 통째로 알아듣는다
+        seen_names = self._seen_names()
+        m.add_names(seen_names)                     # 겪어서 아는 이름은 통째로 알아듣는다
         segs = m.segments(text)
         f.observe_utterance(segs)
         f.hear_units(segs)                          # 들은 조각(되풀이해 들으면 말할 수 있게 됨 — 진행기록 135)
@@ -2847,15 +2851,34 @@ class Baby:
         if not [s_ for s_ in cands if not s_.startswith("~")]:
             return {"say": "…", "source": "반응 말만 들음", "mind": "무엇에 대한 말인지 없음"}
         waiting = bool(pend_.get("word") and pend_.get("source") == source and source in self.PERSON_SOURCES)
+        # 하던 이야기의 그것: 주고받는 중이면 그 낱말, 아니면 그 사람이 방금 '맞아·아니야'로 끝낸 이야기(바로 이어 한 말)
+        topic, right_after, invited = None, False, False
+        if waiting:
+            topic = pend_["word"]
+            right_after = self.lived - pend_.get("tick", self.lived) <= self.UPTAKE_STEPS
+            last_did = (pend_.get("did") or [[None, None]])[-1]
+            invited = bool(last_did) and last_did[1] in (ll.SAY_ASK, ll.SAY_DUNNO)   # 내가 묻거나 모른다고 함 — 대답을 기다림
+        elif source in self.PERSON_SOURCES:
+            lt = getattr(self, "_last_topic", None)
+            if lt and lt[1] == source and self.lived - lt[2] <= self.UPTAKE_STEPS:
+                topic, right_after, invited = lt[0], True, True
         word = None
-        if waiting and pend_["word"] in cands:
-            word = pend_["word"]
-        elif waiting:
+        if topic and topic in cands:
+            word = topic
+        elif topic:
             view = self._in_view(env_)
             stems = view | {n.rsplit(".", 1)[0] for n in view if n and "." in n}
             shown = [s_ for s_ in cands if not s_.startswith("~") and s_ in stems]
             if shown:
                 word = f.content_word(shown, self._known_words(), things)
+            elif (right_after and invited and not str(text).rstrip().endswith(("?", "？"))
+                  and not any(s_ in seen_names for s_ in cands)):
+                # 내가 묻거나 모른다고 한 바로 뒤에 그 사람이 이어 한 말은, 그것을 다시 말하지 않아도 하던 이야기의 그것이다 —
+                # 물은 것에 대한 대답·설명('사과가 뭐야?' → '몰라' → '사과나무의 열매.'). '맞아·아니야'에 바로 이어 한 말도.
+                # 아이도 주고받는 흐름에 비춰 무엇에 대한 말인지 가린다(Tomasello & Akhtar 1995). 묻는 말(끝이 올라감)이나
+                # 컴퓨터에서 본 다른 이름을 부르는 말은 새 이야기로 본다. 전엔 세상이 '알려 줌' 표시와 그 낱말을 붙여 줬다
+                # (진행기록 142).
+                word = topic
         if point:
             # 가리키며 말했다: 그 말 속 낱말보다 가리킨 것으로 눈길이 간다('이거 열어 봐' + 손짓). 이름은 화면에 보이는 대로
             # 끝(확장자)을 뗀 것으로 마음에 둔다(다른 부탁에서 그것을 부르던 대로).
@@ -2864,6 +2887,10 @@ class Baby:
             word = f.content_word(cands, self._known_words(), things)
         if word is None:
             return {"say": "…", "source": "못 알아들음", "mind": "말 조각이 없음"}
+        if waiting and right_after and invited and word == topic:
+            # 내가 모른다고 하거나 물었더니 그 사람이 곧바로 이어 준 말: 그 사람이 물어 온 말투에 오가는 답의 모양(설명의
+            # 얼마만큼)을 적는다 — 전엔 세상이 붙인 '알려 줌' 표시로 했다(진행기록 142)
+            self._note_answer_shape(pend_.get("frame"), word, text)
         carried = f.carried
         frame = f.frame_of(segs, word)
         if str(text).rstrip().endswith(("?", "？")):
@@ -3253,7 +3280,7 @@ class Baby:
 
     def _end_exchange(self, good, neutral=False):
         """주고받음이 끝났다: 그 사이 들은 말투마다 한 반응에 결과를 나눠 준다. good: 좋다(True)·아니다(False)·반응 없음(None).
-        neutral: 알려 줌처럼 좋다·아니다가 아닌 반응 — 셈하지 않음. 곧바로 받아 준 차례(③ _credit_uptake)는 이미 셈해서
+        neutral: 해 보임이 끝난 것처럼 좋다·아니다가 아닌 끝 — 셈하지 않음. 곧바로 받아 준 차례(③ _credit_uptake)는 이미 셈해서
         다시 안 셈한다."""
         import language_learning as ll
         pend = getattr(self, "pending_utterance", None) or {}
@@ -3405,21 +3432,6 @@ class Baby:
 
     # ───────────── 말하기가 자라기(써 보며 늘기) ─────────────
 
-
-    def _hear_expansion(self, word, text, who=None):
-        """짧게 한 말을 사람이 길게 늘려 다시 말해 줌('맞아, 고래는 …'): 그 말을 듣고 배운다 — 어른이 아이의 짧은 말을
-        늘려 다시 말해 주면 아이 말이 빨리 자란다(Brown & Bellugi 1964, Nelson 외 1973). 들은 뜻으로도 기억한다."""
-        if not word or not text:
-            return
-        m, f = self._language()
-        m.observe(text)
-        for sent in re.split(r"[.!?]\s*", text):
-            if sent.strip():
-                self._speech.observe(m.segments(sent))
-        self.heard_answers.setdefault(word, []).append({"text": text, "tick": self.lived, "from": who,
-                                                         "expanded": True})
-        self.heard_answers[word][-1]["how"] = "늘려 줌"
-        self._clog(f"👂 '{word}' — 짧게 한 말을 사람이 늘려 말해 줌: {text[:40]}")
 
     # ───────────── 아는 느낌(내가 아는지 모르는지 알기) ─────────────
                                         # 모르면 처음부터 '몰라'라서 대답에선 안 생김. 옛 기억에 남은 셈 때문에 둠
@@ -3903,33 +3915,6 @@ class Baby:
             f.values[f.frame_of(segs, word)]          # 이런 틀도 있다는 걸 안다(같은 자리 끝부분 후보)
         self._clog(f"🔤 고쳐 준 말: '{text}'")
 
-    def _hear_teaching(self, ev, who):
-        """사람이 알려 줬다(모른다고 한 뒤 등): 들은 설명으로 기억한다(확인은 읽어서)."""
-        word, text = ev.get("word"), ev.get("text") or ""
-        if not word:
-            return
-        self._person_here(self.lived, [word])
-        m, f = self._language()
-        m.observe(text)
-        f.hear_units(m.segments(text))              # 알려 준 말도 사람 말(진행기록 135)
-        for sent in re.split(r"[.!?]\s*", text):
-            if sent.strip():
-                self._speech.observe(m.segments(sent))
-        rec = {"text": text, "tick": self.lived, "from": who, "taught": True}
-        page = self.read_pages.get(word)
-        if page:
-            rec["matches_reading"] = (text == page.get("text"))
-        self.heard_answers.setdefault(word, []).append(rec)
-        self._wonder(word)
-        rec["how"] = "알려 줌"
-        pend = getattr(self, "pending_utterance", None) or {}
-        if pend and pend.get("word") == word:
-            if pend.get("source") == who and self.lived - pend.get("tick", self.lived) <= self.UPTAKE_STEPS:
-                self._credit_uptake(pend)                   # 내 차례 바로 뒤에 그것을 알려 줬다: 받아 줌(③)
-            self._note_answer_shape(pend["frame"], word, text)
-            self._end_exchange(None, neutral=True)          # 알려 줌은 좋다·아니다가 아님 — 남은 건 셈하지 않고 끝
-        self._clog(f"📚 '{word}' — 사람이 알려 줌: {text[:40]}")
-
     def screen_status(self):
         """화면용: 진짜 화면 쓰기 상태(허락·멈춤·최근 조작). 화면 세상이 아니면 꺼짐."""
         env = getattr(self, "_env", None)
@@ -4003,6 +3988,9 @@ class Baby:
         did = ", ".join(o for _f, o in pend.get("did") or [])
         self._clog(("😊 " if good else "😕 ") + f"'{text}' — '{pend.get('text')}'에 {did} 한 게 "
                    + ("맞았다" if good else "아니었다"))
+        if pend.get("word") and pend.get("source"):
+            # '맞아·아니야'에 바로 이어 하는 말은 같은 이야기(_hear_utterance의 눈길 — 진행기록 142)
+            self._last_topic = [pend["word"], pend["source"], self.lived]
         self._end_exchange(good)
 
 

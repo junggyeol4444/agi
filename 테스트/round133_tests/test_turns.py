@@ -100,14 +100,17 @@ def main():
         bb.lived += 1
         ev3 = person.maybe_talk(env.screen) or {}
         if ev3.get("type") == "teach":
-            bb._hear_teaching(ev3, "simulation")
+            # 알려 주는 말도 그냥 사람 말로 들음(진행기록 142): 바로 뒤에 이어 준 말이라 하던 이야기(w2)의 그것
+            bb._hear_utterance(ev3.get("text", ""), "simulation", env)
         ask1 = list(fl.values[fr_2].get(ll.SAY_ASK, ll._PRIOR[ll.SAY_ASK]))
         text2 = env.source.page(w2)["text"]
         heard2 = [r.get("text") for r in bb.heard_answers.get(w2, [])]
-        results.append(check(f"되물음 '{asked}' → 사람 {ev3.get('type')}(채점 안 함) → 되물은 차례 {ask0}→{ask1}, 알려 준 말 남음",
+        results.append(check(f"되물음 '{asked}' → 사람 {ev3.get('type')}(채점 안 함) → 되물은 차례 {ask0}→{ask1}, 알려 준 말을 "
+                             f"'{w2}'에 대해 들은 것으로 남김, 주고받음은 이어짐",
                              asked and w2 in asked and ev3.get("type") == "teach" and ev3.get("text") == text2
                              and ask1[0] == ask0[0] + 1 and ask1[1] == ask0[1] and text2 in heard2
-                             and not bb.pending_utterance))
+                             and (bb.pending_utterance or {}).get("word") == w2))
+        bb._end_exchange(None, neutral=True)                 # (다음 확인과 섞이지 않게 이 주고받음은 끝냄)
         person.pending = None
 
         # 3. 사람이 말하지 않으면 혼자 또 말할 차례는 없음(찾아 읽어도) — 주고받는 중으로 남아 기다림
