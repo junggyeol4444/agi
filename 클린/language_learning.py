@@ -276,8 +276,8 @@ class FrameLearner:
         이 짧은 말투에도 쌓는다(update). 무엇에 눈길이 가는지(acted_on)는 바꾸지 않는다 — 넣어 보니 긴 설명 속 흔한 조각까지
         '익은 부탁 말투'로 보여 '몰라' 뒤에 이어 준 설명을 새 이야기로 들었다(시험 round119). 사람 말에는 짧은 틀이 되풀이되고(엄마 말의 51%가 52개 짧은 틀로 시작, 아이도 같은
         틀을 씀 — Cameron-Faulkner·Lieven·Tomasello 2003), 익은 틀은 그 자리 낱말을 더 빨리 알아듣게 하며(Fernald·Hurtado
-        2006, 18개월), 낱말 바로 앞·바로 뒤 말은 따로 보아도 그 낱말이 무엇인지 알려 준다(Mintz 2003, St. Clair·Monaghan·
-        Christiansen 2010). 바로 앞뒤가 없으면(말이 빈자리 하나뿐) 없음."""
+        2006, 18개월), 낱말 바로 앞·뒤 말로 그 낱말이 어떤 종류의 말인지 가릴 수 있다 — 앞뒤를 함께(Mintz 2003), 앞과 뒤를
+        따로도(St. Clair·Monaghan·Christiansen 2010). 바로 앞뒤가 없으면(말이 빈자리 하나뿐) 없음."""
         parts = frame.split() if isinstance(frame, str) else []
         if "_" not in parts:
             return []
@@ -374,8 +374,8 @@ class FrameLearner:
 
     def update(self, frame, option, success, tick=None, count_try=True):
         """그 말투에 그 반응을 해 보고 사람 반응이 좋았나/아니었나.
-        count_try: '모든 말투에서 덜 해 본 반응'(choose의 같을 때 가르기)에 셀까 — 들은 말에 한 대답만 센다. 스스로 물음칸에
-        친 것·혼잣말은 따로(진행기록 145 — 스스로 친 물음 103번이 '말:따라'로 세어져 들은 말엔 늘 몸 동작이 먼저였다)."""
+        count_try: '모든 말투에서 덜 해 본 반응'(choose의 같을 때 가르기)에 셀까 — 들은 말에 아기가 한 대답만 센다. 스스로
+        물음칸에 친 것·혼잣말·보고 배운 것·알아챔은 안 센다(진행기록 145)."""
         frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         if option not in OPTIONS:
             return
