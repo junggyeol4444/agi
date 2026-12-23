@@ -139,7 +139,7 @@ class FrameLearner:
         self.heard = Counter()            # 말 조각이 사람 말에 나온 횟수(내용어/기능어 구분용)
         self.tone_words = defaultdict(lambda: [0, 0])   # 단어 -> [좋음과 같이, 아님과 같이]
         self.history = []                 # (tick, 틀, 선택, 성공) — 얼마나 늘었는지 보기용
-        self.tries = Counter()            # 반응 -> 해 보고 결과를 겪은 횟수(모든 말투 합) — 같으면 덜 해 본 반응부터
+        self.tries = Counter()            # 반응 -> 들은 말에 해 보고 결과를 겪은 횟수(모든 말투 합) — 같으면 덜 해 본 반응부터
         self.targets = defaultdict(Counter)   # 틀 -> 좋은 반응을 받았을 때 보고 있던 화면 종류
         self.ask_values = defaultdict(lambda: [1.0, 1.0])   # 내가 물을 때 쓴 틀 -> [대답 옴+1, 못 알아들음+1]
         # 틀 -> 물음꼴(끝이 올라가는 말, 글로는 '?')로 들은 횟수. 물음 틀은 들은 물음에서만 — 아이의 첫 물음은 들은 물음의
@@ -210,6 +210,7 @@ class FrameLearner:
         if ov is not None:
             nv = self.values[new]
             b_old, b_new = self._backoff(old), self._backoff(new)
+            n_old, n_new = self._near(old), self._near(new)
             for o in OPTIONS:
                 for i in (0, 1):
                     net = ov.get(o, _PRIOR[o])[i] - _PRIOR[o][i]
@@ -223,6 +224,15 @@ class FrameLearner:
                         if b_old is not None and b_old in self.values:
                             row = self.values[b_old].setdefault(o, list(_PRIOR[o]))
                             row[i] = max(_PRIOR[o][i], row[i] - net)
+                    if o != JUST:
+                        # 바로 앞뒤 짧은 말투에 쌓였던 몫도 새로 나눈 말투의 앞뒤로 옮김(진행기록 145)
+                        for k in n_new:
+                            if k not in n_old:
+                                self.values[k].setdefault(o, list(_PRIOR[o]))[i] += net
+                        for k in n_old:
+                            if k not in n_new and k in self.values:
+                                row = self.values[k].setdefault(o, list(_PRIOR[o]))
+                                row[i] = max(_PRIOR[o][i], row[i] - net)
         k_old, k_new = self._kind_key(old), self._kind_key(new)
         for table in (self.targets, self.forms, self.not_targets):
             moved = table.pop(old, None)
@@ -260,6 +270,28 @@ class FrameLearner:
         tail = [p for p in parts[parts.index("_") + 1:] if not p.startswith("~")]
         return ("tail", tail[-1]) if tail else None
 
+    def _near(self, frame):
+        """눈길 간 낱말 바로 앞뒤의 짧은 말투(진행기록 145): 빈자리(뒤에 붙은 끝부분까지)와 바로 앞 조각, 빈자리와 바로 뒤
+        조각. 긴 말 속에서도 이 짧은 말투가 익었으면 알아듣고 거기서 겪은 것으로 대답을 고르고(_counts), 대답해 겪은 것은
+        이 짧은 말투에도 쌓는다(update). 무엇에 눈길이 가는지(acted_on)는 바꾸지 않는다 — 넣어 보니 긴 설명 속 흔한 조각까지
+        '익은 부탁 말투'로 보여 '몰라' 뒤에 이어 준 설명을 새 이야기로 들었다(시험 round119). 사람 말에는 짧은 틀이 되풀이되고(엄마 말의 51%가 52개 짧은 틀로 시작, 아이도 같은
+        틀을 씀 — Cameron-Faulkner·Lieven·Tomasello 2003), 익은 틀은 그 자리 낱말을 더 빨리 알아듣게 하며(Fernald·Hurtado
+        2006, 18개월), 낱말 바로 앞·바로 뒤 말은 따로 보아도 그 낱말이 무엇인지 알려 준다(Mintz 2003, St. Clair·Monaghan·
+        Christiansen 2010). 바로 앞뒤가 없으면(말이 빈자리 하나뿐) 없음."""
+        parts = frame.split() if isinstance(frame, str) else []
+        if "_" not in parts:
+            return []
+        i = parts.index("_")
+        j = i + 1
+        while j < len(parts) and parts[j].startswith("~"):
+            j += 1
+        out = []
+        if i > 0:
+            out.append(("near", " ".join(parts[i - 1:j])))
+        if j < len(parts):
+            out.append(("near", " ".join(parts[i:j + 1])))
+        return out
+
     def observe_utterance(self, segs):
         for s in set(segs):
             self.heard[s] += 1
@@ -268,12 +300,22 @@ class FrameLearner:
         frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         own = self.values[frame]
         b = self._backoff(frame)
-        if b is None:
-            return {o: list(own.get(o, _PRIOR[o])) for o in OPTIONS}
-        other = self.values[b]
         g = lambda d, o: d.get(o, _PRIOR[o])
-        return {o: [g(own, o)[0] + 0.5 * (g(other, o)[0] - 1.0), g(own, o)[1] + 0.5 * (g(other, o)[1] - 1.0)]
-                for o in OPTIONS}
+        if b is None:
+            out = {o: list(own.get(o, _PRIOR[o])) for o in OPTIONS}
+        else:
+            other = self.values[b]
+            out = {o: [g(own, o)[0] + 0.5 * (g(other, o)[0] - 1.0), g(own, o)[1] + 0.5 * (g(other, o)[1] - 1.0)]
+                   for o in OPTIONS}
+        # 바로 앞뒤 짧은 말투(진행기록 145): 거기서 겪은 만큼만 빌림(겪은 게 없으면 보태는 것 없음)
+        for k in self._near(frame):
+            d = self.values.get(k)
+            if not d:
+                continue
+            for o in OPTIONS:
+                out[o][0] += 0.5 * (g(d, o)[0] - _PRIOR[o][0])
+                out[o][1] += 0.5 * (g(d, o)[1] - _PRIOR[o][1])
+        return out
 
     def choose(self, frame, allowed=OPTIONS):
         """그 말투에서 마지막으로 한 게 맞았으면 또 그걸 하고(이긴 건 또 함), 틀렸거나 처음 듣는 말투면 겪은 결과가 가장
@@ -330,19 +372,24 @@ class FrameLearner:
         c = self._counts(frame)[option]
         return max(0.0, c[0] - 1.0), max(0.0, c[1] - 1.0)
 
-    def update(self, frame, option, success, tick=None):
-        """그 말투에 그 반응을 해 보고 사람 반응이 좋았나/아니었나."""
+    def update(self, frame, option, success, tick=None, count_try=True):
+        """그 말투에 그 반응을 해 보고 사람 반응이 좋았나/아니었나.
+        count_try: '모든 말투에서 덜 해 본 반응'(choose의 같을 때 가르기)에 셀까 — 들은 말에 한 대답만 센다. 스스로 물음칸에
+        친 것·혼잣말은 따로(진행기록 145 — 스스로 친 물음 103번이 '말:따라'로 세어져 들은 말엔 늘 몸 동작이 먼저였다)."""
         frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         if option not in OPTIONS:
             return
         v = self.values[frame]
         v.setdefault(option, list(_PRIOR[option]))[0 if success else 1] += 1.0
-        self.tries[option] += 1
+        if count_try:
+            self.tries[option] += 1
         self.last[frame] = [option, bool(success)]
         b = self._backoff(frame)
         if b is not None:
             self.values[b].setdefault(option, list(_PRIOR[option]))[0 if success else 1] += 1.0
-        self.history.append((tick, frame, option, bool(success)))
+        for k in self._near(frame):          # 바로 앞뒤 짧은 말투에도 겪은 것을 쌓음(진행기록 145)
+            self.values[k].setdefault(option, list(_PRIOR[option]))[0 if success else 1] += 1.0
+        self.history.append((tick, frame, option, bool(success), bool(count_try)))
         del self.history[:-2000]
 
     def tried(self, frame_values):
@@ -505,7 +552,7 @@ class FrameLearner:
         return {"values": {k if isinstance(k, str) else "\x00".join(k): v for k, v in self.values.items()},
                 "heard": dict(self.heard),
                 "tone_words": {k: v for k, v in self.tone_words.items()},
-                "history": self.history, "tries": dict(self.tries),
+                "history": self.history, "tries_heard": dict(self.tries),
                 "ask_values": dict(self.ask_values),
                 "asked_heard": dict(self.asked_heard), "heard_units": dict(self.heard_units),
                 "targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.targets.items()},
@@ -527,8 +574,14 @@ class FrameLearner:
         for k, v in d.get("tone_words", {}).items():
             self.tone_words[k] = list(v)
         self.history = [tuple(h) for h in d.get("history", [])]
-        # 반응마다 해 본 횟수(진행기록 136). 그 전 기억엔 없어서 남아 있는 겪은 기록에서 센다.
-        self.tries = Counter(d.get("tries") or Counter(h[2] for h in self.history if len(h) >= 3))
+        # 반응마다 들은 말에 해 본 횟수(진행기록 136·145). 145 전 기억('tries')엔 스스로 물음칸에 친 것·혼잣말까지 세어져
+        # 있어서, 남아 있는 겪은 기록에서 다시 센다: 145부터 적은 기록은 들은 말에 한 대답이었나를 같이 적고, 그 전 기록은
+        # 스스로 말 건 자리('(스스로 말함)' — 들은 말의 조각엔 괄호가 없다)만 뺀다(그 전 혼잣말·해 보임은 가릴 수 없음).
+        if "tries_heard" in d:
+            self.tries = Counter(d.get("tries_heard") or {})
+        else:
+            self.tries = Counter(h[2] for h in self.history if len(h) >= 3 and (
+                h[4] if len(h) >= 5 else not (isinstance(h[1], str) and h[1].startswith("("))))
         for k, v in d.get("ask_values", {}).items():
             self.ask_values[k] = list(v)
         # 물음꼴로 들은 틀(진행기록 130). 그 전 기억엔 없어서, 물음을 다시 들을 때까지는 묻지 못한다(진행기록 135).

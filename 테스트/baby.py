@@ -2345,7 +2345,8 @@ class Baby:
             answered = bool(ans.get("understood"))
             self._language()[1].learn_ask(getattr(self, "_asked_frame", None), answered)
             if getattr(self, "_said_self", None):
-                self._language()[1].update(self.SELF_TALK, self._said_self, answered, tick)   # 스스로 한 말이 통했나
+                self._language()[1].update(self.SELF_TALK, self._said_self, answered, tick,
+                                           count_try=False)   # 스스로 한 말이 통했나(들은 말에 한 대답으로는 안 셈 — 진행기록 145)
                 self._said_self = None
             rec["asked"] = ans.get("asked")
             rec["understood"] = answered
@@ -3254,7 +3255,7 @@ class Baby:
             return
         f = self._language()[1]
         for frame, opt in used:
-            f.update(frame, opt, bool(found), self.lived)
+            f.update(frame, opt, bool(found), self.lived, count_try=False)   # 혼잣말(들은 말에 한 대답으로는 안 셈)
         if found:
             st = self._private_state()
             for frame in g.get("private_frames") or []:
@@ -3283,7 +3284,8 @@ class Baby:
         pend = getattr(self, "pending_utterance", None) or {}
         resp = {v: k for k, v in self.BODY_ACTIONS.items()}.get(demo.get("as"))
         if pend.get("did") and resp:
-            self._language()[1].update(pend["did"][0][0], resp, True, self.lived)
+            # 보고 배움 — 내가 해 본 대답이 아니라 '덜 해 본 것'으로는 안 셈(진행기록 145)
+            self._language()[1].update(pend["did"][0][0], resp, True, self.lived, count_try=False)
         self._clog(f"👀 사람이 해 보임: {demo.get('as')} '{demo.get('word')}'")
 
     def _demo_done(self, env, ev, end=True):
@@ -3294,7 +3296,7 @@ class Baby:
         m.observe(ev.get("text") or "")
         if pend.get("did"):
             first = pend["did"][0][0]
-            f.update(first, ll.SEEK, True, self.lived)
+            f.update(first, ll.SEEK, True, self.lived, count_try=False)   # 보고 배움(내가 해 본 것 아님 — 진행기록 145)
             if self._shows_word(env, pend.get("word")):
                 f.learn_target(first, env.screen.kind)
                 src = env.screen.source or ""
@@ -3374,7 +3376,7 @@ class Baby:
                 first = did[0][0]
                 # 좋다·아니다 할 때 그 낱말이 화면에 떠 있었다: 그 말투에 화면을 띄운 것이 통했나/아니었나도 겪음(알아챔)
                 if all(o != ll.SEEK for _f, o in did):
-                    f.update(first, ll.SEEK, bool(good), self.lived)
+                    f.update(first, ll.SEEK, bool(good), self.lived, count_try=False)   # 알아챔(해 본 것 아님 — 145)
                 if good:
                     f.learn_target(first, env.screen.kind)
                     src = env.screen.source or ""
