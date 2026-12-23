@@ -97,15 +97,17 @@ def main():
                              not bb.pending_utterance
                              and ((a3 == b3) if d3[1] == ll.JUST else (a3[1] == b3[1] + 1))))
 
-        # 4. 늦게 알려 주면 받아 준 게 아님(셈 안 함), 바로 뒤에 알려 주면 받아 줌, 들은 말은 모두 남음. 알려 주는 말도 그냥
+        # 4. 늦게 알려 주면 받아 준 게 아님(그 자리에서 안 통한 것으로 셈 — 진행기록 146, 전엔 주고받음이 끝날 때까지 셈 안 함),
+        #    바로 뒤에 알려 주면 받아 줌, 들은 말은 모두 남음. 알려 주는 말도 그냥
         #    사람 말로 들음(진행기록 142 — 전엔 세상이 붙인 '알려 줌' 표시로 따로 들었다)
         bb._hear_utterance(f"{w4} 뭐야?", "simulation", env)
         bb.pending_utterance["did"][-1][1] = ll.SAY_DUNNO   # 아기가 '몰라'라고 함 — 가짜 부모는 그 뒤에 알려 줌
         d4 = [list(d) for d in bb.pending_utterance["did"]]
         v4 = {tuple(d): list(fl.values[d[0]].get(d[1], ll._PRIOR[d[1]])) for d in d4}
-        bb.lived += bb.UPTAKE_STEPS + 1                     # 늦게 알려 줌: 받아 준 게 아님 → 셈 안 함
+        bb.lived += bb.UPTAKE_STEPS + 1                     # 늦게 알려 줌: 받아 준 게 아님 → 그 자리에서 아님 하나
         bb._hear_utterance(f"{w4}는 이런 거야", "simulation", env)
-        same = all(list(fl.values[a].get(o, ll._PRIOR[o])) == v for (a, o), v in v4.items())
+        same = all((list(fl.values[a].get(o, ll._PRIOR[o])) == v) if o == ll.JUST
+                   else list(fl.values[a].get(o, ll._PRIOR[o])) == [v[0], v[1] + 1] for (a, o), v in v4.items())
         kept_late = any(r.get("text") == f"{w4}는 이런 거야" for recs in bb.heard_answers.values() for r in recs)
         bb.pending_utterance = {}                           # 한참 뒤 새로 주고받음
         bb.lived += bb.UTTERANCE_PATIENCE
@@ -117,7 +119,7 @@ def main():
         a4b = list(fl.values[d4b[0]].get(d4b[1], ll._PRIOR[d4b[1]]))
         quick = (a4b == v4b) if d4b[1] == ll.JUST else (a4b[0] == v4b[0] + 1 and a4b[1] == v4b[1])
         heard = [r.get("text") for r in bb.heard_answers.get(w4, [])]
-        results.append(check(f"늦게 알려 줌은 셈 안 함({same}), 바로 뒤에 알려 줌은 받아 줌({d4b[1]} {v4b} → {a4b}), "
+        results.append(check(f"늦게 알려 줌은 받아 준 게 아님 — 그 자리에서 아님 하나({same}), 바로 뒤에 알려 줌은 받아 줌({d4b[1]} {v4b} → {a4b}), "
                              f"들은 말 모두 남음({kept_late}) {heard[:3]}, '말:들은 것' 생김",
                              same and quick and kept_late and f"{w4} 뭐야?" in heard and f"{w4}는 이런 거야" in heard
                              and ll.SAY_HEARD in bb._responses_for(w4, fr)))
@@ -174,6 +176,24 @@ def main():
         rec_after = list(fl.values[bb.SELF_TALK].get(opt, ll._PRIOR[opt]))
         results.append(check(f"스스로 말함 '{text}'({opt}) → 대답 옴 → 그 말하기가 통한 것으로 {rec_before} → {rec_after}",
                              opt in ll.SAYS and rec_after[0] == rec_before[0] + 1))
+
+        # 8. 부모 자리(사용자·올라마)에 스스로 쳐서 물으면 대답이 나중에 따로 온다: 그때 그 말하기가 통했나 배움(진행기록 146 —
+        #    전엔 대답 화면에 바로 대답하는 세상에서만 배웠다). '(스스로 말함)'은 '덜 해 본 것'엔 안 셈(진행기록 145).
+        text8, opt8 = bb._speak_self(w2)
+        bb._said_self = opt8
+        rec8_before = list(fl.values[bb.SELF_TALK].get(opt8, ll._PRIOR[opt8]))
+        tries8 = fl.tries.get(opt8, 0)
+        env.last_answer = {"word": w2, "asked": text8, "waiting": True}
+        env.last_read = {"kind": "answer", "title": w2, "first_chunk": True}
+        bb._after_computer_step(env, "ask")
+        waited = w2 in (getattr(bb, "open_questions", None) or {})
+        mid = list(fl.values[bb.SELF_TALK].get(opt8, ll._PRIOR[opt8]))
+        got = bb.answer_question(w2, "그건 이런 거야", understood=True, who="ollama", save=False)
+        rec8_after = list(fl.values[bb.SELF_TALK].get(opt8, ll._PRIOR[opt8]))
+        results.append(check(f"부모 자리에 스스로 물음 '{text8}'({opt8}) → 기다림({waited}, 그동안 {mid}) → 대답 옴({got.get('applied')}) "
+                             f"→ 그 말하기가 통한 것으로 {rec8_before} → {rec8_after}, 덜 해 본 것 {tries8} → {fl.tries.get(opt8, 0)}",
+                             opt8 in ll.SAYS and waited and mid == rec8_before and got.get("applied")
+                             and rec8_after[0] == rec8_before[0] + 1 and fl.tries.get(opt8, 0) == tries8))
 
     print(f"{sum(results)}/{len(results)} 통과")
     return 0 if all(results) else 1

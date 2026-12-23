@@ -2321,7 +2321,9 @@ class Baby:
             if not isinstance(getattr(self, "open_questions", None), dict):
                 self.open_questions = {}
             self.open_questions[ans.get("word") or read["title"]] = {
-                "asked": ans.get("asked"), "frame": getattr(self, "_asked_frame", None), "tick": tick}
+                "asked": ans.get("asked"), "frame": getattr(self, "_asked_frame", None), "tick": tick,
+                "said_self": getattr(self, "_said_self", None)}   # 스스로 쳐서 물은 말이면 대답이 올 때 통했나 배움(146)
+            self._said_self = None
             self._clog(f"❓ '{ans.get('asked')}' 물어봄 — 사람 대답 기다림")
         elif (read and read["kind"] == "answer" and read.get("first_chunk") and getattr(env, "last_answer", None)
               and env.last_answer.get("nobody")):
@@ -2880,6 +2882,7 @@ class Baby:
         if not content:
             return {"say": "…", "source": "반응 말만 들음", "mind": "무엇에 대한 말인지 없음"}
         waiting = bool(pend_.get("word") and pend_.get("source") == source and source in self.PERSON_SOURCES)
+        same_exchange = waiting and self.lived - pend_.get("tick", self.lived) < self.UTTERANCE_PATIENCE
         # 하던 이야기의 그것: 주고받는 중이면 그 낱말, 아니면 그 사람이 방금 '맞아·아니야'로 끝낸 이야기(바로 이어 한 말)
         topic, right_after, invited, my_turn = None, False, False, False
         if waiting:
@@ -2951,6 +2954,8 @@ class Baby:
                 self._note_heard(heard_w, text, source, frame_h)
             # 사람이 곁에서 말했다(무엇에 대한 말인지 몰라도 사람이 있음 — 들은 낱말은 그 사람이 꺼낸 것)
             self._person_here(self.lived, [heard_w] if heard_w else [])
+            if same_exchange:
+                self._miss_uptake(pend_)          # 그 사람이 다시 말했는데 내 차례를 받아 준 게 아님(진행기록 146)
             return {"say": "…", "source": "무엇에 대한 말인지 모름",
                     "mind": "가리킨 것·같이 보는 것·아는 것이 없음 — 그때 같이 있던 것을 모아 둠"}
         if waiting and right_after and invited and word == topic:
@@ -2971,6 +2976,18 @@ class Baby:
             self._clog(f"🔤 같은 말을 새로 나눠 들음: '{f.carries[-1][0]}' → '{frame}' (전에 겪은 것 이어받음)")
         self._person_here(self.lived, [word])
         heard_name = next((s_ for s_ in segs if s_ == word or (isinstance(s_, str) and s_.split(".")[0] == word)), word)
+        # 앞 차례의 결과를 먼저 배우고 나서 고른다(진행기록 146 — 전엔 고른 뒤에 배워서 한 차례씩 늦었다).
+        if same_exchange:
+            if (word == pend_.get("word") and not self._says_again(segs, text, pend_.get("text"))
+                    and self.lived - pend_.get("tick", self.lived) <= self.UPTAKE_STEPS):
+                # 내 차례 바로 뒤에 하던 이야기를 새 말로 이어 갔다: 받아 줌(③). 같은 말을 되풀이한 건 내가 한 걸 받은 게
+                # 아니다(귀띔을 안 따르면 사람은 같은 귀띔을 되풀이함) — 앞에 말을 붙여 되풀이한 것도('바탕화면으로 가 봐' →
+                # '응, 바탕화면으로 가 봐', 진행기록 139).
+                self._credit_uptake(pend_)
+            else:
+                self._miss_uptake(pend_)          # 그 사람이 다시 말했는데 내 차례를 받아 준 게 아님
+        elif pend_:
+            self._end_exchange(None)              # 다른 사람이 말하거나 오래 지남: 앞의 주고받음은 반응 없이 끝
         # 반응 고르기(그 말투에서 겪은 결과로) — 지금 들은 말은 아직 '들은 것'에 넣기 전
         allowed = self._responses_for(word, frame, text)
         if about_mine and pend_.get("said") and ll.SAY_AGAIN not in allowed:
@@ -2978,17 +2995,9 @@ class Baby:
         option = f.choose(frame, allowed=allowed)
         if source in self.PERSON_SOURCES and option in self.BODY_ACTIONS:
             self._note_guidance(env_, frame, word, text)    # 하던 일 중에 들은 말을 몸으로 따라 함: 들은 자리와 같이(⑥)
-        if waiting and self.lived - pend_.get("tick", self.lived) < self.UTTERANCE_PATIENCE:
+        if same_exchange:
             pend = pend_                                 # 같은 사람과 주고받는 중(그 사람이 또 말함)
-            if (word == pend_.get("word") and not self._says_again(segs, text, pend_.get("text"))
-                    and self.lived - pend_.get("tick", self.lived) <= self.UPTAKE_STEPS):
-                # 내 차례 바로 뒤에 하던 이야기를 새 말로 이어 갔다: 받아 줌(③). 같은 말을 되풀이한 건 내가 한 걸 받은 게
-                # 아니다(귀띔을 안 따르면 사람은 같은 귀띔을 되풀이함) — 앞에 말을 붙여 되풀이한 것도('바탕화면으로 가 봐' →
-                # '응, 바탕화면으로 가 봐', 진행기록 139).
-                self._credit_uptake(pend)
         else:
-            if pend_:
-                self._end_exchange(None)                 # 다른 사람이 말하거나 오래 지남: 앞의 주고받음은 반응 없이 끝
             pend = {"did": [], "source": source, "since": self.lived}
         pend.update({"frame": frame, "word": word, "option": option, "tick": self.lived, "text": text,
                      "source": source})
@@ -3351,6 +3360,22 @@ class Baby:
         pend["uptakes"] = int(pend.get("uptakes", 0) or 0) + 1
         c = self._growth()["counts"]
         c["taken_up"] = c.get("taken_up", 0) + 1     # 받아 준 차례 수(재는 데 씀 — ⑧ 차례 수)
+
+    def _miss_uptake(self, pend):
+        """그 사람이 다시 말했는데 내 차례를 받아 준 게 아니다(하던 이야기를 바로 이어 가지 않음·같은 말을 되풀이함·다른
+        이야기): 아직 결과를 못 받은 내 차례는 그 자리에서 안 통한 것으로 배운다. 아기는 제 소리 바로 뒤에 엄마가
+        반응했는지를 보고 그 자리에서 소리를 바꿨다 — 바로 뒤가 아닌 반응은 그러지 못했다(Goldstein·King·West 2003, 8개월;
+        Goldstein·Schwade 2008, 9.5개월). 전엔 주고받음이 끝나야 한꺼번에 배워서, 40걸음 안에 또 말을 거는 LLM 부모와는
+        주고받음 하나가 400걸음 이어지는 동안 같은 몸 동작을 17번 되풀이했다(진행기록 146). '하던 대로'는 맞았는지 모름으로
+        둔다(주고받음이 끝날 때처럼). 받아 준 차례·안 받아 준 차례 모두 주고받음이 끝날 때 다시 셈하지 않는다('credited'까지)."""
+        import language_learning as ll
+        f = self._language()[1]
+        did = pend.get("did") or []
+        start = int(pend.get("credited", 0) or 0)
+        for fr_, opt in dict.fromkeys(tuple(d) for d in did[start:] if d and d[1]):
+            if opt != ll.JUST:
+                f.update(fr_, opt, False, self.lived)
+        pend["credited"] = len(did)
 
     def _end_exchange(self, good, neutral=False):
         """주고받음이 끝났다: 그 사이 들은 말투마다 한 반응에 결과를 나눠 준다. good: 좋다(True)·아니다(False)·반응 없음(None).
@@ -4073,6 +4098,10 @@ class Baby:
                 return {"applied": False, "why": "그 말을 물어본 적 없음"}
             m, f = self._language()
             f.learn_ask(q.get("frame"), bool(understood))
+            if q.get("said_self"):
+                # 스스로 쳐서 물은 말이 통했나 — 대답 화면에 바로 대답하는 세상(가짜 부모)에서 배우던 것을 부모 자리(사용자·
+                # 올라마)의 대답에서도(진행기록 146 — 전엔 부모 자리와 지내면 이걸 한 번도 못 배웠다)
+                f.update(self.SELF_TALK, q["said_self"], bool(understood), self.lived, count_try=False)
             if not understood:
                 self._clog(f"🤔 '{q.get('asked')}' — " + ("올라마가" if who == "ollama" else "사람이") + " 못 알아들음")
                 if save:
