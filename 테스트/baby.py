@@ -1594,6 +1594,9 @@ class Baby:
         return max(found, key=lambda f: f[0])[1]          # 가장 잘 되던 덩어리(운으로 안 뽑음 — 136)
 
     CONTENT_KINDS = ("page", "file", "output")
+    # 무엇이 열린 화면(그것 자체가 눈앞에 있음): 내용 화면과 폴더·사전 프로그램 첫 화면·웹 페이지. 찾은 목록(results)·못 찾음
+    # (error)·물음 답(answer)·바탕화면(home)은 아님 — 진행기록 144
+    OPENED_KINDS = CONTENT_KINDS + ("folder", "dict", "web")
 
     def _no_progress(self, step):
         """계획한 걸음 뒤의 모습(화면 종류·찾던 것인지)이 지금과 같다 — 그 걸음은 이미 와 있는 자리로 오는 것."""
@@ -2434,10 +2437,14 @@ class Baby:
             # 갔고(Schulz & Bonawitz 2007), 아기는 뻔해진 것에서 눈을 뗐다(Kidd·Piantadosi·Aslin 2012). 전엔 화면 제목이 그
             # 낱말과 똑같아야만 해낸 것으로 쳐서, 켜면 제목이 다른 창이 뜨는 프로그램('시계.exe' → '시계')은 끝내 못 끝냈다
             # (LLM 부모로 잰 1000걸음 중 600~750걸음 — 진행기록 143 잰 것, 144).
+            # 눌러서 열었든 다른 길로 그 화면에 왔든(뒤로 가기 등) 그것이 눈앞에 열렸으면 본 것이다(폴더처럼 내용 화면이 아닌 것도).
+            # 그 이름으로 찾은 목록·못 찾음 화면은 제목이 같아도 그것이 열린 게 아니다.
             curious = g.get("from") == "self" or (g.get("from") == "retry" and g.get("origin") in ("self", None))
             pressed = getattr(self, "_pressed_before", None)
-            tried_it = (curious and action in ("follow", "run") and env.last_effect == "new" and pressed is not None
-                        and self._same_name(pressed, goal))
+            opened = getattr(env.screen, "kind", None) in self.OPENED_KINDS
+            tried_it = curious and env.last_effect == "new" and (
+                (action in ("follow", "run") and pressed is not None and self._same_name(pressed, goal))
+                or (opened and self._same_name(getattr(env.screen, "title", None), goal)))
             if not waiting_tone and (env.screen.kind in self._goal_kinds() or env.screen.kind == "screen") and on_it:
                 self._finish_goal(True, action)
             elif tried_it:
