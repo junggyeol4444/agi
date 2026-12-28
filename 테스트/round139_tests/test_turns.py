@@ -147,7 +147,7 @@ def part_baby():
     out.append(check(f"아기에 _take_turn 없음: {not hasattr(b, '_take_turn')}", not hasattr(b, "_take_turn")))
     f = b._language()[1]
     orig_choose = f.choose
-    f.choose = lambda frame, allowed=ll.OPTIONS: ll.SAY_ECHO if ll.SAY_ECHO in allowed else orig_choose(frame, allowed)
+    f.choose = lambda frame, allowed=ll.OPTIONS, **kw: ll.SAY_ECHO if ll.SAY_ECHO in allowed else orig_choose(frame, allowed, **kw)
     try:
         def first_turn():
             b.pending_utterance = {}

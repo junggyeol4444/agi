@@ -34,12 +34,12 @@ def main():
     real_choose = f.choose
     pick = {"private": ll.SAY_HEARD, "hear": None}
 
-    def choose(frame, allowed=ll.OPTIONS):
+    def choose(frame, allowed=ll.OPTIONS, **kw):
         if frame == b.PRIVATE:
             return pick["private"]
         if pick["hear"] is not None:
             return pick["hear"]
-        return real_choose(frame, allowed)
+        return real_choose(frame, allowed, **kw)
 
     def mine():
         return [e for e in (b.said_log or []) if e.get("self")]

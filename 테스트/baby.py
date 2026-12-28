@@ -2992,7 +2992,7 @@ class Baby:
         allowed = self._responses_for(word, frame, text)
         if about_mine and pend_.get("said") and ll.SAY_AGAIN not in allowed:
             allowed.append(ll.SAY_AGAIN)          # 방금 내가 한 말이 있다: 다시 해 볼 수 있음(언제 통하는지는 겪어서)
-        option = f.choose(frame, allowed=allowed)
+        option = f.choose(frame, allowed=allowed, heard=True)
         if source in self.PERSON_SOURCES and option in self.BODY_ACTIONS:
             self._note_guidance(env_, frame, word, text)    # 하던 일 중에 들은 말을 몸으로 따라 함: 들은 자리와 같이(⑥)
         if same_exchange:
@@ -3009,7 +3009,9 @@ class Baby:
         self._note_heard(word, text, source, frame)
         belief = f.belief(frame)
         tops = sorted(((v, o) for o, v in belief.items() if o in allowed), reverse=True)[:3]
+        gen_ = (f.values.get(f.GENERAL) or {}).get(option)
         mind = (f"틀 '{frame}' → {option} (겪은 것: " + ", ".join(f"{o} {v:.2f}" for v, o in tops) + ")"
+                + (f" · 들은 말에 대체로: {gen_[0] / (gen_[0] + gen_[1]):.2f}" if gen_ else "")
                 + (f" · 눈길: {how}" if how else ""))
         self._clog(f"🗣 '{text}' → {option}" + (f": {str(reply)[:30]}" if option.startswith("말:") else ""))
         return {"say": reply, "source": option, "mind": mind}

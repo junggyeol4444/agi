@@ -131,6 +131,11 @@ class Morphology:
 
 class FrameLearner:
     WIN_STAY = True          # 이긴 건 또 함(끄면 늘 겪은 만큼 골라 봄 — 견주기용)
+    # 들은 말에 한 대답이 말투와 상관없이 대체로 통했나(진행기록 147). 5개월 아기는 제 소리가 어른의 반응을 끌어낸다는 것을
+    # 배워, 반응을 멈춘 낯선 어른에게도 소리를 더 냈다(Goldstein·Schwade·Bornstein 2009) — 익숙한 보호자를 넘어 넓혀 배운
+    # 것이고 2개월은 아직 안 했다(Elmlinger 외 2022). 처음 듣는 말투에선 '반반'으로 치던 것 대신 이 기대로 고른다(choose의
+    # heard). 기대의 무게는 미리 쳐 두던 반반과 같아서(겪은 수 2 — '그냥'은 3), 그 말투에서 겪은 것이 쌓이면 그쪽이 앞선다.
+    GENERAL = ("all", "들은 말에 한 대답")
 
     def __init__(self, rng=None):
         self.rng = rng or random.Random()
@@ -317,20 +322,28 @@ class FrameLearner:
                 out[o][1] += 0.5 * (g(d, o)[1] - _PRIOR[o][1])
         return out
 
-    def choose(self, frame, allowed=OPTIONS):
+    def choose(self, frame, allowed=OPTIONS, heard=False):
         """그 말투에서 마지막으로 한 게 맞았으면 또 그걸 하고(이긴 건 또 함), 틀렸거나 처음 듣는 말투면 겪은 결과가 가장
         나은 것을 한다(맞은 비율 — 안 해 본 건 반반으로 침). 이 말투(비슷한 말투 포함)에서 한 번도 안 해 본 반응엔 새로움의
         끌림(NEW_PULL)이 더해져, 하나가 통했다고 그것만 하지 않고 안 해 본 것도 해 본다. 같으면 이 말투에서 덜 해 본 것,
         그다음은 모든 말투에서 덜 해 본 것(늘 하던 것보다 안 해 본 것), 그다음은 고를 수 있는 차례. 운으로 뽑지 않는다
-        (진행기록 136 — 그 전엔 겪은 횟수로 확률을 뽑아 골랐다. 사용자: "인간이 운으로 학습을 해?")."""
+        (진행기록 136 — 그 전엔 겪은 횟수로 확률을 뽑아 골랐다. 사용자: "인간이 운으로 학습을 해?").
+        heard: 들은 말에 하는 대답 — 해 보기 전에 반반으로 치던 것을 들은 말에 대체로 통했던 만큼으로 친다(GENERAL, 진행기록 147).
+        스스로 말 걸기·혼잣말은 다른 일이라 안 씀."""
         frame = self.current(frame)          # 예전에 나눈 대로 적힌 말투가 와도 지금 말투로
         last = self.last.get(frame) if self.WIN_STAY else None
         if last and last[1] and last[0] in allowed:
             return last[0]
         c = self._counts(frame)
         order = list(dict.fromkeys(allowed))
+        gen = self.values.get(self.GENERAL) if heard else None
         def rank(o):
-            a, b = max(1e-3, c[o][0]), max(1e-3, c[o][1])
+            a, b = c[o]
+            if gen:
+                pa, pb = _PRIOR[o]
+                ga, gb = gen.get(o, _PRIOR[o])
+                a, b = a - pa + (pa + pb) * ga / (ga + gb), b - pb + (pa + pb) * gb / (ga + gb)
+            a, b = max(1e-3, a), max(1e-3, b)
             new = (a + b) <= sum(_PRIOR[o]) + 1e-9        # 이 말투(비슷한 말투 포함)에서 아직 안 해 봄
             return (a / (a + b) + (NEW_PULL if new else 0.0), -(a + b), -self.tries.get(o, 0), -order.index(o))
         return max(order, key=rank)
@@ -383,6 +396,8 @@ class FrameLearner:
         v.setdefault(option, list(_PRIOR[option]))[0 if success else 1] += 1.0
         if count_try:
             self.tries[option] += 1
+            # 들은 말에 한 대답이 말투와 상관없이 대체로 통했나(진행기록 147)
+            self.values[self.GENERAL].setdefault(option, list(_PRIOR[option]))[0 if success else 1] += 1.0
         self.last[frame] = [option, bool(success)]
         b = self._backoff(frame)
         if b is not None:

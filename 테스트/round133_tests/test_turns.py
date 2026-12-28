@@ -57,7 +57,7 @@ def main():
         bb._maps()["seen"].setdefault("사전:결과", {}).update({t: [1, 0] for t in titles[:4]})
         picks = []
         real_choose = fl.choose
-        fl.choose = lambda frame, allowed=None: picks.pop(0) if picks else real_choose(frame, allowed=allowed)
+        fl.choose = lambda frame, allowed=None, **kw: picks.pop(0) if picks else real_choose(frame, allowed=allowed, **kw)
 
         # 1. 물음 → 찾아보기 → 찾아 보임 → 사람이 곧바로 받음 → 다음 차례에 읽은 것 말함 → 맞아 + 뜻
         person.pending = {"intent": "question", "word": w1, "age": 0}

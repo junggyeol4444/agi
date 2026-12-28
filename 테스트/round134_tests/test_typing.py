@@ -120,7 +120,7 @@ def main():
         env.person.pending = {"intent": "write_request", "word": word, "age": 0}
         bb.pending_utterance = {}
         choose = fl.choose
-        fl.choose = lambda frame, allowed=None: "몸:글자 치기"
+        fl.choose = lambda frame, allowed=None, **kw: "몸:글자 치기"
         bb._hear_utterance(f"{word} 적어 줘", "simulation", env)
         fl.choose = choose
         events = []
