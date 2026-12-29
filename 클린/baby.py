@@ -1488,9 +1488,17 @@ class Baby:
             return False
         if env.screen.kind not in ("results", "home", "folder") and env.screen.title in (tgt, str(tgt).rsplit(".", 1)[0]):
             return False            # 이미 그걸 열어 놓았다(찾기 결과 화면 제목은 찾은 말이라 빼고 본다)
-        if self._leads_elsewhere(self._node_of(env.screen), tgt):
+        if self._leads_elsewhere(self._node_of(env.screen), tgt) and not self._curious_goal():
             return False            # 전에 눌러 보니 찾는 게 아닌 곳(폴더 등)으로 갔다
+        # 스스로 궁금해서 잡은 일은 폴더라도 그것을 열어 보는 것이 그 일이다(144) — 손을 뻗는다(진행기록 150: 전엔 여기서
+        # 막혀, 전에 열어 본 폴더 '내파일'을 스스로 잡은 일로 150걸음 동안 못 끝내고 그 사이 '내파일'을 22번 연달아 물음)
         return any(env.screen.resolve(t) == tgt for t in env.screen.visible())
+
+    def _curious_goal(self, g=None):
+        """스스로 궁금해서 잡은 일인가(자꾸 마주친 것·물었을 때 몰랐던 것, 그것을 다시 해 보기): 그것을 직접 눌러 보고 어떻게
+        되는지 보면 알아낸 것 — 폴더처럼 내용 화면이 아닌 것도(진행기록 144)."""
+        g = g if g is not None else (getattr(self, "current_goal", None) or {})
+        return g.get("from") == "self" or (g.get("from") == "retry" and g.get("origin") in ("self", None))
 
     def _leads_to(self, node, name):
         """머릿속 지도: 그 화면에서 그걸 누르면 갔던 화면의 종류(모르면 None)."""
@@ -1521,8 +1529,8 @@ class Baby:
                     cands.append(name)
             here = self._node_of(env.screen)
             keep = [c for c in cands if not self._leads_elsewhere(here, c)]
-            if keep:
-                cands = keep                # 눌러 보니 폴더였던 것은 빼고(다 그렇다면 그대로)
+            if keep and not self._curious_goal(g):
+                cands = keep                # 눌러 보니 폴더였던 것은 빼고(다 그렇다면 그대로) — 스스로 궁금한 일은 폴더도 그것(150)
             kinds = self._goal_kinds()
             # (전엔 '실행해야 하는 부탁이면 파일로 가는 것도 거쳐 가는 길'로 남겼다 — 프로그램 파일을 열고 실행하던 때. 집이
             # 윈도우처럼 바뀌어 프로그램은 두 번 누르면 바로 켜지므로 뺌, 2026-12-09)
@@ -1619,13 +1627,22 @@ class Baby:
 
     def _reach_action(self, w):
         """찾던 것에 손을 뻗을 때 한 번 누를지(follow) 두 번 누를지(run): 이런 화면에서 겪어 본 대로 — 해 보니 뭔가
-        열리던(화면이 바뀌던) 쪽. 아직 모르면 반반으로 해 본다(아이도 눌러 보고 안 되면 두 번 눌러 본다).
+        열리던(화면이 바뀌던) 쪽. 겪은 게 같으면 이 자리에서 덜 해 본 쪽, 그것도 같으면 먼저 한 번 눌러 본다(아이도 눌러
+        보고 안 되면 두 번 눌러 본다).
         (전에는 '실행해야 하는 부탁이고 진짜 화면이면 두 번, 아니면 한 번'으로 정해 두었다 — 집이 윈도우처럼 아이콘은 두 번
         눌러야 열리게 바뀌어(2026-12-09) 겪은 대로 고르게 함)"""
-        effect = self.expected_change(self.experience_forecasts())
+        forecasts = self.experience_forecasts()
+        effect = self.expected_change(forecasts)
         f, r = effect.get("follow", 1.0), effect.get("run", 1.0)
         if abs(f - r) < 1e-9:
-            return "follow"                              # 아직 모르면 먼저 눌러 본다(안 되면 그 결과로 다음엔 두 번 — 136)
+            # 겪은 게 같으면 이 자리에서 덜 해 본 쪽(고르기에서 '같으면 덜 해 본 것'과 같다 — 136). 진행기록 150: 전엔 같으면
+            # 늘 한 번 누르기여서, 한 번 누르고 '안 바뀜'을 본 자리에서 두 번 누르기도 '안 바뀜'으로 겪어져 있으면(둘 다 0)
+            # 처음 화면의 '메모장.exe'를 150걸음 동안 한 번 누르기만 했다(한 번 누르면 골라지기만 함).
+            ef = (forecasts.get("follow") or {}).get("exploration_weight", 0.0)
+            er = (forecasts.get("run") or {}).get("exploration_weight", 0.0)
+            if abs(ef - er) < 1e-9:
+                return "follow"                          # 그것도 같으면(아직 아무것도 모름) 먼저 눌러 본다
+            return "follow" if ef > er else "run"
         return "follow" if f > r else "run"
 
 
@@ -2473,7 +2490,7 @@ class Baby:
             # (LLM 부모로 잰 1000걸음 중 600~750걸음 — 진행기록 143 잰 것, 144).
             # 눌러서 열었든 다른 길로 그 화면에 왔든(뒤로 가기 등) 그것이 눈앞에 열렸으면 본 것이다(폴더처럼 내용 화면이 아닌 것도).
             # 그 이름으로 찾은 목록·못 찾음 화면은 제목이 같아도 그것이 열린 게 아니다.
-            curious = g.get("from") == "self" or (g.get("from") == "retry" and g.get("origin") in ("self", None))
+            curious = self._curious_goal(g)
             pressed = getattr(self, "_pressed_before", None)
             opened = getattr(env.screen, "kind", None) in self.OPENED_KINDS
             tried_it = curious and env.last_effect == "new" and (
