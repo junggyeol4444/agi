@@ -2,6 +2,7 @@
 
   1. 사람이 같은 낱말로 계속 말을 이으면(다른 데서 새로 아는 게 생겨 149의 '새로 아는 게 없는 이야기'로는 익숙해지지 않아도)
      그 낱말에 NO_NEW_AFTER번 연달아 눈길이 간 뒤엔 그 낱말엔 눈길이 가지 않음('익숙한 이야기') — 그 차례도 받아 줌으로 셈.
+     주고받는 동안처럼 화면의 내 눈길이 그 낱말에 가 있어도 같음(할 일 없이 주고받을 땐 눈길이 하던 이야기의 그것에 감).
   2. 익숙해진 동안에도 다른 낱말(본 적 있는 이름)엔 눈길이 감.
   3. 그 낱말이 계속 들리면 익숙한 채, NO_NEW_AFTER걸음 동안 안 들리면 다시 눈길이 감.
 """
@@ -45,6 +46,7 @@ def main():
         for i in range(n):
             bb.lived += 1
             bb._wonder(f"둘러보다본것{i}")                    # 그 사이 다른 데서 새로 안 것(149로는 익숙해지지 않음)
+            env.focus = w                                      # 주고받는 동안 화면의 눈길도 하던 이야기의 그것에(_computer_focus)
             before = bb._growth()["counts"].get("taken_up", 0)
             r = bb._hear_utterance(f"{w} 정말 {fillers[i]} 같아", "ollama", env)
             outs.append(r.get("source"))

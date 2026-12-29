@@ -3042,15 +3042,21 @@ class Baby:
                          and not self._says_again(segs, text, pend_.get("text"))
                          and self.lived - pend_.get("tick", self.lived) <= self.UPTAKE_STEPS)
         # 이야기에 익숙해짐(진행기록 149 — _talk_bored): 이미 마주친 것은 사람이 또 말해도 눈길이 가지 않는다. 가리킨 것, 내가
-        # 하던 일의 그것·내 눈길이 가 있던 것, 처음 마주친 것에는 간다. 같은 낱말에 익숙해짐(151 — _tired_words): 그 낱말만.
+        # 하던 일의 그것, 처음 마주친 것에는 간다. 같은 낱말에 익숙해짐(151 — _tired_words): 그 낱말만.
+        # 익숙해져도 내가 하던 일(스스로 잡았거나 부탁받은 일)의 그것엔 눈길이 간다. 화면에서 내 눈길이 가 있던 것은 빼지 않는다:
+        # 할 일 없이 주고받는 동안엔 그 사람이 말한 것에 눈길이 가 있어서(_computer_focus — 같이 보기) 늘 하던 이야기의 그것이라,
+        # 빼 주면 하던 이야기에 익숙해질 수가 없다(151 씨앗 13 — '미니'를 14번 연달아, 149의 익숙해짐도 거의 안 일어남).
+        goal_at = {(getattr(self, "current_goal", None) or {}).get("word")} - {None, ""}
+        goal_at |= {str(n).rsplit(".", 1)[0] for n in goal_at if "." in str(n)}
         bored = source in self.PERSON_SOURCES and self._talk_bored()
-        tired = self._tired_words(content, source) - mine_at
-        fam = (self._familiar() - mine_at if bored else set()) | tired
+        tired = self._tired_words(content, source) - goal_at
+        fam = (self._familiar() - goal_at if bored else set()) | tired
         att, topic_att = content, topic
         if fam:
             att = [s_ for s_ in content if s_ not in fam]
             topic_att = None if topic in fam else topic
             shown = [s_ for s_ in shown if s_ not in fam]
+            mine = [s_ for s_ in mine if s_ not in fam]
         skipped = bool(topic) and topic in fam       # 하던 이야기의 그것에 익숙해져 눈길이 안 감
         acted_att = [c for c in acted if c not in fam]
         if point:
