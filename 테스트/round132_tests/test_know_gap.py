@@ -78,9 +78,10 @@ def main():
         ans = bb._say_content("말:읽은 것", target)
         results.append(check(f"엔진: '{target}'을(를) 찾아 읽음({target in bb.read_pages}) → 몰랐던 것에서 빠짐"
                              f"({target not in (st.get('gaps') or {})}), 알게 됨 {st.get('gap_learned', 0)}, "
-                             f"다음엔 읽은 것으로 말함",
+                             f"다음엔 읽은 것으로 말함({ans[0]} — 입으로는 낼 수 있는 만큼, 진행기록 148)",
                              target in bb.read_pages and target not in (st.get("gaps") or {})
-                             and st.get("gap_learned", 0) == 1 and ans[0] == bb.read_pages[target]["text"]))
+                             and st.get("gap_learned", 0) == 1
+                             and ans[0] == bb._reproduce(bb.read_pages[target]["text"], target) and target in ans[0]))
 
         # 4. 저장·보기
         bb._note_gap("가상의말", "simulation")

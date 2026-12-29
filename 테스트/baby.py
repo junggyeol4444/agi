@@ -1789,12 +1789,15 @@ class Baby:
 
     def _knowing_size(self):
         """지금까지 안 것의 크기 — 걸음마다 견줘 새로 안 게 있나 본다: 읽은 것, 머릿속 지도(곳·거기서 본 이름·누르면 가는 곳),
-        들어 본 조각·말투, 마주친 모르는 것."""
+        들어 본 조각, 마주친 모르는 것. 들은 말의 짜임(말투)이 새로운 건 치지 않는다 — 이미 들어 본 조각들로만 된 말은 같은
+        갈래로 들려 익숙해진다(진행기록 148). 아기는 같은 소리를 되풀이해 들으면 관심이 줄고, 다른 갈래 소리라야 다시
+        늘었다 — 같은 갈래 안에서 조금 다른 소리로는 안 늘었다(Eimas·Siqueland·Jusczyk·Vigorito 1971). 전엔 말투 수도 쳐서,
+        늘 조금씩 다르게 말하는 LLM 부모와 이야기가 이어지는 동안 심심해지지 않아 스스로 잡는 일이 멈췄다(147)."""
         mp = self._maps()
         f = self._language()[1]
         return (len(getattr(self, "read_pages", {}) or {}), len(mp["seen"]),
                 sum(len(r) for r in mp["seen"].values()), sum(len(e) for e in mp["edges"].values()),
-                len(f.heard_units), len(f.values), len(getattr(self, "curiosity", None) or {}))
+                len(f.heard_units), len(getattr(self, "curiosity", None) or {}))
 
     def _pick_problem(self, env=None):
         """할 일이 없을 때 심심해지면(위) 가장 궁금한 것 하나를 하러 간다. 가장 궁금한 것: 내가 품은 물음(세운 짐작·물었을 때
@@ -2818,11 +2821,50 @@ class Baby:
         segs = m.segments(str(text or ""))
         return bool(segs) and all(self._sayable(sg, f, names) for sg in segs)
 
-    def _reproduce(self, text):
-        """들은 말·읽은 글을 따라 할 때 나오는 말: 기억한 그대로(컴퓨터는 들은 걸 잊지 않는다). 없으면 None."""
+    # ───────────── 입으로 낼 수 있는 것(진행기록 148) ─────────────
+    # 기억은 들은·읽은 그대로 다 한다(컴퓨터 강점 — 잊지 않음). 그런데 그걸 입으로 낼 땐 사람 아기처럼: 지금 배우는 낱말(눈길 간
+    # 낱말)과 전에 내가 말해 본 조각만 들은 차례대로 내고 나머지는 빠진다(붙는 끝부분은 앞 조각이 남을 때만). 그래서 처음엔 낱말
+    # 하나이고, 말해 본 조각이 늘수록 길어진다(정해 둔 한도 없음). 아이는 지금 배우는 낱말을 골라 따라 하고(Bloom·Hood·
+    # Lightbown 1974), 따라 할 때 기능어·끝부분을 빼고 차례대로 남긴다(Brown·Fraser 1964 등 — Gerken 외 1990이 정리). 135에선
+    # 들은 말을 통째로 따라 했는데, 늘 대답해 주는 LLM 부모와 지내자 LLM 말을 걸음마다 그대로 되풀이하는 고리가 생겼다(147).
+    # 사용자 12-29: "알아서 해 인간처럼 / 나는 한단어만 말해 / 인간처럼 만들어".
+    def _said_units(self):
+        """내가 말해 본 조각(말한 횟수)."""
+        c = getattr(self, "said_units", None)
+        if not isinstance(c, Counter):
+            c = self.said_units = Counter(c or {})
+        return c
+
+    def _note_said(self, text):
+        """내가 한 말의 조각을 '말해 본 것'에 더함."""
+        if not text:
+            return
+        m = self._language()[0]
+        c = self._said_units()
+        for seg in set(m.segments(str(text))):
+            if isinstance(seg, str) and seg:
+                c[seg] += 1
+
+    def _reproduce(self, text, word=None):
+        """기억한 말(들은 말·읽은 글)을 입으로 낼 때 나오는 말: 지금 배우는 낱말(word)과 전에 말해 본 조각만 차례대로(위).
+        낼 게 없으면 None."""
         if not text or not str(text).strip():
             return None
-        return str(text)
+        import language_learning as ll
+        m = self._language()[0]
+        said = self._said_units()
+        segs = m.segments(str(text))
+        out, kept = [], False
+        for seg in segs:
+            if seg.startswith("~"):
+                kept = kept and said.get(seg, 0) > 0        # 끝부분은 붙을 앞 조각이 남아 있고 말해 본 것일 때만
+            else:
+                kept = seg == word or said.get(seg, 0) > 0
+            if kept:
+                out.append(seg)
+        if word and not str(word).startswith("~") and word not in segs:
+            out = [word] + out                              # 그 낱말에 대해 읽은·들은 말에 낱말이 없으면 낱말부터
+        return ll.SpeechLearner.render(out) or None
 
     def _usable_question_frames(self):
         """물을 때 쓸 수 있는 틀: 물음꼴로 되풀이해 들은 틀(조각처럼 UNIT_AFTER번 — 한 번 들은 꼴을 바로 쓰지 않음) 중
@@ -2837,7 +2879,7 @@ class Baby:
         """그 낱말에 대해 들은 말 중 따라 할 수 있는 것(따라 하면 나오는 말을 'said'로)."""
         out = []
         for r in self._heard_about(word):
-            said = self._reproduce(r.get("text"))
+            said = self._reproduce(r.get("text"), word)
             if said:
                 out.append(dict(r, said=said))
         return out
@@ -3025,11 +3067,11 @@ class Baby:
         out = [ll.JUST] + list(self.BODY_ACTIONS)
         if f.evidence(frame, ll.SEEK)[0] >= 1:
             out.append(ll.SEEK)
-        if self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text")):
+        if self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word):
             out.append(ll.SAY_READ)
         if self._heard_sayable(word):
             out.append(ll.SAY_HEARD)
-        if self._reproduce(text) if text else self._sayable(word):
+        if self._reproduce(text, word) if text else self._sayable(word):
             out.append(ll.SAY_ECHO)
         if self._usable_question_frames():
             out.append(ll.SAY_ASK)
@@ -3077,13 +3119,13 @@ class Baby:
         import language_learning as ll
         f = self._language()[1]
         if option == ll.SAY_READ:
-            return self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text")) or "…", None
+            return self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word) or "…", None
         if option == ll.SAY_HEARD:
             r = f.pick_heard(self._heard_sayable(word))
             return (r.get("said"), r.get("how") or "들음") if r else ("…", None)
         if option == ll.SAY_ECHO:
             # 들은 말 따라 하기(스스로 말할 땐 그 낱말)
-            said = self._reproduce(text) if text else (word if self._sayable(word) else None)
+            said = self._reproduce(text, word) if text else (word if self._sayable(word) else None)
             return said or "…", None
         if option == ll.SAY_ASK:
             q, self._asked_frame = self._compose_question(word)
@@ -3281,7 +3323,7 @@ class Baby:
             allowed.append(ll.SAY_ASK)
         if self._sayable(word):
             allowed.append(ll.SAY_ECHO)
-        if self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text")):
+        if self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word):
             allowed.append(ll.SAY_READ)
         self._asked_frame = None
         if not allowed:
@@ -3584,6 +3626,7 @@ class Baby:
             else:
                 env.agent_say(text)
         self._spoke_tick = self.lived
+        self._note_said(text)                     # 말해 본 조각(진행기록 148)
         if who == "human" and not getattr(self, "_in_chat", False):
             log = getattr(self, "said_log", None)
             if not isinstance(log, list):
@@ -4305,6 +4348,7 @@ class Baby:
                 w.ask_text, self._asked_frame = self._compose_question(w.focus, frame=why["frame"])
             else:
                 w.ask_text, self._said_self = self._speak_self(w.focus)
+            self._note_said(w.ask_text)               # 물음칸에 친 말도 말해 본 것(진행기록 148)
         elif action == "type" and hasattr(w, "keyboard_keys"):
             w.type_keys = self._hand_keys_for(w.focus, w)      # 손이 누를 글쇠(아는 글자만 제대로)
         actual,reward,heard_word,heard_lang=w.step(action, prev, years)
@@ -5085,7 +5129,7 @@ class Baby:
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
         "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "concept_state", "hypothesis_state", "imitation_state", "hand_state", "private_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "social_state", "map_state", "milestone_state", "plan_state", "chunk_state", "know_state", "run_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "outside_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
-        "cross_sit_state",
+        "cross_sit_state", "said_units",
     ]
 
     def _memory_snapshot(self, checkpoint=None):

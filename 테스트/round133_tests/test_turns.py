@@ -68,6 +68,8 @@ def main():
         page = read_page(bb, env, cw, w1)
         spoke_alone = person._heard                          # 사람이 말하기 전엔 아기가 혼자 또 말하지 않음
         ev1 = person.maybe_talk(env.screen) or {}            # 사람: 아기가 찾아 보인 걸 곧바로 받음
+        # 읽은 글의 말들을 전에 말해 본 적이 있는 아기로(입으로는 말해 본 만큼만 냄 — 진행기록 148)
+        bb._said_units().update(m.segments(page["text"]))
         picks[:] = [ll.SAY_READ]
         bb._hear_utterance(ev1.get("text", ""), "simulation", env)
         fr2 = bb.pending_utterance["frame"]
@@ -82,7 +84,7 @@ def main():
         results.append(check(f"찾아 보임 → 사람 '{ev1.get('text')}' → 찾아보기 {seek0}→{seek1}(받아 줌) → 다음 차례에 읽은 것 말함 → "
                              f"'{ev2.get('text')}'+뜻 → 읽은 것 {read0}→{read1}",
                              spoke_alone is None and ev1.get("type") == "utter" and w1 in ev1.get("text", "")
-                             and seek1[0] == seek0[0] + 1 and said == page["text"]
+                             and seek1[0] == seek0[0] + 1 and said == bb._reproduce(page["text"], w1)
                              and ev2.get("type") == "tone" and ev2.get("good") and ev2.get("expand") == page["text"]
                              and read1[0] == read0[0] + 1
                              and not bb.pending_utterance and not (bb.current_goal or {}).get("word")))
