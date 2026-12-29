@@ -1839,6 +1839,41 @@ class Baby:
         else:
             self._talk_quiet = [0, now]
 
+    # 같은 낱말에 익숙해짐(진행기록 151): 익숙해짐은 되풀이된 그 자극에 생기고(다른 자극엔 반응이 그대로 — Rankin 외 2009
+    # 특징 7), 그 자극이 한동안 없으면 다시 돌아온다(특징 2). 그래서 사람 말에서 같은 낱말에 NO_NEW_AFTER번 연달아 눈길이 가면
+    # 그 낱말에 익숙해져, 사람이 또 말해도 그 낱말엔 눈길이 가지 않는다(다른 낱말엔 그대로). 그 낱말이 NO_NEW_AFTER걸음 동안
+    # 들리지 않으면 다시 새롭다. 149의 '새로 아는 게 없는 이야기'는 새로 아는 게 하나라도 생기면 처음부터 다시 세서, LLM 부모가
+    # 아기를 "미니야"라고 부르며 말을 잇는 동안 아기가 폴더를 둘러보며 새것을 알게 되자 '미니'를 16번 연달아 말했다(150 씨앗 13).
+    def _habits(self):
+        """익숙해진 낱말 -> 마지막으로 들은 걸음."""
+        h = getattr(self, "_habituated", None)
+        if not isinstance(h, dict):
+            h = self._habituated = {}
+        return h
+
+    def _tired_words(self, content, source):
+        """지금 익숙한 낱말들(위): 이번 말에도 들리면 익숙한 채, 한동안 안 들렸으면 다시 새로움."""
+        if source not in self.PERSON_SOURCES:
+            return set()
+        h = self._habits()
+        for w_ in list(h):
+            if self.lived - h[w_] >= self.NO_NEW_AFTER:
+                h.pop(w_)                                 # 그동안 안 들렸다: 다시 새로움
+            elif w_ in content:
+                h[w_] = self.lived                        # 아직 계속 들림: 익숙한 채
+        return set(h)
+
+    def _note_attention_run(self, word):
+        """사람 말에서 눈길이 간 낱말: 같은 낱말에 연달아 가면 세고, NO_NEW_AFTER번이 되면 그 낱말에 익숙해진다."""
+        run = getattr(self, "_attn_run", None)
+        if run and run[0] == word:
+            run[1] += 1
+        else:
+            run = self._attn_run = [word, 1]
+        if run[1] >= self.NO_NEW_AFTER:
+            self._habits()[word] = self.lived
+            self._attn_run = None
+
     def _familiar(self):
         """이미 마주친 것: 마주치거나 궁금해한 것, 읽은 것, 그것에 대해 들은 것."""
         return (set(getattr(self, "curiosity", None) or {}) | set(getattr(self, "read_pages", {}) or {})
@@ -3007,14 +3042,16 @@ class Baby:
                          and not self._says_again(segs, text, pend_.get("text"))
                          and self.lived - pend_.get("tick", self.lived) <= self.UPTAKE_STEPS)
         # 이야기에 익숙해짐(진행기록 149 — _talk_bored): 이미 마주친 것은 사람이 또 말해도 눈길이 가지 않는다. 가리킨 것, 내가
-        # 하던 일의 그것·내 눈길이 가 있던 것, 처음 마주친 것에는 간다.
+        # 하던 일의 그것·내 눈길이 가 있던 것, 처음 마주친 것에는 간다. 같은 낱말에 익숙해짐(151 — _tired_words): 그 낱말만.
         bored = source in self.PERSON_SOURCES and self._talk_bored()
-        att, topic_att, fam = content, topic, set()
-        if bored:
-            fam = self._familiar() - mine_at
+        tired = self._tired_words(content, source) - mine_at
+        fam = (self._familiar() - mine_at if bored else set()) | tired
+        att, topic_att = content, topic
+        if fam:
             att = [s_ for s_ in content if s_ not in fam]
             topic_att = None if topic in fam else topic
             shown = [s_ for s_ in shown if s_ not in fam]
+        skipped = bool(topic) and topic in fam       # 하던 이야기의 그것에 익숙해져 눈길이 안 감
         acted_att = [c for c in acted if c not in fam]
         if point:
             # 가리키며 말했다: 그 말 속 낱말보다 가리킨 것으로 눈길이 간다('이거 열어 봐' + 손짓). 이름은 화면에 보이는 대로
@@ -3064,12 +3101,18 @@ class Baby:
                 self._note_heard(heard_w, text, source, frame_h)
             # 사람이 곁에서 말했다(무엇에 대한 말인지 몰라도 사람이 있음 — 들은 낱말은 그 사람이 꺼낸 것)
             self._person_here(self.lived, [heard_w] if heard_w else [])
+            if source in self.PERSON_SOURCES:
+                self._attn_run = None             # 이번엔 아무것에도 눈길이 안 감: 같은 낱말에 연달아 가던 것이 끊김(151)
             if same_exchange:
-                if bored and continued:
+                if skipped and continued:
                     self._credit_uptake(pend_)    # 익숙해져 눈길은 안 가도 그 사람은 내 차례를 받아 주었다
                 else:
                     self._miss_uptake(pend_)      # 그 사람이 다시 말했는데 내 차례를 받아 준 게 아님(진행기록 146)
-            if bored and len(att) < len(content):
+            if fam and len(att) < len(content):
+                worn = [s_ for s_ in content if s_ in tired]
+                if worn:
+                    return {"say": "…", "source": "익숙한 이야기",
+                            "mind": f"'{worn[0]}'에 {self.NO_NEW_AFTER}번 연달아 눈길이 가서 익숙해짐 — 그것엔 눈길이 가지 않음"}
                 q = getattr(self, "_talk_quiet", None) or [0]
                 return {"say": "…", "source": "익숙한 이야기",
                         "mind": f"새로 아는 게 없이 {q[0]}번 들어 익숙해짐 — 이미 마주친 것엔 눈길이 가지 않음"}
@@ -3096,7 +3139,7 @@ class Baby:
         # 앞 차례의 결과를 먼저 배우고 나서 고른다(진행기록 146 — 전엔 고른 뒤에 배워서 한 차례씩 늦었다).
         if same_exchange:
             if (word == pend_.get("word") and not self._says_again(segs, text, pend_.get("text"))
-                    and self.lived - pend_.get("tick", self.lived) <= self.UPTAKE_STEPS) or (bored and continued):
+                    and self.lived - pend_.get("tick", self.lived) <= self.UPTAKE_STEPS) or (skipped and continued):
                 # 내 차례 바로 뒤에 하던 이야기를 새 말로 이어 갔다: 받아 줌(③). 같은 말을 되풀이한 건 내가 한 걸 받은 게
                 # 아니다(귀띔을 안 따르면 사람은 같은 귀띔을 되풀이함) — 앞에 말을 붙여 되풀이한 것도('바탕화면으로 가 봐' →
                 # '응, 바탕화면으로 가 봐', 진행기록 139). 익숙해져 눈길이 다른 데로 갔어도 그 사람이 이어 간 것은 받아 준 것.
@@ -3121,6 +3164,8 @@ class Baby:
         pend.setdefault("did", []).append([frame, option])
         self.pending_utterance = pend
         self._wonder(word)
+        if source in self.PERSON_SOURCES:
+            self._note_attention_run(word)            # 같은 낱말에 연달아 눈길이 갔나(151)
         reply = self._do_response(option, word, frame, source, env, text, heard_name)
         # 들은 말은 모두 그 낱말에 대해 들은 것으로 남긴다(어떤 말투로 들었는지도) — 나중에 말할 거리
         self._note_heard(word, text, source, frame)

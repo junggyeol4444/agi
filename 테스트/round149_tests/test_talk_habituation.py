@@ -1,8 +1,8 @@
 """이야기에 익숙해짐 시험(진행기록 149).
 
-  1. 그 사람이 같은 것(이미 마주친 것)을 두고 새 말로 계속 이어 가는데 새로 아는 게 없으면: 새로 아는 게 없는 차례가
+  1. 그 사람이 이미 마주친 것 둘을 번갈아 새 말로 계속 이어 가는데 새로 아는 게 없으면: 새로 아는 게 없는 차례가
      NO_NEW_AFTER번 쌓일 때까지는 눈길이 가고, 그다음 차례엔 눈길이 가지 않음('익숙한 이야기' — 반응 없음).
-     그 차례에 그 사람이 내 차례를 이어 간 것은 받아 준 것으로 셈.
+     (같은 낱말 하나만 되풀이하면 151의 '같은 낱말에 익숙해짐'이 먼저 옴 — 그 차례를 받아 줌으로 세는 것도 round151에서 봄)
   2. 익숙해진 동안에도 내가 하던 일의 그것엔 눈길이 감.
   3. 익숙해진 동안에도 처음 마주친 것엔 눈길이 감 — 그러면 새로 안 게 생겨 다시 다 새로워짐(앞서 익숙해진 것에도
      다시 눈길이 감).
@@ -36,9 +36,9 @@ def main():
             env.friend.VISIT_RATE = 0.0
         m, fl = bb._language()
         titles = sorted(t for t in env.source.titles() if len(t) >= 2 and (env.source.page(t) or {}).get("text"))
-        w, w2 = titles[:2]
-        m.add_names([w, w2])
-        bb._maps()["seen"].setdefault("사전:결과", {}).update({w: [1, 0], w2: [1, 0]})   # 본 적 있는 낱말(진행기록 143)
+        w, w2, w3 = titles[:3]
+        m.add_names([w, w2, w3])
+        bb._maps()["seen"].setdefault("사전:결과", {}).update({w: [1, 0], w2: [1, 0], w3: [1, 0]})   # 본 적 있는 낱말(143)
         bb.current_goal = None
         bb.pending_utterance = {}
         bb._talk_quiet = None
@@ -46,27 +46,29 @@ def main():
         bb._responses_for = lambda *a, **k: [ll.JUST]
         fillers = ["푸르릉", "다라락", "쿠르릉", "보로롱", "치리릭", "모라랑", "subaru", "노로롱", "카라락", "타르릉",
                    "파라랑", "하르릉", "자르릉", "바르릉", "가르릉"]
-        outs, taken = [], []
+        bb.curiosity = dict(getattr(bb, "curiosity", None) or {})
+        for x_ in (w, w3):
+            bb.curiosity[x_] = bb.curiosity.get(x_, 0) + 1              # 이미 마주친 것(새로 안 것 아님)
+        outs = []
         n_turns = bb.NO_NEW_AFTER + 2
+        pair = [w, w3]
         for i in range(n_turns):
             bb.lived += 1
-            before = bb._growth()["counts"].get("taken_up", 0)
-            r = bb._hear_utterance(f"{w} 정말 {fillers[i]} 같아", "ollama", env)
+            r = bb._hear_utterance(f"{pair[i % 2]} 정말 {fillers[i]} 같아", "ollama", env)
             outs.append(r.get("source"))
-            taken.append(bb._growth()["counts"].get("taken_up", 0) - before)
         attended = outs[:-1]
-        results.append(check(f"새로 아는 게 없이 같은 것을 이어 감: {len(attended)}차례는 눈길이 감({set(attended)}), "
-                             f"그다음은 '{outs[-1]}' — 그 차례도 받아 줌으로 셈({taken[-1]})",
+        results.append(check(f"새로 아는 게 없이 이미 마주친 것 둘을 번갈아 이어 감: {len(attended)}차례는 눈길이 감"
+                             f"({set(attended)}), 그다음은 '{outs[-1]}'",
                              len(attended) == bb.NO_NEW_AFTER + 1 and "익숙한 이야기" not in attended
                              and all(a != "무엇에 대한 말인지 모름" for a in attended)
-                             and outs[-1] == "익숙한 이야기" and taken[-1] == 1))
+                             and outs[-1] == "익숙한 이야기" and bb._talk_bored()))
 
         bb.current_goal = {"word": w, "since": bb.lived, "from": "self", "methods": {}}
         bb.lived += 1
         r_goal = bb._hear_utterance(f"{w} 또 {fillers[n_turns]} 같아", "ollama", env)
         bb.current_goal = None
         bb.lived += 1
-        r_still = bb._hear_utterance(f"{w} 그래 {fillers[n_turns + 1]} 같아", "ollama", env)
+        r_still = bb._hear_utterance(f"{w3} 그래 {fillers[n_turns + 1]} 같아", "ollama", env)
         results.append(check(f"익숙해진 동안 하던 일의 그것엔 눈길이 감('{r_goal.get('source')}'), 하던 일이 없으면 "
                              f"다시 '{r_still.get('source')}'",
                              r_goal.get("source") != "익숙한 이야기" and r_goal.get("source") != "무엇에 대한 말인지 모름"
