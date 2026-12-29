@@ -4,7 +4,8 @@
      끝부분은 붙을 앞 조각이 남아 있고 말해 본 것일 때만. 읽은 말에 낱말이 없으면 낱말부터.
   2. 기억은 들은·읽은 그대로(컴퓨터 강점) — 입으로 내는 것만 줄어듦.
   3. 말하면(소리 내 한 말) 말해 본 것이 늘고, 저장했다 다시 불러와도 남음.
-  4. 익숙해지기: 이미 들어 본 조각들로만 된 새 말(새 말투)은 '새로 안 것'으로 안 침, 새 조각을 들으면 침.
+  4. 익숙해지기: 이미 들어 본 조각들로만 된 새 말(새 말투)은 '새로 안 것'으로 안 침. 149부터는 새 조각을 들어도 안 침
+     (눈길이 간 새것만 침 — round149_tests).
 """
 import pathlib
 import random
@@ -69,10 +70,10 @@ def main():
         f.frame_of(m.segments("정말 고양이 좋아"), "고양이")      # 아는 조각으로만 된 새 말투
         f.values["정말 _ 좋아"]
         same = bb._knowing_size() == before
-        f.hear_units(m.segments("고양이 멍멍"))                      # 새 조각
-        newer = bb._knowing_size() != before
-        results.append(check(f"익숙해지기: 아는 조각으로만 된 새 말투는 새로 안 것 아님({same}), 새 조각은 새로 안 것({newer})",
-                             same and newer))
+        f.hear_units(m.segments("고양이 멍멍"))                      # 새 조각(149부터 새로 안 것 아님)
+        still = bb._knowing_size() == before
+        results.append(check(f"익숙해지기: 아는 조각으로만 된 새 말투는 새로 안 것 아님({same}), 새 조각도 아님({still} — 149)",
+                             same and still))
     print(f"{sum(results)}/{len(results)} 통과")
     return 0 if all(results) else 1
 

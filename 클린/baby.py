@@ -1789,15 +1789,43 @@ class Baby:
 
     def _knowing_size(self):
         """지금까지 안 것의 크기 — 걸음마다 견줘 새로 안 게 있나 본다: 읽은 것, 머릿속 지도(곳·거기서 본 이름·누르면 가는 곳),
-        들어 본 조각, 마주친 모르는 것. 들은 말의 짜임(말투)이 새로운 건 치지 않는다 — 이미 들어 본 조각들로만 된 말은 같은
-        갈래로 들려 익숙해진다(진행기록 148). 아기는 같은 소리를 되풀이해 들으면 관심이 줄고, 다른 갈래 소리라야 다시
-        늘었다 — 같은 갈래 안에서 조금 다른 소리로는 안 늘었다(Eimas·Siqueland·Jusczyk·Vigorito 1971). 전엔 말투 수도 쳐서,
-        늘 조금씩 다르게 말하는 LLM 부모와 이야기가 이어지는 동안 심심해지지 않아 스스로 잡는 일이 멈췄다(147)."""
+        눈길이 가 본 것(마주친 것·궁금해한 것). 들은 말의 짜임(말투)도, 들은 말 속 조각도 치지 않는다 — 같은 이야기를 여러 말로
+        들어도 같은 갈래로 들려 익숙해진다. 아기는 같은 소리를 되풀이해 들으면 관심이 줄고, 다른 갈래 소리라야 다시
+        늘었다 — 같은 갈래 안에서 조금 다른 소리로는 안 늘었다(Eimas·Siqueland·Jusczyk·Vigorito 1971). 여러 모습의 고양이를
+        본 3~4개월 아기는 처음 보는 고양이도 새것으로 보지 않았고 새 갈래만 새것으로 봤다(Quinn·Eimas·Rosenkrantz 1993).
+        147에선 말투 수를 쳐서, 148에선 들은 조각 수를 쳐서, 걸음마다 새 낱말을 섞어 길게 말하는 LLM 부모와 지내는 동안
+        심심해지지 않아 스스로 잡는 일이 줄었다(148 씨앗 7: 0~250걸음 7번 → 500~775걸음 1번). 새 이야기는 눈길이 새것에
+        가면(궁금해한 것이 늘면) 친다(진행기록 149)."""
         mp = self._maps()
-        f = self._language()[1]
         return (len(getattr(self, "read_pages", {}) or {}), len(mp["seen"]),
                 sum(len(r) for r in mp["seen"].values()), sum(len(e) for e in mp["edges"].values()),
-                len(f.heard_units), len(getattr(self, "curiosity", None) or {}))
+                len(getattr(self, "curiosity", None) or {}))
+
+    # 이야기에 익숙해짐(진행기록 149): 같은 자극이 되풀이되면 반응이 줄고(익숙해짐), 다른 자극에는 반응이 그대로 있으며, 다른
+    # 자극이 오면 줄었던 반응이 다시 는다(Rankin 외 2009 — 익숙해짐의 특징 정리). 2~6개월 아기는 같은 무늬를 되풀이해 보면 점점
+    # 덜 보고 새 무늬를 더 봤고(Fantz 1964), 7~8개월 아기는 너무 뻔한 것에서 눈을 뗐다(Kidd·Piantadosi·Aslin 2012). 그래서 사람
+    # 말을 들으며 새로 아는 게 없는 차례가 NO_NEW_AFTER번(심심해지는 것과 같은 값) 쌓이면 그 이야기에 익숙해져, 이미 마주쳤거나
+    # 읽었거나 들어 본 것은 사람이 또 말해도 눈길이 가지 않는다 — 가리킨 것, 내가 하던 일의 그것, 처음 마주친 것에는 간다.
+    # 새로 아는 게 생기면(새 글을 읽음·새 곳·새것에 눈길이 감) 다시 다 새롭다(위 _knowing_size로 견줌). 148에선 늘 아기 말을 받아
+    # 주는 LLM 부모가 "실제로, …"로 말을 이으면 눈길이 또 '실제로'로 가서 같은 말을 43번 연달아 했다(씨앗 7).
+    def _talk_bored(self):
+        """사람 말에 익숙해졌나(위): 새로 아는 게 없이 들은 차례가 NO_NEW_AFTER번 쌓였고 그 뒤로도 새로 안 게 없음."""
+        q = getattr(self, "_talk_quiet", None)
+        return bool(q) and q[0] >= self.NO_NEW_AFTER and q[1] == self._knowing_size()
+
+    def _note_talk_turn(self):
+        """사람 말을 한 차례 들은 뒤: 새로 안 게 없으면 셈을 하나 늘리고, 있으면 처음부터."""
+        now = self._knowing_size()
+        q = getattr(self, "_talk_quiet", None)
+        if q and q[1] == now:
+            q[0] += 1
+        else:
+            self._talk_quiet = [0, now]
+
+    def _familiar(self):
+        """이미 마주친 것: 마주치거나 궁금해한 것, 읽은 것, 그것에 대해 들은 것."""
+        return (set(getattr(self, "curiosity", None) or {}) | set(getattr(self, "read_pages", {}) or {})
+                | set(getattr(self, "heard_answers", {}) or {}))
 
     def _pick_problem(self, env=None):
         """할 일이 없을 때 심심해지면(위) 가장 궁금한 것 하나를 하러 간다. 가장 궁금한 것: 내가 품은 물음(세운 짐작·물었을 때
@@ -2897,7 +2925,15 @@ class Baby:
 
     def _hear_utterance(self, text, source, env=None, point=None):
         """사람 말을 듣는다: 조각으로 나누고, 말투를 알아보고, 그 말 속 낱말로 눈길이 가고, 반응을 고른다(배운 만큼).
-        point: 사람이 말하며 가리킨 것(화면의 이름) — 눈길이 가리킨 쪽으로 간다(같이 보기, 타고남 — 다시 짜기 ④)."""
+        point: 사람이 말하며 가리킨 것(화면의 이름) — 눈길이 가리킨 쪽으로 간다(같이 보기, 타고남 — 다시 짜기 ④).
+        사람 말을 한 차례 들을 때마다 새로 안 게 있었나 센다(이야기에 익숙해짐 — 진행기록 149)."""
+        out = self._hear_body(text, source, env, point)
+        if source in self.PERSON_SOURCES:
+            self._note_talk_turn()
+        return out
+
+    def _hear_body(self, text, source, env=None, point=None):
+        """_hear_utterance의 몸통(위)."""
         import language_learning as ll
         m, f = self._language()
         m.observe(text)
@@ -2949,44 +2985,59 @@ class Baby:
         word, how, about_mine = None, None, False
         # 익은 부탁 말투로 들리는 자리(그 사람이 그것을 두고 무엇을 바라는지 알아들음 — 아래 '익은 말투')
         acted = [c for c in content if f.acted_on(" ".join("_" if s_ == c else s_ for s_ in segs))]
+        # 그 사람이 내 차례 바로 뒤에 하던 이야기를 새 말로 이어 갔나(받아 줌 — 아래). 눈길이 어디로 가든 그 사람이 한 일이다.
+        continued = bool(same_exchange and topic and topic in content
+                         and not self._says_again(segs, text, pend_.get("text"))
+                         and self.lived - pend_.get("tick", self.lived) <= self.UPTAKE_STEPS)
+        # 이야기에 익숙해짐(진행기록 149 — _talk_bored): 이미 마주친 것은 사람이 또 말해도 눈길이 가지 않는다. 가리킨 것, 내가
+        # 하던 일의 그것·내 눈길이 가 있던 것, 처음 마주친 것에는 간다.
+        bored = source in self.PERSON_SOURCES and self._talk_bored()
+        att, topic_att, fam = content, topic, set()
+        if bored:
+            fam = self._familiar() - mine_at
+            att = [s_ for s_ in content if s_ not in fam]
+            topic_att = None if topic in fam else topic
+            shown = [s_ for s_ in shown if s_ not in fam]
+        acted_att = [c for c in acted if c not in fam]
         if point:
             # 가리키며 말했다: 그 말 속 낱말보다 가리킨 것으로 눈길이 간다('이거 열어 봐' + 손짓). 이름은 화면에 보이는 대로
             # 끝(확장자)을 뗀 것으로 마음에 둔다(다른 부탁에서 그것을 부르던 대로).
             word, how = str(point).rsplit(".", 1)[0] or str(point), "가리킴"
-        elif topic and topic in cands:
-            word, how = topic, "하던 이야기"
+        elif topic_att and topic_att in att:
+            word, how = topic_att, "하던 이야기"
         elif shown:
             word, how = f.content_word(shown, self._known_words(), things), "같이 보는 것"
-        elif topic and right_after and invited and not question and not acted:
+        elif topic_att and right_after and invited and not question and not acted:
             # 내가 묻거나 모른다고 한 바로 뒤에 그 사람이 이어 한 말은, 그것을 다시 말하지 않아도 하던 이야기의 그것이다 —
             # 물은 것에 대한 대답·설명('사과가 뭐야?' → '몰라' → '빨갛고 둥근 과일. 나무에서 열린다.' — 아는 낱말이 들어
             # 있어도). '맞아·아니야'에 바로 이어 한 말도(Tomasello & Akhtar 1995, 진행기록 142). 묻는 말(끝이 올라감)이나 익은
             # 부탁 말투('과일 열어 봐')는 새 이야기로 본다(전엔 컴퓨터에서 본 이름이 들어 있으면 새 이야기로 봤다 — 143에서 바꿈).
-            word, how = topic, "하던 이야기"
-        elif topic and right_after and my_turn and question and not names_in and not acted:
+            word, how = topic_att, "하던 이야기"
+        elif topic_att and right_after and my_turn and question and not names_in and not acted:
             # 내가 무언가 말한 바로 뒤에 그 사람이 끝을 올려 물었는데 그 물음에 그것만의 것(가리킨 것·같이 보는 것·아는 이름·
             # 익은 부탁 말투)이 없으면 내가 한 말에 대한 물음이다('뭐라고?' — 진행기록 143). 내가 한 말을 다시 해 볼 수 있다.
-            word, how = topic, "내 말에 대한 물음"
+            word, how = topic_att, "내 말에 대한 물음"
             about_mine = True
         elif mine:
             # 내가 하던 일의 그것·내 눈길이 가 있던 것을 그 사람이 말함: 아기가 보던 것에 어른이 이름을 붙이면 그것으로
             # 짝지었다(Baldwin 1991 — 아기의 눈길을 따라 이름 붙이기)
             word, how = f.content_word(mine, self._known_words(), things), "내가 보던 것"
         if word is None:
-            known = [s_ for s_ in content if s_ in seen_names]
+            known = [s_ for s_ in att if s_ in seen_names]
             if known:
                 word, how = f.content_word(known, self._known_words(), things), "아는 것"
-        if word is None and acted:
+        if word is None and acted_att:
             # 익은 말투로 그 사람이 무엇을 바라는지 알아들음('_ 찾아줘'·'_ 적어 줘'에서 해 보고 통한 적이 있음) — 그 자리의 것이
             # 눈앞에 없어도 그것을 두고 하는 말이다(Tomasello & Barton 1994)
-            word, how = f.content_word(acted, self._known_words(), things), "익은 말투"
+            word, how = f.content_word(acted_att, self._known_words(), things), "익은 말투"
         if word is None:
-            word = self._xsit_referent(content, stems)
+            word = self._xsit_referent(att, stems)
             how = "여러 번 들으며 맞춘 것" if word else None
         if word is None:
             # 무엇에 대한 말인지 모른다: 찾으러 가거나 궁금해하거나 이야기로 붙잡지 않고(눈길이 가지 않음) 그때 같이 있던 것을
             # 모아 둔다. 들은 말 자체는 잊지 않는다(컴퓨터 강점 — 잊지 않음): 그 말 속 낱말에 대해 들은 것으로 남겨 두면,
             # 나중에 그것을 보거나 읽어 알게 됐을 때 그때 들은 말을 꺼낼 수 있다(나중에 맞춰 봄).
+            # 익숙해진 이야기라 눈길이 안 간 것도 같다: 들은 것은 남기고 반응은 하지 않는다.
             self._xsit_note(content, stems)
             heard_w = f.content_word(cands, self._known_words(), things)
             if heard_w:
@@ -2997,7 +3048,14 @@ class Baby:
             # 사람이 곁에서 말했다(무엇에 대한 말인지 몰라도 사람이 있음 — 들은 낱말은 그 사람이 꺼낸 것)
             self._person_here(self.lived, [heard_w] if heard_w else [])
             if same_exchange:
-                self._miss_uptake(pend_)          # 그 사람이 다시 말했는데 내 차례를 받아 준 게 아님(진행기록 146)
+                if bored and continued:
+                    self._credit_uptake(pend_)    # 익숙해져 눈길은 안 가도 그 사람은 내 차례를 받아 주었다
+                else:
+                    self._miss_uptake(pend_)      # 그 사람이 다시 말했는데 내 차례를 받아 준 게 아님(진행기록 146)
+            if bored and len(att) < len(content):
+                q = getattr(self, "_talk_quiet", None) or [0]
+                return {"say": "…", "source": "익숙한 이야기",
+                        "mind": f"새로 아는 게 없이 {q[0]}번 들어 익숙해짐 — 이미 마주친 것엔 눈길이 가지 않음"}
             return {"say": "…", "source": "무엇에 대한 말인지 모름",
                     "mind": "가리킨 것·같이 보는 것·아는 것이 없음 — 그때 같이 있던 것을 모아 둠"}
         if waiting and right_after and invited and word == topic:
@@ -3021,10 +3079,10 @@ class Baby:
         # 앞 차례의 결과를 먼저 배우고 나서 고른다(진행기록 146 — 전엔 고른 뒤에 배워서 한 차례씩 늦었다).
         if same_exchange:
             if (word == pend_.get("word") and not self._says_again(segs, text, pend_.get("text"))
-                    and self.lived - pend_.get("tick", self.lived) <= self.UPTAKE_STEPS):
+                    and self.lived - pend_.get("tick", self.lived) <= self.UPTAKE_STEPS) or (bored and continued):
                 # 내 차례 바로 뒤에 하던 이야기를 새 말로 이어 갔다: 받아 줌(③). 같은 말을 되풀이한 건 내가 한 걸 받은 게
                 # 아니다(귀띔을 안 따르면 사람은 같은 귀띔을 되풀이함) — 앞에 말을 붙여 되풀이한 것도('바탕화면으로 가 봐' →
-                # '응, 바탕화면으로 가 봐', 진행기록 139).
+                # '응, 바탕화면으로 가 봐', 진행기록 139). 익숙해져 눈길이 다른 데로 갔어도 그 사람이 이어 간 것은 받아 준 것.
                 self._credit_uptake(pend_)
             else:
                 self._miss_uptake(pend_)          # 그 사람이 다시 말했는데 내 차례를 받아 준 게 아님
