@@ -6,6 +6,8 @@
      부탁한 일이면 그대로 안 뻗음(찾는 게 폴더가 아님).
   3. 전에 열어 본 폴더 '내파일'을 스스로 잡은 일로 삼으면 눈앞에 있으니 몇 걸음(5걸음) 안에 열어 보고 끝냄 — 고치기 전엔
      손을 안 뻗어서 다른 길로 헤매다 끝냄(이 시험 세상에서 23걸음, LLM 부모와는 150걸음 넘게 못 끝냄 — 진행기록 150).
+  4. 이미 알아낸 것(읽은 것·열어 본 폴더·스스로 잡아서 해낸 일 — '사전.exe'와 '사전'은 하나)은 또 마주쳐도 더 궁금해지지
+     않음, 새것은 궁금해짐. 열어 본 폴더 이름을 사람 말로 들어도 궁금한 것에 다시 안 들어감.
 """
 import pathlib
 import random
@@ -93,6 +95,20 @@ def main():
         results.append(check(f"스스로 잡은 일 '{folder}': {row.get('found')} ({row.get('how')}, {bb.lived - start}걸음)",
                              bool(row) and row.get("word") == folder and row.get("found") is True
                              and bb.lived - start <= 5))
+        # 4. 이미 알아낸 것은 더 궁금해지지 않음
+        opened = bool(((bb.grounding or {}).get(folder) or {}).get("열어봄"))
+        bb.pending_utterance = {}
+        bb._hear_utterance(f"{folder} 정말 재미있지", "simulation", w)
+        heard_back = folder in (bb.curiosity or {})
+        bb.curiosity = {}
+        bb.grounding.setdefault("폴더가", {})["열어봄"] = 1
+        bb.read_pages["읽은말"] = {"text": "읽은말은 읽은 말이다.", "source": "sim:읽은말"}
+        bb.solved_problems = list(bb.solved_problems or []) + [{"word": "놀이터.exe", "how": "run", "from": "self"}]
+        for t_ in ("폴더가", "읽은말", "놀이터", "놀이터.exe", "새것이"):
+            bb._wonder(t_)
+        results.append(check(f"이미 알아낸 것은 더 안 궁금함: 열어 본 '{folder}'({opened})를 들어도 다시 궁금({heard_back}), "
+                             f"궁금한 것 {bb.curiosity}",
+                             opened and not heard_back and bb.curiosity == {"새것이": 1}))
     print(f"{sum(results)}/{len(results)} 통과")
     return 0 if all(results) else 1
 

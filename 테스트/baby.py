@@ -5111,12 +5111,32 @@ class Baby:
 
     def _wonder(self, thing):
         """모르는 것을 만나면 궁금해한다. 궁금한 것 목록에 담고 횟수를 센다.
-           (자주 만나는 모르는 것일수록 더 궁금해진다 = 우선 배운다.)"""
+           (자주 만나는 모르는 것일수록 더 궁금해진다 = 우선 배운다.)
+           이미 알아낸 것(읽은 것·열어 본 폴더·스스로 잡아서 해낸 일)은 또 마주쳐도 더 궁금해지지 않는다(진행기록 150):
+           4개월 반 아기는 처음엔 익숙한 것을 더 보다가 그것을 다 익힌 뒤엔 새것을 더 봤고(Roder·Bushnell·Sasseville
+           2000), 아이들은 어떻게 되는지 확실히 본 장난감보다 새 장난감을 더 가지고 놀았다(Schulz & Bonawitz 2007). 화면에서
+           볼 때·사람이 하는 걸 볼 때는 전부터 읽은 것을 뺐지만, 들을 때와 대답 화면에선 안 빼서, 열어 본 '내파일'을
+           물을 때마다 대답 화면에 그 이름이 다시 보여 궁금함이 늘어, 할 일 없는 동안 '내파일'을 17번 연달아 물었다."""
         if not hasattr(self, "curiosity"):
             self.curiosity = {}            # 모르는 것 -> 만난 횟수(궁금한 정도)
         if not thing or not thing.strip():
             return
+        if self._explored(thing):
+            return
         self.curiosity[thing] = self.curiosity.get(thing, 0) + 1
+
+    def _explored(self, thing):
+        """이미 알아낸 것인가: 읽었거나, 폴더를 열어 봤거나, 스스로 잡아서 해낸 일('사전.exe'와 '사전'은 하나)."""
+        if thing in (getattr(self, "read_pages", None) or {}):
+            return True
+        if ((getattr(self, "grounding", None) or {}).get(thing) or {}).get("열어봄"):
+            return True
+        stem = str(thing).rsplit(".", 1)[0]
+        for p in getattr(self, "solved_problems", None) or []:
+            w = p.get("word") if isinstance(p, dict) else None
+            if w and (w == thing or str(w).rsplit(".", 1)[0] == stem):
+                return True
+        return False
 
     def what_im_curious(self, top=10):
         """지금 가장 궁금한 것들(자주 만난 모르는 것 순). 호기심 목록."""
