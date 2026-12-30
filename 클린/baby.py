@@ -4627,6 +4627,10 @@ class Baby:
             action, planned_steps, plan_origin = self.select_experiential_plan()
             if not (getattr(self, "current_goal", None) or {}).get("word"):
                 action, planned_steps, plan_origin = self._imitate(w, action, planned_steps, plan_origin)
+            if action == "ask" and self._nothing_new_to_share(w):
+                # 그려 둔 길(계획)에 말 걸기가 이어져 있어도 나눌 새것이 없으면 걸지 않는다(158 — 길은 버리고 다시 고름).
+                # 158 씨앗 13: 물음 칸에 낱말을 친 바로 다음 걸음에, 대답을 듣고 나서도 그려 둔 길대로 또 말을 걸어 '…'을 침.
+                action, planned_steps, plan_origin = self.choose_action(), [], "unplanned"
             sg = getattr(self, "current_goal", None) or {}
             avoid_ = ()
             why_next = getattr(self, "_why_next", None)
