@@ -971,8 +971,10 @@ class Baby:
         # 겪어 보니 아무것도 안 바뀌는 행동은 덜 하게 된다. 조금은 계속 해 본다.
         effect = self.expected_change(forecasts)
         weights = {a: w * (0.2 + effect[a]) for a, w in weights.items()}
+        # 말 걸기(묻기)는 나눌 새것이 있을 때(진행기록 158): 말할 수 있는 것을 그 사람과 이미 다 나눴으면 말을 걸 까닭이 없다
+        acts = [a for a in ACTIONS if not (a == "ask" and self._nothing_new_to_share(getattr(self, "_env", None)))]
         # 끌림이 가장 큰 것을 한다(같으면 몸 동작 차례) — 운으로 뽑지 않는다(진행기록 136). 해 볼수록 그 끌림이 줄어 다른 걸 해 본다.
-        return max(ACTIONS, key=lambda a: (weights[a], -ACTIONS.index(a)))
+        return max(acts, key=lambda a: (weights[a], -ACTIONS.index(a)))
 
     def expected_change(self, forecasts):
         """행동마다 '겪어 본 바로는 지금 보이는 것이 얼마나 바뀌나'(0~1). 안 해 본 건 1."""
@@ -3630,6 +3632,26 @@ class Baby:
         if word:
             keep |= {word, str(word).rsplit(".", 1)[0]}
         self._talk_shared = {"source": who, "words": sorted(keep), "tick": self.lived}
+
+    # 말 걸기는 나눌 새것이 있을 때(진행기록 158): 156으로 이미 둘이 아는 것을 다시 꺼내지 않게 하자, 그 사람과 다 나눴는데도
+    # 말 걸기를 골라 소리만 냈다(156 씨앗 13, 375걸음: 물음 칸에 친 49번 중 32번이 '…'). 늘 대답해 주는 부모라 말 걸기는 '하면
+    # 뭔가 바뀌는' 행동으로 남아 있었기 때문. 아기가 가리키는 건 무엇을 같이 보고 나누고 싶을 때이고, 어른이 같이 보고 반겨 주면 같은
+    # 일에선 되풀이하지 않고 다음 일에서 가리켰다(Liszkowski 외 2004 — 156). 그래서 말할 수 있는 것(마음에 둔 것·화면에서 아직 안
+    # 나눈 것)이 그 사람과 이미 다 나눈 것뿐이면 말 걸기는 고르지 않는다. 아직 말할 줄 아는 게 없을 때(소리로 부름)와 아직 나눈 게
+    # 없을 때는 그대로. 나눈 지 오래되면(UTTERANCE_PATIENCE) 다시 새것.
+    def _nothing_new_to_share(self, env):
+        """그 사람과 이미 둘이 아는 것이 있고, 지금 말할 수 있는 것이 다 그것뿐인가(위)."""
+        if env is None or getattr(env, "focus", None) is None:
+            return False
+        given = self._shared_now(getattr(getattr(env, "person", None), "kind", None))
+        if not given:
+            return False
+        focus = env.focus
+        if not ({focus, str(focus).rsplit(".", 1)[0]} & given) and not self._self_talk_options(focus):
+            return False                         # 아직 안 나눈 것인데 이름을 모른다: 소리로라도 부를 수 있다
+        if self._self_talk_options(focus, given):
+            return False
+        return self._next_to_share(env, given) is None
 
     def _shared_now(self, who=None):
         """그 사람과 지금 이야기에서 이미 둘이 아는 낱말: 물음 칸에 친 말에 받은 대답(위) + 주고받는 중에 받아 준 말(155)."""
