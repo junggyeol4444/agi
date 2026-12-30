@@ -345,6 +345,12 @@ class FrameLearner:
                 a, b = a - pa + (pa + pb) * ga / (ga + gb), b - pb + (pa + pb) * gb / (ga + gb)
             a, b = max(1e-3, a), max(1e-3, b)
             new = (a + b) <= sum(_PRIOR[o]) + 1e-9        # 이 말투(비슷한 말투 포함)에서 아직 안 해 봄
+            if gen:
+                # 들은 말에 하는 대답은 들은 말 어디에서도 아직 안 해 본 것만 새로움(진행기록 164): 기대(GENERAL)를 들은 말
+                # 전체에서 가져오니 새로움도 같은 넓이로 — LLM 부모의 말은 거의 다 처음 듣는 말투라, 말투마다 새로움을 다시 쳐
+                # 주면 들은 말 어디에도 통한 적 없는 몸 동작 일곱 가지를 끝없이 돌아가며 했다(161 씨앗 13, 1000걸음: 적어 둔 들은
+                # 말 반응 82번 중 49번, 일곱 가지가 7번씩 — 들은 말에 대체로 통한 비율 0.11인데 '그냥'(0.33)보다 앞섬).
+                new = new and not self.tries.get(o, 0)
             return (a / (a + b) + (NEW_PULL if new else 0.0), -(a + b), -self.tries.get(o, 0), -order.index(o))
         return max(order, key=rank)
 
