@@ -1,7 +1,7 @@
 """따라 하는 것은 그 말 속에서 아직 배우는 낱말 시험(진행기록 157).
 
-  1. 눈길 간 낱말이 아직 배우는 중이면 그것을 따라 하고, 이미 내 말이면 그 말 속에서 아직 배우는 낱말(아는 이름·읽은 것)을,
-     그런 게 없으면 따라 하지 않음.
+  1. 눈길 간 낱말이 아직 배우는 중이면 그것을 따라 하고, 이미 내 말이면 그 말 속에서 아직 배우는 낱말(가리키는 것이 있는 것 —
+     화면에 보이는 것·읽은 것·본 이름)을, 그런 게 없으면 따라 하지 않음. 사전에 있을 뿐인 낱말은 아님.
   2. 들으며 주고받기: 눈길 간 '감정'이 이미 내 말이면 같은 말 속 새 낱말 '빨래'를 따라 함 → 그 사람이 '빨래'를 받아 말하면(하던
      이야기의 그것은 없이) 받아 준 것이고, 그 말은 내가 한 '빨래'에 대한 말로 들음.
 """
@@ -38,8 +38,10 @@ def main():
         bb._note_said("감정")                                     # 내 말로 '감정'
         new = bb._echo_target("감정", text)
         none = bb._echo_target("감정", "감정 폴더가 있네")
-        results.append(check(f"따라 할 낱말: 새 낱말이면 그것 '{fresh}', 이미 내 말이면 그 말 속 새 낱말 '{new}', 없으면 {none}",
-                             fresh == "감정" and new == "빨래" and none is None))
+        dict_only = bb._echo_target("감정", "감정 폴더에 나무 그림이 있네")     # '나무'는 사전 낱말일 뿐(본 적·읽은 적 없음)
+        results.append(check(f"따라 할 낱말: 새 낱말이면 그것 '{fresh}', 이미 내 말이면 그 말 속 새 낱말 '{new}', 없으면 {none}, "
+                             f"사전에 있을 뿐인 낱말은 아님 {dict_only}",
+                             fresh == "감정" and new == "빨래" and none is None and dict_only is None))
 
         env.screen = cw.Screen("page", "감정", ["감정", "이야기"], set(), source="dict", text="감정 이야기")
         bb.pending_utterance = {}

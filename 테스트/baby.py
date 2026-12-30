@@ -2985,8 +2985,8 @@ class Baby:
     # 21개월, 초록만). 낱말을 따라 하는 건 그 낱말과 가리키는 것이 새로울 때였다(Leonard 외 1979 — 154). 154·155로 이미 내 말로 한
     # 낱말과 이 주고받음에서 받아들여진 낱말은 따라 하지 않게 하자 따라 하기가 아예 사라졌다(155 씨앗 13: 425걸음에 0번 — 눈길은
     # 늘 하던 이야기의 그것(이미 아는 것)으로 가고, 따라 하는 말은 그 낱말을 가운데 두었기 때문). 그래서 눈길 간 낱말이 이미 내 말이거나
-    # 둘이 아는 것이면, 그 말 속에서 아직 배우는 낱말 — 아는 이름·읽은 것·사전 낱말이고 말할 수 있고 아직 내 말로 안 해 본 것 — 중
-    # 눈길이 갈 만한 것(content_word: 아는 것·덜 들은 것)을 가운데 두고 따라 한다. 그 사람이 내가 한 그 낱말을 받아 말하면 받아 준
+    # 둘이 아는 것이면, 그 말 속에서 아직 배우는 낱말 — 가리키는 것이 있고(화면에 보이는 것·읽은 것·본 이름) 말할 수 있고 아직 내
+    # 말로 안 해 본 것 — 중 눈길이 갈 만한 것(content_word: 아는 것·덜 들은 것)을 가운데 두고 따라 한다. 그 사람이 내가 한 그 낱말을 받아 말하면 받아 준
     # 것이고 그 말은 그것에 대한 말이다(위 _hear_body — 엄마는 아기가 따라 한 낱말을 받아 되풀이해 주었다, Olson & Masur 2012,
     # J Child Lang 39 — 1;1·1;5·1;9, 초록만).
     def _echo_text(self, word, text, given=()):
@@ -3008,14 +3008,16 @@ class Baby:
             return None
         own = self._own_units()
         m, f = self._language()
-        env = getattr(self, "_env", None)
-        things = set(getattr(self, "read_pages", {}) or {}) | set(self._seen_names())
-        if env is not None:
-            things |= set(getattr(env.source, "vocab", ()) or ())
+        # 그것이 가리키는 것이 있는 낱말만: 지금 화면에 보이는 것·읽어 본 것·전에 본 이름. 사전에 있을 뿐인 낱말('마치'·'모든'·
+        # '것' 같은 것)은 아님 — 아이가 낱말을 따라 한 건 그 낱말과 가리키는 것이 새롭고 그 자리에서 그것이 뜻있을 때였다
+        # (Leonard 외 1979). 처음엔 사전 낱말도 넣었더니 LLM 부모의 말마다 '마치'·'모든'·'많이'·'내'를 따라 했다(158 씨앗 13).
+        view = self._in_view(getattr(self, "_env", None))
+        grounded = (set(getattr(self, "read_pages", {}) or {}) | set(self._seen_names()) | view
+                    | {str(n).rsplit(".", 1)[0] for n in view if n})
         names = self._sayable_names()
         cands = [s_ for s_ in m.segments(str(text)) if isinstance(s_, str) and not s_.startswith("~") and s_ != word
-                 and s_ in things and s_ not in own and s_ not in given and self._sayable(s_, f, names)]
-        return f.content_word(cands, self._known_words(), things) if cands else None
+                 and s_ in grounded and s_ not in own and s_ not in given and self._sayable(s_, f, names)]
+        return f.content_word(cands, self._known_words(), grounded) if cands else None
 
     # 바로 따라 하는 말의 길이(진행기록 153): 아이가 바로 따라 한 말은 어른 말보다 훨씬 짧았고 제 말보다도 길지 않았다 —
     # 2;8 아이의 따라 한 말 평균 3.02, 어른 말 6.13, 제 말 3.59(Stine & Bohannon 1983 — 한 아이, 3;0엔 따라 한 말 4.13이 제 말

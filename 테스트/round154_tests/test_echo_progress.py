@@ -44,7 +44,7 @@ def main():
         results.append(check(f"내 말로 해 본 게 없으면 바로 따라 할 수 있음({first})", first))
 
         bb._note_said("다리")                                # 내 말(물음·읽은 것 말하기 같은 것)로 '다리'
-        # (157부터: 눈길 간 낱말이 이미 내 말이면 그 말 속 아직 배우는 낱말을 따라 함 — 여기선 사전 낱말 '나무')
+        # (157부터: 눈길 간 낱말이 이미 내 말이면 그 말 속 아직 배우는 낱말 — 가리키는 것이 있는 것 — 을 따라 함. 여기선 없음)
         own_echo = bb._echo_text("다리", heard) if ll.SAY_ECHO in bb._responses_for("다리", frame, heard) else None
         bb._say(env, "나무", why=ll.SAY_ECHO)                # 바로 따라 해 본 '나무'
         echoed = ll.SAY_ECHO in bb._responses_for("나무", "가지 _ 다리 라면", heard)
