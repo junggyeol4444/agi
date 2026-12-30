@@ -348,11 +348,12 @@ class FrameLearner:
             return (a / (a + b) + (NEW_PULL if new else 0.0), -(a + b), -self.tries.get(o, 0), -order.index(o))
         return max(order, key=rank)
 
-    def acted_on(self, frame):
+    def acted_on(self, frame, only=None):
         """익은 말투인가: 빈자리를 둘러싼 말이 있는 말투('_ 찾아줘' — 낱말 하나뿐인 '_'은 아님)에서 그 자리의 것에 무언가
         해 보고(찾기·몸 동작·말) 통한 적이 있나(비슷한 말투에서 빌린 것 포함). 겪은 것은 바꾸지 않고 본다. 아이는 어른이
         익은 말로 무엇을 하겠다고 하면('Let's find the toma') 그 낱말이 가리키는 것이 눈앞에 없어도 그것으로 알아들었다
-        (Tomasello & Barton 1994, 24개월 / Tomasello·Strosberg·Akhtar 1996, 18개월) — 진행기록 143."""
+        (Tomasello & Barton 1994, 24개월 / Tomasello·Strosberg·Akhtar 1996, 18개월) — 진행기록 143.
+        only: 그 반응들로 통한 것만 봄(부탁 말투 — 찾기·몸 동작으로 해 본 말투, 진행기록 154)."""
         frame = self.current(frame)
         parts = frame.split() if isinstance(frame, str) else []
         if "_" not in parts or not [p for p in parts if p != "_" and not p.startswith("~")]:
@@ -360,7 +361,7 @@ class FrameLearner:
         own = self.values.get(frame) or {}
         b = self._backoff(frame)
         other = (self.values.get(b) or {}) if b is not None else {}
-        for o in OPTIONS:
+        for o in (only or OPTIONS):
             if o == JUST:
                 continue
             pa = _PRIOR[o][0]

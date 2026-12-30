@@ -2922,7 +2922,8 @@ class Baby:
 
     def _note_said(self, text, own=True):
         """내가 한 말의 조각을 '말해 본 것'에 더함. own: 방금 들은 말을 바로 따라 한 게 아니라 내 말(읽은 것·들은 것을 꺼내
-        말함·물음·스스로 말 걸기)이면 그 길이를 '내 말로 해 본 가장 긴 말'에 견줌(아래 _own_reach)."""
+        말함·물음·스스로 말 걸기)이면 그 길이를 '내 말로 해 본 가장 긴 말'에 견주고(아래 _own_reach), 그 낱말·낱말 잇기를
+        '내 말로 해 본 것'에 더함(아래 _in_progress)."""
         if not text:
             return
         m = self._language()[0]
@@ -2934,10 +2935,38 @@ class Baby:
             n = len(str(text).split())
             if n > (getattr(self, "own_said_max", 0) or 0):
                 self.own_said_max = n
+            seq, ou = self._word_seq(text), self._own_units()
+            for i in range(len(seq)):
+                for j in range(i + 1, len(seq) + 1):
+                    ou[" ".join(seq[i:j])] += 1
+
+    # 바로 따라 하는 것은 아직 내 말로 안 해 본 것(진행기록 154): 따라 하던 아이들에서 따라 한 낱말과 제 말로 쓴 낱말은 서로
+    # 다른 무리였고, 어떤 낱말은 따라 하다가 제 말로 쓰게 됐다(Bloom·Hood·Lightbown 1974 — 여섯 아이). 아이가 낱말을 따라 한
+    # 건 그 낱말과 그것이 가리키는 것이 새로울 때였다 — 따라 하기는 전에 없던 낱말을 남이 준 대로 써 보는 것(Leonard 외 1979, 실험
+    # 셋 — 초록만). 낱말을 따라 해서 새 낱말을 들이는 아이도, 아는 낱말로 된 말을 따라 해서 새 짜임을 들이는 아이도 있었다(Bloom
+    # 외 1974를 Snow 1989가 정리). 그래서 바로 따라 했을 때 나올 말이 이미 내 말로 해 본 낱말(여럿이면 그 낱말 잇기)뿐이면 따라
+    # 하기는 하지 않는다(정해 둔 수 없음 — 한 번이라도 내 말로 했으면). 153 씨앗 13: 부모가 같은 이야기를 이어 가면 이미 제 말로
+    # 하던 낱말을 걸음마다 따라 했다("감정" 6번 연달아 — 따라 한 말 17개 중 13개가 이미 제 말로 해 본 낱말뿐).
+    def _own_units(self):
+        """내 말(바로 따라 한 게 아닌 말)로 해 본 낱말과 낱말 잇기(차례대로 이어진 낱말들 → 횟수)."""
+        c = getattr(self, "own_units", None)
+        if not isinstance(c, Counter):
+            c = self.own_units = Counter(c or {})
+        return c
+
+    def _word_seq(self, text):
+        """말의 낱말 차례(붙은 끝부분을 뺀 조각들)."""
+        m = self._language()[0]
+        return [s for s in m.segments(str(text or "")) if isinstance(s, str) and s and not s.startswith("~")]
+
+    def _in_progress(self, text):
+        """그 말이 아직 배우는 중인가: 그 낱말(여럿이면 그 낱말 잇기)을 아직 내 말로 해 본 적이 없음(위)."""
+        seq = self._word_seq(text)
+        return bool(seq) and " ".join(seq) not in self._own_units()
 
     # 바로 따라 하는 말의 길이(진행기록 153): 아이가 바로 따라 한 말은 어른 말보다 훨씬 짧았고 제 말보다도 길지 않았다 —
-    # 2;8 아이의 따라 한 말 평균 3.02, 어른 말 6.13, 제 말 3.59(Stine & Bohannon 1983 — 한 아이), 여러 아이에서 제 말이 따라 한
-    # 말보다 길었다(Tager-Flusberg & Calkins 1990). 그래서 들은 말을 바로 따라 할 땐 내 말로 해 본 가장 긴 말만큼까지만 낸다
+    # 2;8 아이의 따라 한 말 평균 3.02, 어른 말 6.13, 제 말 3.59(Stine & Bohannon 1983 — 한 아이, 3;0엔 따라 한 말 4.13이 제 말
+    # 3.73보다 길었음 — 따라 한 말 수가 24개로 적음), 여러 아이에서 제 말이 따라 한 말보다 길었다(Tager-Flusberg & Calkins 1990). 그래서 들은 말을 바로 따라 할 땐 내 말로 해 본 가장 긴 말만큼까지만 낸다
     # (그 말로 해 본 게 아직 없으면 낱말 하나 — 정해 둔 수 없음, 내 말이 길어지는 만큼 따라 하는 말도 길어짐). 남기는 것은 눈길 간
     # 낱말과 그 언저리, 될 수 있으면 끝쪽: 아이는 힘준 음절과 끝에 오는 음절을 더 따라 했고(Blasdell & Jensen 1970), 힘준 낱말과
     # 그 낱말이 든 마디를 따라 했다(Risley & Reynolds 1970). 전엔 말해 본 조각이면 몇 개든 다 따라 해서, 부모가 아기 말을 받아
@@ -3069,6 +3098,11 @@ class Baby:
         word, how, about_mine = None, None, False
         # 익은 부탁 말투로 들리는 자리(그 사람이 그것을 두고 무엇을 바라는지 알아들음 — 아래 '익은 말투')
         acted = [c for c in content if f.acted_on(" ".join("_" if s_ == c else s_ for s_ in segs))]
+        # 그중 부탁 말투: 그 자리의 것에 몸으로(찾기·몸 동작) 해 보고 통한 말투('과일 열어 봐'). 말로만 대답해 본 말투(설명을
+        # 듣고 '몰라' 해 본 말 같은 것)는 부탁이 아니다 — 154에서 따라 하기가 줄자 알려 주는 말 자체에 '몰라'가 통한 적이 생겨,
+        # '몰라' 바로 뒤에 이어 준 설명을 새 이야기로 들었음(round119 시험 12b).
+        asked_to = [c for c in acted
+                    if f.acted_on(" ".join("_" if s_ == c else s_ for s_ in segs), only=(ll.SEEK,) + ll.BODY)]
         # 그 사람이 내 차례 바로 뒤에 하던 이야기를 새 말로 이어 갔나(받아 줌 — 아래). 눈길이 어디로 가든 그 사람이 한 일이다.
         continued = bool(same_exchange and topic and topic in content
                          and not self._says_again(segs, text, pend_.get("text"))
@@ -3099,7 +3133,7 @@ class Baby:
             word, how = topic_att, "하던 이야기"
         elif shown:
             word, how = f.content_word(shown, self._known_words(), things), "같이 보는 것"
-        elif topic_att and right_after and invited and not question and not acted:
+        elif topic_att and right_after and invited and not question and not asked_to:
             # 내가 묻거나 모른다고 한 바로 뒤에 그 사람이 이어 한 말은, 그것을 다시 말하지 않아도 하던 이야기의 그것이다 —
             # 물은 것에 대한 대답·설명('사과가 뭐야?' → '몰라' → '빨갛고 둥근 과일. 나무에서 열린다.' — 아는 낱말이 들어
             # 있어도). '맞아·아니야'에 바로 이어 한 말도(Tomasello & Akhtar 1995, 진행기록 142). 묻는 말(끝이 올라감)이나 익은
@@ -3229,7 +3263,10 @@ class Baby:
             out.append(ll.SAY_READ)
         if self._heard_sayable(word):
             out.append(ll.SAY_HEARD)
-        if self._reproduce(text, word) if text else self._sayable(word):
+        # 바로 따라 하기: 따라 하면 나올 말(내 말 길이만큼 — 153)이 아직 배우는 중일 때만(154)
+        echo = (self._reproduce(text, word, limit=self._own_reach()) if text
+                else (word if self._sayable(word) else None))
+        if echo and self._in_progress(echo):
             out.append(ll.SAY_ECHO)
         if self._usable_question_frames():
             out.append(ll.SAY_ASK)
@@ -5317,7 +5354,7 @@ class Baby:
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
         "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "concept_state", "hypothesis_state", "imitation_state", "hand_state", "private_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "social_state", "map_state", "milestone_state", "plan_state", "chunk_state", "know_state", "run_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "outside_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
-        "cross_sit_state", "said_units", "own_said_max",
+        "cross_sit_state", "said_units", "own_said_max", "own_units",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
