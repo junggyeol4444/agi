@@ -2437,6 +2437,7 @@ class Baby:
             rec["understood"] = answered
             if answered and not self._empty_reply(rec["text"]):
                 learned_now = word
+                self._note_shared(ans.get("asked"), word, rec["from"])   # 알아듣고 알맹이 있게 대답함: 둘이 아는 것(156)
             if ans.get("recast"):
                 self._hear_recast(ans["recast"], word)
             if answered:
@@ -3235,7 +3236,13 @@ class Baby:
         elif pend_:
             self._end_exchange(None)              # 다른 사람이 말하거나 오래 지남: 앞의 주고받음은 반응 없이 끝
         # 반응 고르기(그 말투에서 겪은 결과로) — 지금 들은 말은 아직 '들은 것'에 넣기 전
-        allowed = self._responses_for(word, frame, text, given=pend_.get("given") if same_exchange else None)
+        # 이 주고받음에서 받아 준 내 말(155)과 물음 칸에서 그 사람과 나눈 것(156) — 이미 둘이 아는 것
+        given_ = set(pend_.get("given") or ()) if same_exchange else set()
+        if source in self.PERSON_SOURCES:
+            sh_ = getattr(self, "_talk_shared", None) or {}
+            if sh_.get("source") == source and self.lived - sh_.get("tick", -10 ** 9) <= self.UTTERANCE_PATIENCE:
+                given_ |= set(sh_.get("words") or ())
+        allowed = self._responses_for(word, frame, text, given=sorted(given_) or None)
         if about_mine and pend_.get("said") and ll.SAY_AGAIN not in allowed:
             allowed.append(ll.SAY_AGAIN)          # 방금 내가 한 말이 있다: 다시 해 볼 수 있음(언제 통하는지는 겪어서)
         option = f.choose(frame, allowed=allowed, heard=True)
@@ -3527,23 +3534,88 @@ class Baby:
             for frame in g.get("private_frames") or []:
                 st["done"][frame] = st["done"].get(frame, 0) + 1
 
-    def _speak_self(self, word):
-        """스스로 말 걸기: 할 수 있는 말 중에서 겪은 결과로 고름. (친 말, 고른 반응)"""
+    def _speak_self(self, word, env=None):
+        """스스로 말 걸기: 할 수 있는 말 중에서 겪은 결과로 고름. (친 말, 고른 반응). env: 말을 걸 세상 — 주면 그 사람과
+        이미 둘이 아는 것은 다시 꺼내지 않고, 마음에 둔 것이 다 아는 것이면 화면에서 아직 안 나눈 것으로 눈길을 옮긴다(156)."""
         import language_learning as ll
         f = self._language()[1]
-        allowed = []
-        if self._usable_question_frames():
-            allowed.append(ll.SAY_ASK)
-        if self._sayable(word):
-            allowed.append(ll.SAY_ECHO)
-        if self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word):
-            allowed.append(ll.SAY_READ)
+        who = getattr(getattr(env, "person", None), "kind", None) if env is not None else None
+        given = self._shared_now(who) if env is not None else set()
+        allowed = self._self_talk_options(word, given)
+        if not allowed and given and env is not None:
+            nxt = self._next_to_share(env, given)
+            if nxt:
+                env.focus = word = nxt                 # 그다음 새것으로 눈길이 감(가리키듯)
+                allowed = self._self_talk_options(word, given)
         self._asked_frame = None
         if not allowed:
-            return "…", None                          # 아직 할 수 있는 말이 없다(소리만 — 진행기록 135)
+            return "…", None                          # 할 수 있는 말이 없다(소리만 — 진행기록 135)
         opt = f.choose(self.SELF_TALK, allowed=allowed)
         text, _ = self._say_content(opt, word)
         return text, opt
+
+    def _self_talk_options(self, word, given=()):
+        """스스로 말 걸 때 할 수 있는 것: 물음·그 낱말·읽은 것 — 이미 둘이 아는 것(given)은 빼고(156)."""
+        import language_learning as ll
+        fresh = not ({word, str(word).rsplit(".", 1)[0]} & set(given))
+        allowed = []
+        if self._usable_question_frames() and fresh:
+            allowed.append(ll.SAY_ASK)
+        if self._sayable(word) and fresh:
+            allowed.append(ll.SAY_ECHO)
+        read = self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word)
+        if read and self._informative(read, given):
+            allowed.append(ll.SAY_READ)
+        return allowed
+
+    # 스스로 거는 말도 받아 준 것은 다시 꺼내지 않음(진행기록 156): 12개월 아기는 어른이 같이 보고 반겨 주면 다음 일에서 더 자주
+    # 가리켰고, 어른이 아기만 보거나 그것만 보면(제대로 받아 주지 않으면) 같은 일에서 가리키기를 되풀이했다(Liszkowski·Carpenter·
+    # Henning·Striano·Tomasello 2004, Dev Sci 7 — PubMed 초록만). 아이는 알맹이 있는 대답을 못 들었을 때 다시 물었다(Chouinard
+    # 2007). 가장 새것을 말한 뒤에도 말을 이어 가면 그다음 새것을 말했다(Baker & Greenfield 1988 — 155). 그래서 내가 물음 칸에 친
+    # 말에 그 사람이 알아듣고 알맹이 있게 대답하면 그 말의 낱말과 물은 것은 그 사람과 이미 둘이 아는 것이 된다(이야기가 이어지는
+    # 동안 — 그 사람과 나눈 지 UTTERANCE_PATIENCE걸음이 지나면 다시 새것). 스스로 말을 걸 때 마음에 둔 것이 이미 둘이 아는 것이면
+    # 화면에서 아직 안 나눈 것 중 가장 궁금한 것으로 눈길을 옮겨 그것을 말하고, 그런 게 없으면 소리만 낸다. 못 알아들었거나 알맹이
+    # 없는 대답('몰라' 같은 것)이었으면 다시 물을 수 있다. 같은 사람과 주고받는 중에 받아 준 말(155)도 둘이 아는 것.
+    # 153 씨앗 13: 물음 칸에 친 말 44개 중 24개가 대답을 들은 지 40걸음 안에 같은 말('내파일' 6번 등), 155: 31개 중 22개.
+    def _note_shared(self, text, word, who):
+        """그 사람이 내가 친 말을 알아듣고 알맹이 있게 대답함: 그 말의 낱말과 물은 것은 이제 그 사람과 둘이 아는 것(위)."""
+        keep = self._shared_now(who)
+        keep |= set(self._word_seq(text))
+        if word:
+            keep |= {word, str(word).rsplit(".", 1)[0]}
+        self._talk_shared = {"source": who, "words": sorted(keep), "tick": self.lived}
+
+    def _shared_now(self, who=None):
+        """그 사람과 지금 이야기에서 이미 둘이 아는 낱말: 물음 칸에 친 말에 받은 대답(위) + 주고받는 중에 받아 준 말(155)."""
+        out = set()
+        sh = getattr(self, "_talk_shared", None) or {}
+        if sh and (who is None or sh.get("source") == who) and self.lived - sh.get("tick", -10 ** 9) <= self.UTTERANCE_PATIENCE:
+            out |= set(sh.get("words") or ())
+        pend = getattr(self, "pending_utterance", None) or {}
+        if (pend.get("given") and (who is None or pend.get("source") == who)
+                and self.lived - pend.get("tick", -10 ** 9) < self.UTTERANCE_PATIENCE):
+            out |= set(pend["given"])
+        return out
+
+    def _next_to_share(self, env, given):
+        """화면에서 아직 그 사람과 나누지 않은 것 중 말할 수 있고 가장 궁금한 것(없으면 None)."""
+        import computer_world as cw
+        scr = getattr(env, "screen", None)
+        if scr is None:
+            return None
+        vocab = getattr(getattr(env, "source", None), "vocab", set()) or set()
+        cands = []
+        for t_ in scr.visible():
+            name = scr.resolve(t_) or cw.strip_josa(t_, vocab) or t_
+            stem = str(name).rsplit(".", 1)[0]
+            if not name or name in cands or {name, stem} & set(given):
+                continue
+            if self._sayable(name) or self._sayable(stem):
+                cands.append(name)
+        if not cands:
+            return None
+        interest = self._computer_interest(env)
+        return max(cands, key=lambda n: (interest(n), -cands.index(n)))
 
     def _watch_demo(self, env, demo):
         """사람이 직접 해 보였다: 주고받던 말투에 그 동작(몸:…)이 맞는 반응이라는 걸 보고 배운다(남이 하는 걸 보고 배움)."""
@@ -4382,6 +4454,8 @@ class Baby:
             if page and not self._empty_reply(text):
                 rec["matches_reading"] = (text == page.get("text"))
             self.heard_answers.setdefault(word, []).append(rec)
+            if not self._empty_reply(text):
+                self._note_shared(q.get("asked"), word, who)          # 알아듣고 알맹이 있게 대답함: 둘이 아는 것(156)
             self._note_answer_shape(q.get("frame"), word, text)
             self._heard_why(word, text)
             self._clog(f"👂 '{word}' {name}에게 들음: {text[:40]}")
@@ -4574,7 +4648,7 @@ class Baby:
             if why and w.focus == why["word"]:
                 w.ask_text, self._asked_frame = self._compose_question(w.focus, frame=why["frame"])
             else:
-                w.ask_text, self._said_self = self._speak_self(w.focus)
+                w.ask_text, self._said_self = self._speak_self(w.focus, env=w)
             self._note_said(w.ask_text)               # 물음칸에 친 말도 말해 본 것(진행기록 148)
         elif action == "type" and hasattr(w, "keyboard_keys"):
             w.type_keys = self._hand_keys_for(w.focus, w)      # 손이 누를 글쇠(아는 글자만 제대로)
