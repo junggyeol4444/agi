@@ -3030,6 +3030,18 @@ class Baby:
         """바로 따라 할 때 낼 수 있는 낱말 수: 내 말로 해 본 가장 긴 말(아직 없으면 1)."""
         return max(1, int(getattr(self, "own_said_max", 0) or 0))
 
+    # 내 말은 해 본 것보다 한 낱말 더까지(진행기록 160): 읽은 것·들은 것을 꺼내 말할 땐 지금껏 말해 본 조각이면 다 냈다. 그러자
+    # 따라 하며 낱말을 하나씩 말해 보던 아기가 들은 목록을 통째로 꺼내 열한 낱말을 한 번에 말했고("널다 txt 다림질 txt 빨래 txt
+    # 삶다 txt 세탁 txt 것"), 그 뒤로 따라 하는 말도 그만큼 길어졌다(157 보탬 씨앗 13, 700걸음께 — 내 말의 가장 긴 것 5 → 11).
+    # 아이의 말은 한 낱말 → 두 낱말 → … 차츰 길어지고(Brown 1973 — 평균 길이와 가장 긴 말로 단계를 나눔, 첫 단계는 평균 1~2), 한
+    # 낱말 시기에도 말에 몸짓을 붙여 한 요소를 더했고 그것이 두 낱말 말에 앞섰으며, 새 짜임을 처음 낼 때도 몸짓으로 한 요소를 더했다
+    # (Özçalışkan & Goldin-Meadow 2009, Lang Cogn Process 24 — 40명, 14~34개월, 초록만).
+    # 그래서 기억에서 꺼내 하는 내 말은 지금껏 내 말로 해 본 가장 긴 것보다 한 낱말 더까지만(처음엔 낱말 하나) — 해 볼수록 한
+    # 낱말씩 늘어남. 바로 따라 하는 말은 그대로 내 말의 가장 긴 것까지(153).
+    def _own_limit(self):
+        """기억에서 꺼내 하는 내 말(읽은 것·들은 것)의 낱말 수: 내 말로 해 본 가장 긴 것 + 1(처음엔 1)."""
+        return int(getattr(self, "own_said_max", 0) or 0) + 1
+
     def _reproduce(self, text, word=None, limit=None):
         """기억한 말(들은 말·읽은 글)을 입으로 낼 때 나오는 말: 지금 배우는 낱말(word)과 전에 말해 본 조각만 차례대로(위).
         limit: 낼 낱말 수(바로 따라 할 때 — 위 _own_reach). 낼 게 없으면 None."""
@@ -3099,7 +3111,7 @@ class Baby:
         낱말 — 주면 새것이 있는 말만(진행기록 155)."""
         out = []
         for r in self._heard_about(word):
-            said = self._reproduce(r.get("text"), word)
+            said = self._reproduce(r.get("text"), word, limit=self._own_limit())
             if said and (given is None or self._informative(said, given)):
                 out.append(dict(r, said=said))
         return out
@@ -3356,7 +3368,7 @@ class Baby:
         out = [ll.JUST] + list(self.BODY_ACTIONS)
         if f.evidence(frame, ll.SEEK)[0] >= 1:
             out.append(ll.SEEK)
-        read = self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word)
+        read = self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word, limit=self._own_limit())
         if read and self._informative(read, given):
             out.append(ll.SAY_READ)
         if self._heard_sayable(word, given):
@@ -3368,8 +3380,12 @@ class Baby:
             out.append(ll.SAY_ECHO)
         if self._usable_question_frames():
             out.append(ll.SAY_ASK)
-        if self._sayable_text("몰라"):
-            out.append(ll.SAY_DUNNO)                 # 사람이 '몰라' 하는 걸 되풀이해 들은 뒤에야(진행기록 135)
+        # '몰라'는 물음에 하는 대답(진행기록 161): 사람이 '몰라' 하는 걸 되풀이해 들은 뒤에야(135), 그리고 들은 말이 물음일 때만.
+        # 아이의 첫 낱말은 대개 엄마가 그 낱말을 가장 자주 쓰던 자리에서 쓰였다 — 처음 쓰임은 자리에 묶여 있음(Harris·Barrett·Jones·
+        # Brookes 1988, J Child Lang 15 — 네 쌍, 초록만). 아기가 '몰라'를 들은 건 묻고 나서 대답으로였다. 157 보탬 씨앗 13(860~910걸음):
+        # LLM 부모가 걸음마다 말을 걸자 설명하는 말에도 '몰라'를 30번 넘게 했다(155로 새것 없는 말을 막자 늘 되는 '몰라'만 남음).
+        if self._sayable_text("몰라") and str(text or "").rstrip().endswith(("?", "？")):
+            out.append(ll.SAY_DUNNO)
         return out
 
     # 알맹이 없는 대답 — 겪어서 앎(진행기록 137). 전에는 '몰라'·'응'·'응?'이 아무것도 알려 주지 않는 말이라는 걸 처음부터
@@ -3412,7 +3428,7 @@ class Baby:
         import language_learning as ll
         f = self._language()[1]
         if option == ll.SAY_READ:
-            return self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word) or "…", None
+            return self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word, limit=self._own_limit()) or "…", None
         if option == ll.SAY_HEARD:
             r = f.pick_heard(self._heard_sayable(word, given))
             return (r.get("said"), r.get("how") or "들음") if r else ("…", None)
@@ -3636,7 +3652,7 @@ class Baby:
             allowed.append(ll.SAY_ASK)
         if self._sayable(word) and fresh:
             allowed.append(ll.SAY_ECHO)
-        read = self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word)
+        read = self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word, limit=self._own_limit())
         if read and self._informative(read, given):
             allowed.append(ll.SAY_READ)
         return allowed
