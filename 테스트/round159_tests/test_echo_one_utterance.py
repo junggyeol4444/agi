@@ -38,7 +38,7 @@ def main():
         results.append(check(f"같은 낱말은 한 번만: '{once}'", once == "강 물"))
 
         bb.own_said_max = 2
-        bb._note_said("다른")                               # 내 말로 '다른'을 해 본 아기(따라 하는 말도 내 말을 내는 길로 — 163)
+        bb._note_said("물")                                 # 내 말로 '물'을 해 본 아기 — 따라 할 새것은 '물'이 든 잇기(163·165)
         last = bb._say_content(ll.SAY_ECHO, "물", "강 다른 것. 물 좋다")[0]
         results.append(check(f"그 낱말이 든 마디에서만 따라 함: '{last}'", last == "물"))
 
