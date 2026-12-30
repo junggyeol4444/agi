@@ -2445,7 +2445,12 @@ class Baby:
             self._heard_why(word, rec["text"])
             self._clog(f"👂 '{word}' 물어봄 — 들은 말: {str(rec['text'])[:40]}")
             g = self.current_goal or {}
-            if (g.get("word") == word and g.get("from") in ("self", "retry") and answered
+            # 스스로 궁금해서 하던 일·가설을 확인하러 간 일은 물어서 알맹이 있는 대답을 들었으면 한 것이다(가설은 바로 위에서 그
+            # 대답으로 확인함). 아이는 모르는 게 생기면 물어서 필요한 걸 얻고, 얻은 걸로 문제를 풀었다 — 알맹이 있는 대답을 못
+            # 들으면 계속 물었다(Chouinard 2007). 사람은 많은 것을 남의 말로 배운다(Harris·Koenig·Corriveau·Jaswal 2018).
+            # 전엔 가설 확인 일은 빼서, 시작 찾기 칸에 치면 이름이 같은 폴더가 열리는 '수'를 150걸음 동안 못 끝내고 그 사이
+            # '수'를 23번 물어 대답을 들었다(진행기록 151 잰 것 — 진행기록 152).
+            if (g.get("word") == word and g.get("from") in ("self", "retry", "hypothesis") and answered
                     and not self._empty_reply(rec["text"])):
                 self._finish_goal(True, "물어서 들음")
         self._see_person(env, tick)
@@ -2915,8 +2920,9 @@ class Baby:
             c = self.said_units = Counter(c or {})
         return c
 
-    def _note_said(self, text):
-        """내가 한 말의 조각을 '말해 본 것'에 더함."""
+    def _note_said(self, text, own=True):
+        """내가 한 말의 조각을 '말해 본 것'에 더함. own: 방금 들은 말을 바로 따라 한 게 아니라 내 말(읽은 것·들은 것을 꺼내
+        말함·물음·스스로 말 걸기)이면 그 길이를 '내 말로 해 본 가장 긴 말'에 견줌(아래 _own_reach)."""
         if not text:
             return
         m = self._language()[0]
@@ -2924,10 +2930,25 @@ class Baby:
         for seg in set(m.segments(str(text))):
             if isinstance(seg, str) and seg:
                 c[seg] += 1
+        if own:
+            n = len(str(text).split())
+            if n > (getattr(self, "own_said_max", 0) or 0):
+                self.own_said_max = n
 
-    def _reproduce(self, text, word=None):
+    # 바로 따라 하는 말의 길이(진행기록 153): 아이가 바로 따라 한 말은 어른 말보다 훨씬 짧았고 제 말보다도 길지 않았다 —
+    # 2;8 아이의 따라 한 말 평균 3.02, 어른 말 6.13, 제 말 3.59(Stine & Bohannon 1983 — 한 아이), 여러 아이에서 제 말이 따라 한
+    # 말보다 길었다(Tager-Flusberg & Calkins 1990). 그래서 들은 말을 바로 따라 할 땐 내 말로 해 본 가장 긴 말만큼까지만 낸다
+    # (그 말로 해 본 게 아직 없으면 낱말 하나 — 정해 둔 수 없음, 내 말이 길어지는 만큼 따라 하는 말도 길어짐). 남기는 것은 눈길 간
+    # 낱말과 그 언저리, 될 수 있으면 끝쪽: 아이는 힘준 음절과 끝에 오는 음절을 더 따라 했고(Blasdell & Jensen 1970), 힘준 낱말과
+    # 그 낱말이 든 마디를 따라 했다(Risley & Reynolds 1970). 전엔 말해 본 조각이면 몇 개든 다 따라 해서, 부모가 아기 말을 받아
+    # 하나씩 늘려 말하면 따라 한 말도 같이 길어졌다(149 씨앗 13 "게 게 메모장 게 …" 15낱말, 151 "미니 몸 감각 몸 몸 긁고").
+    def _own_reach(self):
+        """바로 따라 할 때 낼 수 있는 낱말 수: 내 말로 해 본 가장 긴 말(아직 없으면 1)."""
+        return max(1, int(getattr(self, "own_said_max", 0) or 0))
+
+    def _reproduce(self, text, word=None, limit=None):
         """기억한 말(들은 말·읽은 글)을 입으로 낼 때 나오는 말: 지금 배우는 낱말(word)과 전에 말해 본 조각만 차례대로(위).
-        낼 게 없으면 None."""
+        limit: 낼 낱말 수(바로 따라 할 때 — 위 _own_reach). 낼 게 없으면 None."""
         if not text or not str(text).strip():
             return None
         import language_learning as ll
@@ -2944,6 +2965,17 @@ class Baby:
                 out.append(seg)
         if word and not str(word).startswith("~") and word not in segs:
             out = [word] + out                              # 그 낱말에 대해 읽은·들은 말에 낱말이 없으면 낱말부터
+        if limit:
+            words = []                                      # 낱말 = 조각 하나 + 붙은 끝부분들
+            for seg in out:
+                if seg.startswith("~") and words:
+                    words[-1].append(seg)
+                else:
+                    words.append([seg])
+            if len(words) > limit:
+                at = next((i for i, w_ in enumerate(words) if w_ and w_[0] == word), None)
+                start = len(words) - limit if at is None else min(at, len(words) - limit)
+                out = [seg for w_ in words[start:start + limit] for seg in w_]   # 눈길 간 낱말을 품은 끝쪽 마디
         return ll.SpeechLearner.render(out) or None
 
     def _usable_question_frames(self):
@@ -3250,8 +3282,9 @@ class Baby:
             r = f.pick_heard(self._heard_sayable(word))
             return (r.get("said"), r.get("how") or "들음") if r else ("…", None)
         if option == ll.SAY_ECHO:
-            # 들은 말 따라 하기(스스로 말할 땐 그 낱말)
-            said = self._reproduce(text, word) if text else (word if self._sayable(word) else None)
+            # 들은 말 따라 하기(스스로 말할 땐 그 낱말) — 바로 따라 할 땐 내 말로 해 본 만큼까지만(진행기록 153)
+            said = (self._reproduce(text, word, limit=self._own_reach()) if text
+                    else (word if self._sayable(word) else None))
             return said or "…", None
         if option == ll.SAY_ASK:
             q, self._asked_frame = self._compose_question(word)
@@ -3752,7 +3785,8 @@ class Baby:
             else:
                 env.agent_say(text)
         self._spoke_tick = self.lived
-        self._note_said(text)                     # 말해 본 조각(진행기록 148)
+        import language_learning as ll
+        self._note_said(text, own=why != ll.SAY_ECHO)   # 말해 본 조각(진행기록 148), 바로 따라 한 말은 내 말 길이로 안 침(153)
         if who == "human" and not getattr(self, "_in_chat", False):
             log = getattr(self, "said_log", None)
             if not isinstance(log, list):
@@ -4292,6 +4326,14 @@ class Baby:
             self._note_answer_shape(q.get("frame"), word, text)
             self._heard_why(word, text)
             self._clog(f"👂 '{word}' {name}에게 들음: {text[:40]}")
+            # 부모 자리(사용자·올라마)의 대답도 세상 속 사람의 대답처럼 듣는다(진행기록 152): 그 대답으로 가설을 확인하고, 그것을
+            # 하던 일(스스로 궁금했던 것·가설 확인)이었으면 물어서 알맹이 있는 대답을 들었으니 한 것이다(Chouinard 2007). 전엔 이
+            # 두 가지를 세상 속 대답(가짜 부모)에서만 해서, LLM 부모에게 '수'를 23번 물어 대답을 듣고도 그 일을 150걸음 못 끝냈다.
+            self._hear_for_hypotheses(word, text, self.lived)
+            g = self.current_goal or {}
+            if (g.get("word") == word and g.get("from") in ("self", "retry", "hypothesis")
+                    and not self._empty_reply(text)):
+                self._finish_goal(True, "물어서 들음")
             if save:
                 self.save()
             return {"applied": True, "word": word, "understood": True, "heard": text}
@@ -5275,7 +5317,7 @@ class Baby:
         "relations", "isa", "causes", "doubts", "concept_web",
         "grounding", "metaphors", "talk_topics", "partner_said", "first_words",
         "goal_log", "indirect_knowledge", "language_state", "open_questions", "open_problems", "solved_problems", "concept_state", "hypothesis_state", "imitation_state", "hand_state", "private_state", "recall_state", "sleep_state", "surprise_state", "lp_state", "frame_shapes", "emotion_state", "social_state", "map_state", "milestone_state", "plan_state", "chunk_state", "know_state", "run_state", "pending_utterance", "computer_log_total", "read_pages", "heard_answers", "current_goal", "goal_history", "computer_log", "computer_env_state", "outside_state", "teaching_events", "unlabeled_observations", "pending_sensory_forecast", "pending_attention_forecasts", "pending_cross_forecast", "passive_prediction", "labeled_observations", "observed_event_ids", "observed_event_fingerprints", "label_corrections", "reobservation_requests",
-        "cross_sit_state", "said_units",
+        "cross_sit_state", "said_units", "own_said_max",
     ]
 
     def _memory_snapshot(self, checkpoint=None):
