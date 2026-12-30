@@ -2995,13 +2995,14 @@ class Baby:
         if not text:
             return word if self._sayable(word) else None
         tgt = self._echo_target(word, text, given) or word
-        return self._reproduce(self._utterance_with(text, tgt), tgt, limit=self._own_reach())
+        return self._reproduce(self._utterance_with(text, tgt), tgt, limit=self._own_reach(), own=True, echo=True)
 
     def _echo_target(self, word, text, given=()):
         """따라 할 때 가운데 둘 낱말(위): 눈길 간 낱말을 가운데 둔 말이 아직 배우는 중(낱말이든 낱말 잇기든 — 154)이고 새것이
         있으면(155) 그 낱말, 아니면 그 말 속에서 아직 배우는 낱말, 그런 것도 없으면 None."""
         given = set(given or ())
-        mine = self._reproduce(self._utterance_with(text, word), word, limit=self._own_reach()) if text else word
+        mine = (self._reproduce(self._utterance_with(text, word), word, limit=self._own_reach(), own=True, echo=True)
+                if text else word)
         if mine and self._in_progress(mine) and self._informative(mine, given):
             return word
         if not text:
@@ -3026,6 +3027,12 @@ class Baby:
     # 낱말과 그 언저리, 될 수 있으면 끝쪽: 아이는 힘준 음절과 끝에 오는 음절을 더 따라 했고(Blasdell & Jensen 1970), 힘준 낱말과
     # 그 낱말이 든 마디를 따라 했다(Risley & Reynolds 1970). 전엔 말해 본 조각이면 몇 개든 다 따라 해서, 부모가 아기 말을 받아
     # 하나씩 늘려 말하면 따라 한 말도 같이 길어졌다(149 씨앗 13 "게 게 메모장 게 …" 15낱말, 151 "미니 몸 감각 몸 몸 긁고").
+    # 따라 하는 말도 내 말을 내는 길로(진행기록 163): 162로 기억에서 꺼내 하는 내 말이 전에 한 말에서 한 군데만 바꾼 것이 되자
+    # 내 말은 한두 낱말인데 바로 따라 한 말은 늘 세 낱말까지 나왔다(162 이어 살기 씨앗 13, 350걸음: 내 말 11개 모두 두 낱말 이하,
+    # 따라 한 말 22개 중 12개가 세 낱말 — "네 모든 것", "공과금 것 생활"). 아이들(보통 아이·다운 증후군·자폐 아이 넷씩, 1년)의
+    # 제 말은 거의 늘 따라 한 말보다 길었고 더 앞선 짜임을 담았다(Tager-Flusberg & Calkins 1990, J Child Lang 17:591 — 초록만).
+    # 그래서 바로 따라 하는 말도 내 말과 같은 길로 낸다: 전에 한 내 말에서 한 군데만 바꾼 것(162 — 따라 하는 낱말을 덧붙이거나
+    # 바꿔 넣음), 그리고 길이는 내 말로 해 본 가장 긴 말까지(위). 새 짜임은 내 말에서 먼저 나오고 따라 하는 말은 그 뒤를 따른다.
     def _own_reach(self):
         """바로 따라 할 때 낼 수 있는 낱말 수: 내 말로 해 본 가장 긴 말(아직 없으면 1)."""
         return max(1, int(getattr(self, "own_said_max", 0) or 0))
@@ -3041,7 +3048,7 @@ class Baby:
     # 아이의 말은 한 낱말 → 두 낱말 → … 차츰 길어진다(Brown 1973). 그래서 기억에서 꺼내 하는 내 말은: 낱말 하나는 늘 되고, 여러
     # 낱말이면 전에 내 말로 한 낱말 잇기(그 일부도) 그대로, 그 앞이나 끝에 낱말 하나 덧붙인 것, 그 한 자리에 다른 낱말을 바꿔 넣은
     # 것만 — 들은·읽은 차례대로, 그중 가장 긴 것(같으면 끝쪽). 정해 둔 길이는 없다: 가장 긴 말은 전에 한 가장 긴 말에 하나를 덧붙일
-    # 때만 늘어난다. 바로 따라 하는 말은 그대로 내 말의 가장 긴 것까지(153).
+    # 때만 늘어난다. 바로 따라 하는 말도 같은 길로, 내 말의 가장 긴 것까지(153·163).
     def _own_index(self):
         """내 말로 해 본 낱말 잇기를 그 안의 낱말로 찾기(낱말 → 잇기들). 내 말이 늘 때만 다시 만듦."""
         own = self._own_units()
@@ -3056,20 +3063,66 @@ class Baby:
         self._own_idx_cache = (own, len(own), idx)
         return idx
 
-    def _own_fit(self, heads, at):
+    def _own_frames(self):
+        """내 말로 해 본 낱말 잇기의 한 자리를 비운 꼴들('봄 날씨' → '_ 날씨'·'봄 _') — 한 자리 바꿔 넣기(162)."""
+        own = self._own_units()
+        c = getattr(self, "_own_frames_cache", None)
+        if c is not None and c[0] is own and c[1] == len(own):
+            return c[2]
+        fr = set()
+        for u in own:
+            seq = str(u).split()
+            if len(seq) >= 2:
+                for i in range(len(seq)):
+                    fr.add(" ".join(seq[:i] + ["_"] + seq[i + 1:]))
+        self._own_frames_cache = (own, len(own), fr)
+        return fr
+
+    def _changes_from_own(self, seq):
+        """그 낱말 차례가 전에 한 내 말에서 몇 군데 바뀌었나(162): 0 그대로, 1 앞이나 끝에 하나 덧붙임·한 자리 바꿔 넣음·처음
+        하는 낱말 하나, 그보다 많으면 None."""
+        own = self._own_units()
+        if " ".join(seq) in own:
+            return 0
+        if len(seq) <= 1:
+            return 1
+        if " ".join(seq[1:]) in own or " ".join(seq[:-1]) in own:
+            return 1
+        fr = self._own_frames()
+        if any(" ".join(seq[:i] + ["_"] + seq[i + 1:]) in fr for i in range(len(seq))):
+            return 1
+        return None
+
+    def _own_fit(self, heads, at, limit=None, contiguous=False):
         """꺼내 말할 낱말 자리(위): heads(들은·읽은 차례의 낱말 — 같은 낱말 없음) 중 at(눈길 간 낱말 자리)을 품고 전에 한 내 말에서
-        한 군데만 바뀐 것 중 가장 긴 것(같으면 끝쪽). 그런 게 없으면 그 낱말 하나."""
+        한 군데만 바뀐 것 중 가장 긴 것 — 같으면 덜 바뀐 것(아이 말은 대개 전에 통째로 한 말), 그다음 끝쪽. limit: 그보다 긴 것은
+        안 냄. contiguous: 바로 따라 할 때(163) — 들은 차례에서 이어진 마디만, 같은 길이면 끝쪽(아이는 끝에 오는 것을 더 따라 했다
+        — 153). 그런 게 없으면 그 낱말 하나."""
         n = len(heads)
-        pos = {h: i for i, h in enumerate(heads)}
-        idx = self._own_index()
         best = []
 
-        def consider(ps):
+        def consider(ps, ch):
             if at is not None and at not in ps:
                 return
-            if not best or (len(ps), ps[-1], ps[0]) > (len(best[0]), best[0][-1], best[0][0]):
-                best[:] = [ps]
+            if limit and len(ps) > limit:
+                return
+            key = (len(ps), ps[-1], ps[0]) if contiguous else (len(ps), -ch, ps[-1], ps[0])
+            if not best or key > best[0]:
+                best[:] = [key, ps]
 
+        if contiguous:
+            for i in range(n):
+                for j in range(i, n):
+                    if limit and j - i + 1 > limit:
+                        break
+                    if at is not None and not i <= at <= j:
+                        continue
+                    ch = self._changes_from_own(list(heads[i:j + 1]))
+                    if ch is not None:
+                        consider(list(range(i, j + 1)), ch)
+            return best[1] if best else ([at] if at is not None else ([n - 1] if n else []))
+        pos = {h: i for i, h in enumerate(heads)}
+        idx = self._own_index()
         units = set()
         for h in heads:
             units.update(idx.get(h, ()))
@@ -3077,15 +3130,15 @@ class Baby:
             k = len(u)
             ps = [pos.get(x) for x in u]
             if None not in ps and all(a < b for a, b in zip(ps, ps[1:])):
-                consider(ps)                                    # 전에 한 말 그대로
+                consider(ps, 0)                                 # 전에 한 말 그대로
                 if at is not None and at not in ps:
                     if at < ps[0] or at > ps[-1]:
-                        consider(sorted(ps + [at]))             # 앞이나 끝에 그 낱말을 덧붙임
+                        consider(sorted(ps + [at]), 1)          # 앞이나 끝에 그 낱말을 덧붙임
                 else:
                     if ps[-1] + 1 < n:
-                        consider(ps + [ps[-1] + 1])             # 끝에 낱말 하나 덧붙임
+                        consider(ps + [ps[-1] + 1], 1)          # 끝에 낱말 하나 덧붙임
                     if ps[0] >= 1:
-                        consider([ps[0] - 1] + ps)              # 앞에 낱말 하나 덧붙임
+                        consider([ps[0] - 1] + ps, 1)           # 앞에 낱말 하나 덧붙임
             if k < 2:
                 continue
             for i in range(k):                                  # 한 자리에 다른 낱말을 바꿔 넣음
@@ -3099,15 +3152,16 @@ class Baby:
                 else:
                     fill = [p_ for p_ in range(lo + 1, hi) if heads[p_] != u[i]][-1:]
                 for p_ in fill:
-                    consider(sorted(rest + [p_]))
+                    consider(sorted(rest + [p_]), 1)
         if best:
-            return best[0]
+            return best[1]
         return [at] if at is not None else ([n - 1] if n else [])
 
-    def _reproduce(self, text, word=None, limit=None, own=False):
+    def _reproduce(self, text, word=None, limit=None, own=False, echo=False):
         """기억한 말(들은 말·읽은 글)을 입으로 낼 때 나오는 말: 지금 배우는 낱말(word)과 전에 말해 본 조각만 차례대로(위).
-        limit: 낼 낱말 수(바로 따라 할 때 — 위 _own_reach). own: 기억에서 꺼내 하는 내 말 — 전에 한 내 말에서 한 군데만 바꾼
-        것까지(위 _own_fit, 162). 낼 게 없으면 None."""
+        limit: 낼 낱말 수(바로 따라 할 때 — 위 _own_reach). own: 내 말을 내는 길로 — 전에 한 내 말에서 한 군데만 바꾼
+        것까지(위 _own_fit — 기억에서 꺼내 하는 말 162, 바로 따라 하는 말 163). echo: 방금 들은 말을 바로 따라 함 — 들은 차례에서
+        이어진 마디만(163). 낼 게 없으면 None."""
         if not text or not str(text).strip():
             return None
         import language_learning as ll
@@ -3139,7 +3193,8 @@ class Baby:
         words = list(reversed(keep_))
         if own:
             heads = [w_[0] for w_ in words]
-            words = [words[i] for i in self._own_fit(heads, next((i for i, h in enumerate(heads) if h == word), None))]
+            at = next((i for i, h in enumerate(heads) if h == word), None)
+            words = [words[i] for i in self._own_fit(heads, at, limit, contiguous=echo)]
         elif limit and len(words) > limit:
             at = next((i for i, w_ in enumerate(words) if w_ and w_[0] == word), None)
             start = len(words) - limit if at is None else min(at, len(words) - limit)
