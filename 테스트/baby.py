@@ -2994,14 +2994,14 @@ class Baby:
         말(아직 배우는 게 아니라 _responses_for는 고르지 않음)."""
         if not text:
             return word if self._sayable(word) else None
-        tgt = self._echo_target(word, text, given)
-        return self._reproduce(text, tgt or word, limit=self._own_reach())
+        tgt = self._echo_target(word, text, given) or word
+        return self._reproduce(self._utterance_with(text, tgt), tgt, limit=self._own_reach())
 
     def _echo_target(self, word, text, given=()):
         """따라 할 때 가운데 둘 낱말(위): 눈길 간 낱말을 가운데 둔 말이 아직 배우는 중(낱말이든 낱말 잇기든 — 154)이고 새것이
         있으면(155) 그 낱말, 아니면 그 말 속에서 아직 배우는 낱말, 그런 것도 없으면 None."""
         given = set(given or ())
-        mine = self._reproduce(text, word, limit=self._own_reach()) if text else word
+        mine = self._reproduce(self._utterance_with(text, word), word, limit=self._own_reach()) if text else word
         if mine and self._in_progress(mine) and self._informative(mine, given):
             return word
         if not text:
@@ -3049,18 +3049,41 @@ class Baby:
                 out.append(seg)
         if word and not str(word).startswith("~") and word not in segs:
             out = [word] + out                              # 그 낱말에 대해 읽은·들은 말에 낱말이 없으면 낱말부터
-        if limit:
-            words = []                                      # 낱말 = 조각 하나 + 붙은 끝부분들
-            for seg in out:
-                if seg.startswith("~") and words:
-                    words[-1].append(seg)
-                else:
-                    words.append([seg])
-            if len(words) > limit:
-                at = next((i for i, w_ in enumerate(words) if w_ and w_[0] == word), None)
-                start = len(words) - limit if at is None else min(at, len(words) - limit)
-                out = [seg for w_ in words[start:start + limit] for seg in w_]   # 눈길 간 낱말을 품은 끝쪽 마디
+        words = []                                          # 낱말 = 조각 하나 + 붙은 끝부분들
+        for seg in out:
+            if seg.startswith("~") and words:
+                words[-1].append(seg)
+            else:
+                words.append([seg])
+        # 같은 낱말을 또 내지 않음(진행기록 159): 이미 낸 낱말을 다시 내는 건 새것이 없다 — 뒤의 것(끝쪽)을 남김
+        seen_, keep_ = set(), []
+        for w_ in reversed(words):
+            if w_[0] not in seen_:
+                seen_.add(w_[0])
+                keep_.append(w_)
+        words = list(reversed(keep_))
+        if limit and len(words) > limit:
+            at = next((i for i, w_ in enumerate(words) if w_ and w_[0] == word), None)
+            start = len(words) - limit if at is None else min(at, len(words) - limit)
+            words = words[start:start + limit]              # 눈길 간 낱말을 품은 끝쪽 마디
+        out = [seg for w_ in words for seg in w_]
         return ll.SpeechLearner.render(out) or None
+
+    # 따라 할 땐 그 낱말이 든 한 마디에서(진행기록 159): 아이의 따라 하기는 남이 한 한 마디의 일부를 바로 다음 차례에 하는 것이고
+    # (Stine & Bohannon 1983의 정의), 아이는 끝에 오는 것을 더 따라 했다(Blasdell & Jensen 1970 — 153). 줄여 따라 할 때 아이는
+    # 뜻을 실은 낱말만 차례대로 남기고(Brown & Bellugi 1964), 이미 아는 것·되풀이는 빼고 새것을 말했다(Baker & Greenfield 1988 —
+    # 155). LLM 부모는 한 차례에 두세 마디를 말해서, 마디를 넘나들며 따라 하거나 같은 낱말을 두 번 냈다(157 보탬 씨앗 13: "물 물",
+    # "물 다른 물", "계절 계절"). 그래서 바로 따라 할 땐 그 낱말이 든 마지막 마디에서 따라 하고, 같은 낱말은 한 번만 낸다(위).
+    def _utterance_with(self, text, word):
+        """그 사람의 한 차례 말에서 그 낱말이 든 마지막 마디(없으면 그대로)."""
+        if not text or not word:
+            return text
+        m = self._language()[0]
+        parts = [s_ for s_ in re.split(r"(?<=[.!?？。])\s+", str(text)) if s_.strip()]
+        for s_ in reversed(parts):
+            if word in m.segments(s_):
+                return s_
+        return text
 
     def _usable_question_frames(self):
         """물을 때 쓸 수 있는 틀: 물음꼴로 되풀이해 들은 틀(조각처럼 UNIT_AFTER번 — 한 번 들은 꼴을 바로 쓰지 않음) 중
