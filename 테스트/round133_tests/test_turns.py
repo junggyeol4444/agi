@@ -70,8 +70,8 @@ def main():
         ev1 = person.maybe_talk(env.screen) or {}            # 사람: 아기가 찾아 보인 걸 곧바로 받음
         # 읽은 글의 말들을 전에 말해 본 적이 있는 아기로(입으로는 말해 본 만큼만 냄 — 진행기록 148)
         bb._said_units().update(m.segments(page["text"]))
-        # 그만큼 긴 말도 내 말로 해 본 아기로(기억에서 꺼내 하는 내 말은 해 본 것보다 한 낱말 더까지 — 진행기록 160)
-        bb.own_said_max = max(int(getattr(bb, "own_said_max", 0) or 0), len(m.segments(page["text"])))
+        # 그 말을 내 말로 해 본 아기로(기억에서 꺼내 하는 내 말은 전에 한 내 말에서 한 군데만 바꾼 것까지 — 진행기록 160·162)
+        bb._note_said(bb._reproduce(page["text"], w1), own=True)
         picks[:] = [ll.SAY_READ]
         bb._hear_utterance(ev1.get("text", ""), "simulation", env)
         fr2 = bb.pending_utterance["frame"]

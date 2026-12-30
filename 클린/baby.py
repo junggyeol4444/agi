@@ -3030,21 +3030,84 @@ class Baby:
         """바로 따라 할 때 낼 수 있는 낱말 수: 내 말로 해 본 가장 긴 말(아직 없으면 1)."""
         return max(1, int(getattr(self, "own_said_max", 0) or 0))
 
-    # 내 말은 해 본 것보다 한 낱말 더까지(진행기록 160): 읽은 것·들은 것을 꺼내 말할 땐 지금껏 말해 본 조각이면 다 냈다. 그러자
-    # 따라 하며 낱말을 하나씩 말해 보던 아기가 들은 목록을 통째로 꺼내 열한 낱말을 한 번에 말했고("널다 txt 다림질 txt 빨래 txt
-    # 삶다 txt 세탁 txt 것"), 그 뒤로 따라 하는 말도 그만큼 길어졌다(157 보탬 씨앗 13, 700걸음께 — 내 말의 가장 긴 것 5 → 11).
-    # 아이의 말은 한 낱말 → 두 낱말 → … 차츰 길어지고(Brown 1973 — 평균 길이와 가장 긴 말로 단계를 나눔, 첫 단계는 평균 1~2), 한
-    # 낱말 시기에도 말에 몸짓을 붙여 한 요소를 더했고 그것이 두 낱말 말에 앞섰으며, 새 짜임을 처음 낼 때도 몸짓으로 한 요소를 더했다
-    # (Özçalışkan & Goldin-Meadow 2009, Lang Cogn Process 24 — 40명, 14~34개월, 초록만).
-    # 그래서 기억에서 꺼내 하는 내 말은 지금껏 내 말로 해 본 가장 긴 것보다 한 낱말 더까지만(처음엔 낱말 하나) — 해 볼수록 한
-    # 낱말씩 늘어남. 바로 따라 하는 말은 그대로 내 말의 가장 긴 것까지(153).
-    def _own_limit(self):
-        """기억에서 꺼내 하는 내 말(읽은 것·들은 것)의 낱말 수: 내 말로 해 본 가장 긴 것 + 1(처음엔 1)."""
-        return int(getattr(self, "own_said_max", 0) or 0) + 1
+    # 내 말은 전에 내가 한 말에서 한 군데만 바꿔(진행기록 162): 160에선 읽은 것·들은 것을 꺼내 말할 때 '내 말로 해 본 가장 긴 말 +
+    # 1'까지 냈다(그 전엔 말해 본 조각이면 다 내서 "널다 txt 다림질 txt 빨래 …" 열한 낱말이 한 번에 나옴 — 157 보탬). 그런데 말할
+    # 때마다 그 한도가 하나씩 올라, 1000걸음 산 아기를 이어 살리자(161 씨앗 13) 1050~1073걸음 사이에 넷 → 다섯 → 여섯 낱말로
+    # 늘었고 늘어난 말은 들은 낱말을 늘어놓은 것이었다("봄 날씨 겨울 공기" → "가족 행사 모습 네 감각" → "가족 행사 주 감각 감정 네").
+    # 두 살 아이(2;1)의 여러 낱말 말 295개 중 63%는 전에 통째로 한 말이었고, 나머지 새 말의 74%는 전에 한 말에서 한 군데만 바뀐
+    # 것이었다 — 대개 전에 한 말(또는 그 틀)에 낱말 하나(주로 이름말)를 바꿔 넣은 것, 그다음은 전에 한 말의 앞이나 끝에 낱말 하나를
+    # 덧붙인 것(Lieven·Behrens·Speares·Tomasello 2003, J Child Lang 30:333 — 한 아이, 초록만). 두 살 두 아이의 새 말은 낱말·낱말
+    # 잇기 하나하나에 묶인 문법으로 잘 설명됐고 세 살에 크게 넓어졌다(Bannard·Lieven·Tomasello 2009, PNAS 106:17284 — 초록만).
+    # 아이의 말은 한 낱말 → 두 낱말 → … 차츰 길어진다(Brown 1973). 그래서 기억에서 꺼내 하는 내 말은: 낱말 하나는 늘 되고, 여러
+    # 낱말이면 전에 내 말로 한 낱말 잇기(그 일부도) 그대로, 그 앞이나 끝에 낱말 하나 덧붙인 것, 그 한 자리에 다른 낱말을 바꿔 넣은
+    # 것만 — 들은·읽은 차례대로, 그중 가장 긴 것(같으면 끝쪽). 정해 둔 길이는 없다: 가장 긴 말은 전에 한 가장 긴 말에 하나를 덧붙일
+    # 때만 늘어난다. 바로 따라 하는 말은 그대로 내 말의 가장 긴 것까지(153).
+    def _own_index(self):
+        """내 말로 해 본 낱말 잇기를 그 안의 낱말로 찾기(낱말 → 잇기들). 내 말이 늘 때만 다시 만듦."""
+        own = self._own_units()
+        c = getattr(self, "_own_idx_cache", None)
+        if c is not None and c[0] is own and c[1] == len(own):
+            return c[2]
+        idx = {}
+        for u in own:
+            seq = tuple(str(u).split())
+            for w_ in set(seq):
+                idx.setdefault(w_, []).append(seq)
+        self._own_idx_cache = (own, len(own), idx)
+        return idx
 
-    def _reproduce(self, text, word=None, limit=None):
+    def _own_fit(self, heads, at):
+        """꺼내 말할 낱말 자리(위): heads(들은·읽은 차례의 낱말 — 같은 낱말 없음) 중 at(눈길 간 낱말 자리)을 품고 전에 한 내 말에서
+        한 군데만 바뀐 것 중 가장 긴 것(같으면 끝쪽). 그런 게 없으면 그 낱말 하나."""
+        n = len(heads)
+        pos = {h: i for i, h in enumerate(heads)}
+        idx = self._own_index()
+        best = []
+
+        def consider(ps):
+            if at is not None and at not in ps:
+                return
+            if not best or (len(ps), ps[-1], ps[0]) > (len(best[0]), best[0][-1], best[0][0]):
+                best[:] = [ps]
+
+        units = set()
+        for h in heads:
+            units.update(idx.get(h, ()))
+        for u in units:
+            k = len(u)
+            ps = [pos.get(x) for x in u]
+            if None not in ps and all(a < b for a, b in zip(ps, ps[1:])):
+                consider(ps)                                    # 전에 한 말 그대로
+                if at is not None and at not in ps:
+                    if at < ps[0] or at > ps[-1]:
+                        consider(sorted(ps + [at]))             # 앞이나 끝에 그 낱말을 덧붙임
+                else:
+                    if ps[-1] + 1 < n:
+                        consider(ps + [ps[-1] + 1])             # 끝에 낱말 하나 덧붙임
+                    if ps[0] >= 1:
+                        consider([ps[0] - 1] + ps)              # 앞에 낱말 하나 덧붙임
+            if k < 2:
+                continue
+            for i in range(k):                                  # 한 자리에 다른 낱말을 바꿔 넣음
+                rest = ps[:i] + ps[i + 1:]
+                if None in rest or not all(a < b for a, b in zip(rest, rest[1:])):
+                    continue
+                lo = ps[i - 1] if i > 0 else -1
+                hi = ps[i + 1] if i + 1 < k else n
+                if at is not None and at not in rest:
+                    fill = [at] if lo < at < hi and heads[at] != u[i] else []
+                else:
+                    fill = [p_ for p_ in range(lo + 1, hi) if heads[p_] != u[i]][-1:]
+                for p_ in fill:
+                    consider(sorted(rest + [p_]))
+        if best:
+            return best[0]
+        return [at] if at is not None else ([n - 1] if n else [])
+
+    def _reproduce(self, text, word=None, limit=None, own=False):
         """기억한 말(들은 말·읽은 글)을 입으로 낼 때 나오는 말: 지금 배우는 낱말(word)과 전에 말해 본 조각만 차례대로(위).
-        limit: 낼 낱말 수(바로 따라 할 때 — 위 _own_reach). 낼 게 없으면 None."""
+        limit: 낼 낱말 수(바로 따라 할 때 — 위 _own_reach). own: 기억에서 꺼내 하는 내 말 — 전에 한 내 말에서 한 군데만 바꾼
+        것까지(위 _own_fit, 162). 낼 게 없으면 None."""
         if not text or not str(text).strip():
             return None
         import language_learning as ll
@@ -3074,7 +3137,10 @@ class Baby:
                 seen_.add(w_[0])
                 keep_.append(w_)
         words = list(reversed(keep_))
-        if limit and len(words) > limit:
+        if own:
+            heads = [w_[0] for w_ in words]
+            words = [words[i] for i in self._own_fit(heads, next((i for i, h in enumerate(heads) if h == word), None))]
+        elif limit and len(words) > limit:
             at = next((i for i, w_ in enumerate(words) if w_ and w_[0] == word), None)
             start = len(words) - limit if at is None else min(at, len(words) - limit)
             words = words[start:start + limit]              # 눈길 간 낱말을 품은 끝쪽 마디
@@ -3111,7 +3177,7 @@ class Baby:
         낱말 — 주면 새것이 있는 말만(진행기록 155)."""
         out = []
         for r in self._heard_about(word):
-            said = self._reproduce(r.get("text"), word, limit=self._own_limit())
+            said = self._reproduce(r.get("text"), word, own=True)
             if said and (given is None or self._informative(said, given)):
                 out.append(dict(r, said=said))
         return out
@@ -3368,7 +3434,7 @@ class Baby:
         out = [ll.JUST] + list(self.BODY_ACTIONS)
         if f.evidence(frame, ll.SEEK)[0] >= 1:
             out.append(ll.SEEK)
-        read = self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word, limit=self._own_limit())
+        read = self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word, own=True)
         if read and self._informative(read, given):
             out.append(ll.SAY_READ)
         if self._heard_sayable(word, given):
@@ -3428,7 +3494,7 @@ class Baby:
         import language_learning as ll
         f = self._language()[1]
         if option == ll.SAY_READ:
-            return self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word, limit=self._own_limit()) or "…", None
+            return self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word, own=True) or "…", None
         if option == ll.SAY_HEARD:
             r = f.pick_heard(self._heard_sayable(word, given))
             return (r.get("said"), r.get("how") or "들음") if r else ("…", None)
@@ -3652,7 +3718,7 @@ class Baby:
             allowed.append(ll.SAY_ASK)
         if self._sayable(word) and fresh:
             allowed.append(ll.SAY_ECHO)
-        read = self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word, limit=self._own_limit())
+        read = self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word, own=True)
         if read and self._informative(read, given):
             allowed.append(ll.SAY_READ)
         return allowed

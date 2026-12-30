@@ -31,7 +31,8 @@ def main():
         m, f = bb._language()
         bb.read_pages["곧"] = {"text": "곧 바로 가는 것", "source": "dict", "tick": bb.lived}
         bb._said_units().update(["곧", "바로", "웃는"])
-        bb.own_units, bb.own_said_max = {}, 3
+        bb.own_units, bb.own_said_max = {}, 0
+        bb._note_said("곧 바로", own=True)                  # '곧 바로'를 내 말로 해 본 아기(꺼내 하는 내 말은 전에 한 말에서 한 군데만 바꿔 — 162)
         frame = "화면에 _ 이라는 글자가 보이네"
         heard = "화면에 곧 이라는 글자가 보이네"
         free = bb._responses_for("곧", frame, heard)
