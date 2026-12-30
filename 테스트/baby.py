@@ -2964,6 +2964,19 @@ class Baby:
         seq = self._word_seq(text)
         return bool(seq) and " ".join(seq) not in self._own_units()
 
+    # 받아 준 말은 이미 아는 것(진행기록 155): 한 낱말 시기의 아이는 그 자리에서 새것(바뀌는 것·아직 안 정해진 것)을 말했고, 가장
+    # 새것을 말하고 나서도 말을 이어 가면 그다음 새것을 말했다. 못 알아들었으면 알아들을 때까지 같은 것을 다시 말했고, 같은 일이
+    # 되풀이되면 같은 것을 다시 말하기도 했지만 말 자체가 줄었다. 두 낱말 때는 이미 다 아는 것은 빼고 말했다(Baker & Greenfield
+    # 1988, Language Sciences 10 — 네 아이, 한 낱말 말은 맞춰 볼 수 있던 세 아이의 41개 중 37개가 이 규칙대로; 앞선 17~19개월
+    # 연구는 117개 중 107개 — 본문을 가져오기 도구가 옮긴 것으로 읽음). 그래서 같은 사람과 주고받는 동안 그 사람이 내 말을 받아 이어 가면 그 말의 낱말은 이제 둘이
+    # 아는 것이 되고, 그 주고받음에선 그것 말고 새것이 있는 말(읽은 것·들은 것·따라 하기)만 한다 — 새것이 없으면 말은 안 함(몸 동작·
+    # 가만히는 됨). 못 알아들었을 때 다시 말하기(말:다시 — 143)는 그대로, 주고받음이 끝나면 다시 처음부터. 153 씨앗 13: 부모가
+    # 받아 줄 때마다 "곧 바로"(읽은 것)를 9번 연달아 말했다.
+    def _informative(self, text, given):
+        """그 말에 이 주고받음에서 아직 받아들여지지 않은 낱말이 있나(위)."""
+        seq = self._word_seq(text)
+        return bool(seq) and any(w not in given for w in seq)
+
     # 바로 따라 하는 말의 길이(진행기록 153): 아이가 바로 따라 한 말은 어른 말보다 훨씬 짧았고 제 말보다도 길지 않았다 —
     # 2;8 아이의 따라 한 말 평균 3.02, 어른 말 6.13, 제 말 3.59(Stine & Bohannon 1983 — 한 아이, 3;0엔 따라 한 말 4.13이 제 말
     # 3.73보다 길었음 — 따라 한 말 수가 24개로 적음), 여러 아이에서 제 말이 따라 한 말보다 길었다(Tager-Flusberg & Calkins 1990). 그래서 들은 말을 바로 따라 할 땐 내 말로 해 본 가장 긴 말만큼까지만 낸다
@@ -3016,12 +3029,13 @@ class Baby:
                 if f.asked_heard.get(fr, 0) >= self.UNIT_AFTER
                 and all(self._sayable(p, f, names) for p in fr.split() if p != "_")]
 
-    def _heard_sayable(self, word):
-        """그 낱말에 대해 들은 말 중 따라 할 수 있는 것(따라 하면 나오는 말을 'said'로)."""
+    def _heard_sayable(self, word, given=None):
+        """그 낱말에 대해 들은 말 중 따라 할 수 있는 것(따라 하면 나오는 말을 'said'로). given: 이 주고받음에서 이미 받아들여진
+        낱말 — 주면 새것이 있는 말만(진행기록 155)."""
         out = []
         for r in self._heard_about(word):
             said = self._reproduce(r.get("text"), word)
-            if said:
+            if said and (given is None or self._informative(said, given)):
                 out.append(dict(r, said=said))
         return out
 
@@ -3221,7 +3235,7 @@ class Baby:
         elif pend_:
             self._end_exchange(None)              # 다른 사람이 말하거나 오래 지남: 앞의 주고받음은 반응 없이 끝
         # 반응 고르기(그 말투에서 겪은 결과로) — 지금 들은 말은 아직 '들은 것'에 넣기 전
-        allowed = self._responses_for(word, frame, text)
+        allowed = self._responses_for(word, frame, text, given=pend_.get("given") if same_exchange else None)
         if about_mine and pend_.get("said") and ll.SAY_AGAIN not in allowed:
             allowed.append(ll.SAY_AGAIN)          # 방금 내가 한 말이 있다: 다시 해 볼 수 있음(언제 통하는지는 겪어서)
         option = f.choose(frame, allowed=allowed, heard=True)
@@ -3250,23 +3264,26 @@ class Baby:
         self._clog(f"🗣 '{text}' → {option}" + (f": {str(reply)[:30]}" if option.startswith("말:") else ""))
         return {"say": reply, "source": option, "mind": mind}
 
-    def _responses_for(self, word, frame, text=None):
+    def _responses_for(self, word, frame, text=None, given=None):
         """지금 할 수 있는 반응: 하던 대로, 몸 동작, 말(따라 할 수 있는 것이 있을 때), 찾아보기(그 말투에서 통한 걸 겪은 뒤).
         말은 다 기억에서 따라 하는 것이다: 방금 들은 말·그 낱말에 대해 읽은 것·들은 것, 들어 본 묻는 말투, 들어 본 '몰라'
-        (진행기록 135 — 처음부터 넣어 두던 '낱말?'·'몰라'는 뺌)."""
+        (진행기록 135 — 처음부터 넣어 두던 '낱말?'·'몰라'는 뺌). given: 이 주고받음에서 이미 받아들여진 낱말 — 읽은 것·들은 것·
+        따라 하기는 그것 말고 새것이 있을 때만(진행기록 155)."""
         import language_learning as ll
         f = self._language()[1]
+        given = given or ()
         out = [ll.JUST] + list(self.BODY_ACTIONS)
         if f.evidence(frame, ll.SEEK)[0] >= 1:
             out.append(ll.SEEK)
-        if self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word):
+        read = self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word)
+        if read and self._informative(read, given):
             out.append(ll.SAY_READ)
-        if self._heard_sayable(word):
+        if self._heard_sayable(word, given):
             out.append(ll.SAY_HEARD)
         # 바로 따라 하기: 따라 하면 나올 말(내 말 길이만큼 — 153)이 아직 배우는 중일 때만(154)
         echo = (self._reproduce(text, word, limit=self._own_reach()) if text
                 else (word if self._sayable(word) else None))
-        if echo and self._in_progress(echo):
+        if echo and self._in_progress(echo) and self._informative(echo, given):
             out.append(ll.SAY_ECHO)
         if self._usable_question_frames():
             out.append(ll.SAY_ASK)
@@ -3308,15 +3325,15 @@ class Baby:
         return [r for r in (getattr(self, "heard_answers", {}) or {}).get(word) or []
                 if not self._empty_reply(r.get("text"), idx)]
 
-    def _say_content(self, option, word, text=None):
+    def _say_content(self, option, word, text=None, given=None):
         """말할 것: 그 반응의 기억에서 따라 함(들은·읽은 건 그대로, 따로 쓰는 말은 되풀이해 들은 것만 — 위 '말할 수 있는 것').
-        (말, 들은 말이면 그 말을 어떻게 들었나). 말할 게 없으면 ('…', None)."""
+        (말, 들은 말이면 그 말을 어떻게 들었나). 말할 게 없으면 ('…', None). given: 이 주고받음에서 이미 받아들여진 낱말(155)."""
         import language_learning as ll
         f = self._language()[1]
         if option == ll.SAY_READ:
             return self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word) or "…", None
         if option == ll.SAY_HEARD:
-            r = f.pick_heard(self._heard_sayable(word))
+            r = f.pick_heard(self._heard_sayable(word, given))
             return (r.get("said"), r.get("how") or "들음") if r else ("…", None)
         if option == ll.SAY_ECHO:
             # 들은 말 따라 하기(스스로 말할 땐 그 낱말) — 바로 따라 할 땐 내 말로 해 본 만큼까지만(진행기록 153)
@@ -3344,7 +3361,7 @@ class Baby:
             self._body_next = {"action": self.BODY_ACTIONS[option], "word": word, "heard": heard_name}
             return "…"
         if option.startswith("말:"):
-            say, how = self._say_content(option, word, text)
+            say, how = self._say_content(option, word, text, given=(getattr(self, "pending_utterance", None) or {}).get("given"))
             pend = getattr(self, "pending_utterance", None) or {}
             if how:
                 pend["heard_how"] = how
@@ -3593,9 +3610,14 @@ class Baby:
         f = self._language()[1]
         did = pend.get("did") or []
         start = int(pend.get("credited", 0) or 0)
+        spoke = False
         for fr_, opt in dict.fromkeys(tuple(d) for d in did[start:] if d and d[1]):
             if opt != ll.JUST:
                 f.update(fr_, opt, True, self.lived)
+            spoke = spoke or str(opt).startswith("말:")
+        if spoke and pend.get("said"):
+            # 내가 한 말을 받아 주었다: 이 주고받음에선 그 말의 낱말은 이미 둘이 아는 것(155 — 아래 _informative)
+            pend["given"] = sorted(set(pend.get("given") or ()) | set(self._word_seq(pend["said"])))
         pend["credited"] = len(did)
         pend["uptakes"] = int(pend.get("uptakes", 0) or 0) + 1
         c = self._growth()["counts"]
