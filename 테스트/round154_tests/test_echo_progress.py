@@ -1,7 +1,8 @@
 """바로 따라 하기는 아직 내 말로 안 해 본 것만 시험(진행기록 154).
 
   1. 처음엔(내 말로 해 본 게 없으면) 들은 말을 바로 따라 할 수 있음.
-  2. 그 낱말을 내 말로 한 번 했으면 그 낱말만 나올 따라 하기는 없음 — 바로 따라 해 본 것은 내 말로 안 침.
+  2. 그 낱말을 내 말로 한 번 했으면 그 낱말만 나올 따라 하기는 없음(157부터는 그 말 속 새 낱말을 따라 함) — 바로 따라 해
+     본 것은 내 말로 안 침.
   3. 여러 낱말을 따라 할 수 있으면(내 말 길이 2) 아는 낱말이라도 아직 내 말로 안 해 본 낱말 잇기는 따라 할 수 있고,
      그 잇기를 내 말로 했으면 없음.
   4. 내 말로 해 본 것은 저장됨(저장 목록에 있음, 저장 꼴(dict)에서 되살아남).
@@ -43,11 +44,12 @@ def main():
         results.append(check(f"내 말로 해 본 게 없으면 바로 따라 할 수 있음({first})", first))
 
         bb._note_said("다리")                                # 내 말(물음·읽은 것 말하기 같은 것)로 '다리'
-        own_word = ll.SAY_ECHO in bb._responses_for("다리", frame, heard)
+        # (157부터: 눈길 간 낱말이 이미 내 말이면 그 말 속 아직 배우는 낱말을 따라 함 — 여기선 사전 낱말 '나무')
+        own_echo = bb._echo_text("다리", heard) if ll.SAY_ECHO in bb._responses_for("다리", frame, heard) else None
         bb._say(env, "나무", why=ll.SAY_ECHO)                # 바로 따라 해 본 '나무'
         echoed = ll.SAY_ECHO in bb._responses_for("나무", "가지 _ 다리 라면", heard)
-        results.append(check(f"내 말로 한 낱말은 바로 따라 하지 않음({not own_word}), 따라만 해 본 낱말은 아직 따라 함({echoed})",
-                             not own_word and echoed))
+        results.append(check(f"내 말로 한 낱말은 그것만 바로 따라 하지 않음(따라 하면 '{own_echo}'), 따라만 해 본 낱말은 아직 "
+                             f"따라 함({echoed})", own_echo != "다리" and echoed))
 
         bb._note_said("가지 바다")                           # 내 말로 두 낱말 → 따라 하는 말도 두 낱말까지
         heard2 = "다리 라면 마루"

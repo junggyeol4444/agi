@@ -2978,6 +2978,43 @@ class Baby:
         seq = self._word_seq(text)
         return bool(seq) and any(w not in given for w in seq)
 
+    # 따라 하는 것은 그 말 속에서 아직 배우는 낱말(진행기록 157): 아기는 들은 말에서 아는 낱말도 새 낱말도 따라 했는데, 새 낱말을
+    # 따라 한 것만 뒤에 늘어난 어휘(이름말·그 밖의 말 모두)와 이어졌다(Masur & Eichorst 2002, Merrill-Palmer Q. 48 — 20명, 13·17·
+    # 21개월, 초록만). 낱말을 따라 하는 건 그 낱말과 가리키는 것이 새로울 때였다(Leonard 외 1979 — 154). 154·155로 이미 내 말로 한
+    # 낱말과 이 주고받음에서 받아들여진 낱말은 따라 하지 않게 하자 따라 하기가 아예 사라졌다(155 씨앗 13: 425걸음에 0번 — 눈길은
+    # 늘 하던 이야기의 그것(이미 아는 것)으로 가고, 따라 하는 말은 그 낱말을 가운데 두었기 때문). 그래서 눈길 간 낱말이 이미 내 말이거나
+    # 둘이 아는 것이면, 그 말 속에서 아직 배우는 낱말 — 아는 이름·읽은 것·사전 낱말이고 말할 수 있고 아직 내 말로 안 해 본 것 — 중
+    # 눈길이 갈 만한 것(content_word: 아는 것·덜 들은 것)을 가운데 두고 따라 한다. 그 사람이 내가 한 그 낱말을 받아 말하면 받아 준
+    # 것이고 그 말은 그것에 대한 말이다(위 _hear_body — 엄마는 아기가 따라 한 낱말을 받아 되풀이해 주었다, Olson & Masur 2012,
+    # J Child Lang 39 — 1;1·1;5·1;9, 초록만).
+    def _echo_text(self, word, text, given=()):
+        """바로 따라 하면 나올 말(위): 들은 말이 없으면 그 낱말(말할 수 있으면). 따라 할 새것이 없으면 눈길 간 낱말을 가운데 둔
+        말(아직 배우는 게 아니라 _responses_for는 고르지 않음)."""
+        if not text:
+            return word if self._sayable(word) else None
+        tgt = self._echo_target(word, text, given)
+        return self._reproduce(text, tgt or word, limit=self._own_reach())
+
+    def _echo_target(self, word, text, given=()):
+        """따라 할 때 가운데 둘 낱말(위): 눈길 간 낱말을 가운데 둔 말이 아직 배우는 중(낱말이든 낱말 잇기든 — 154)이고 새것이
+        있으면(155) 그 낱말, 아니면 그 말 속에서 아직 배우는 낱말, 그런 것도 없으면 None."""
+        given = set(given or ())
+        mine = self._reproduce(text, word, limit=self._own_reach()) if text else word
+        if mine and self._in_progress(mine) and self._informative(mine, given):
+            return word
+        if not text:
+            return None
+        own = self._own_units()
+        m, f = self._language()
+        env = getattr(self, "_env", None)
+        things = set(getattr(self, "read_pages", {}) or {}) | set(self._seen_names())
+        if env is not None:
+            things |= set(getattr(env.source, "vocab", ()) or ())
+        names = self._sayable_names()
+        cands = [s_ for s_ in m.segments(str(text)) if isinstance(s_, str) and not s_.startswith("~") and s_ != word
+                 and s_ in things and s_ not in own and s_ not in given and self._sayable(s_, f, names)]
+        return f.content_word(cands, self._known_words(), things) if cands else None
+
     # 바로 따라 하는 말의 길이(진행기록 153): 아이가 바로 따라 한 말은 어른 말보다 훨씬 짧았고 제 말보다도 길지 않았다 —
     # 2;8 아이의 따라 한 말 평균 3.02, 어른 말 6.13, 제 말 3.59(Stine & Bohannon 1983 — 한 아이, 3;0엔 따라 한 말 4.13이 제 말
     # 3.73보다 길었음 — 따라 한 말 수가 24개로 적음), 여러 아이에서 제 말이 따라 한 말보다 길었다(Tager-Flusberg & Calkins 1990). 그래서 들은 말을 바로 따라 할 땐 내 말로 해 본 가장 긴 말만큼까지만 낸다
@@ -3122,6 +3159,12 @@ class Baby:
         continued = bool(same_exchange and topic and topic in content
                          and not self._says_again(segs, text, pend_.get("text"))
                          and self.lived - pend_.get("tick", self.lived) <= self.UPTAKE_STEPS)
+        # 내가 방금 한 말의 낱말을 그 사람이 받아 말했나(157): 엄마는 아기가 따라 한 낱말을 받아 되풀이해 주었다 — 문장 끝에
+        # 두기도, 새 낱말이면 그대로 되돌려 주기를 더(Olson & Masur 2012). 그 사람이 내 말을 받아 이어 간 것이고, 그 말은 내가 한
+        # 그것에 대한 말이다.
+        said_w = set(self._word_seq(pend_.get("said"))) if (same_exchange and my_turn) else set()
+        took_mine = bool(said_w & set(content)) and not self._says_again(segs, text, pend_.get("text")) \
+            and self.lived - pend_.get("tick", self.lived) <= self.UPTAKE_STEPS
         # 이야기에 익숙해짐(진행기록 149 — _talk_bored): 이미 마주친 것은 사람이 또 말해도 눈길이 가지 않는다. 가리킨 것, 내가
         # 하던 일의 그것, 처음 마주친 것에는 간다. 같은 낱말에 익숙해짐(151 — _tired_words): 그 낱말만.
         # 익숙해져도 내가 하던 일(스스로 잡았거나 부탁받은 일)의 그것엔 눈길이 간다. 화면에서 내 눈길이 가 있던 것은 빼지 않는다:
@@ -3146,6 +3189,9 @@ class Baby:
             word, how = str(point).rsplit(".", 1)[0] or str(point), "가리킴"
         elif topic_att and topic_att in att:
             word, how = topic_att, "하던 이야기"
+        elif took_mine and [s_ for s_ in att if s_ in said_w]:
+            # 하던 이야기의 그것은 없고 내가 방금 한 말의 낱말을 그 사람이 받아 말함: 그것에 대한 말(157)
+            word, how = f.content_word([s_ for s_ in att if s_ in said_w], self._known_words(), things), "내가 한 말"
         elif shown:
             word, how = f.content_word(shown, self._known_words(), things), "같이 보는 것"
         elif topic_att and right_after and invited and not question and not asked_to:
@@ -3226,7 +3272,8 @@ class Baby:
         # 앞 차례의 결과를 먼저 배우고 나서 고른다(진행기록 146 — 전엔 고른 뒤에 배워서 한 차례씩 늦었다).
         if same_exchange:
             if (word == pend_.get("word") and not self._says_again(segs, text, pend_.get("text"))
-                    and self.lived - pend_.get("tick", self.lived) <= self.UPTAKE_STEPS) or (skipped and continued):
+                    and self.lived - pend_.get("tick", self.lived) <= self.UPTAKE_STEPS) or (skipped and continued) \
+                    or took_mine:
                 # 내 차례 바로 뒤에 하던 이야기를 새 말로 이어 갔다: 받아 줌(③). 같은 말을 되풀이한 건 내가 한 걸 받은 게
                 # 아니다(귀띔을 안 따르면 사람은 같은 귀띔을 되풀이함) — 앞에 말을 붙여 되풀이한 것도('바탕화면으로 가 봐' →
                 # '응, 바탕화면으로 가 봐', 진행기록 139). 익숙해져 눈길이 다른 데로 갔어도 그 사람이 이어 간 것은 받아 준 것.
@@ -3287,9 +3334,9 @@ class Baby:
             out.append(ll.SAY_READ)
         if self._heard_sayable(word, given):
             out.append(ll.SAY_HEARD)
-        # 바로 따라 하기: 따라 하면 나올 말(내 말 길이만큼 — 153)이 아직 배우는 중일 때만(154)
-        echo = (self._reproduce(text, word, limit=self._own_reach()) if text
-                else (word if self._sayable(word) else None))
+        # 바로 따라 하기: 따라 하면 나올 말(내 말 길이만큼 — 153)이 아직 배우는 중일 때만(154) — 눈길 간 낱말이 이미 내 말이면
+        # 그 말 속에서 아직 배우는 낱말을 따라 함(157)
+        echo = self._echo_text(word, text, given)
         if echo and self._in_progress(echo) and self._informative(echo, given):
             out.append(ll.SAY_ECHO)
         if self._usable_question_frames():
@@ -3343,10 +3390,9 @@ class Baby:
             r = f.pick_heard(self._heard_sayable(word, given))
             return (r.get("said"), r.get("how") or "들음") if r else ("…", None)
         if option == ll.SAY_ECHO:
-            # 들은 말 따라 하기(스스로 말할 땐 그 낱말) — 바로 따라 할 땐 내 말로 해 본 만큼까지만(진행기록 153)
-            said = (self._reproduce(text, word, limit=self._own_reach()) if text
-                    else (word if self._sayable(word) else None))
-            return said or "…", None
+            # 들은 말 따라 하기(스스로 말할 땐 그 낱말) — 바로 따라 할 땐 내 말로 해 본 만큼까지만(진행기록 153), 그 말 속에서
+            # 아직 배우는 낱말을(157)
+            return self._echo_text(word, text, given or ()) or "…", None
         if option == ll.SAY_ASK:
             q, self._asked_frame = self._compose_question(word)
             return q or "…", None
