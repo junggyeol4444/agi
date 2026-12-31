@@ -3127,7 +3127,7 @@ class Baby:
             return 1
         return None
 
-    def _own_fit(self, heads, at, limit=None, contiguous=False):
+    def _own_fit(self, heads, at, limit=None, contiguous=False, keyed=False):
         """꺼내 말할 낱말 자리(위): heads(들은·읽은 차례의 낱말 — 같은 낱말 없음) 중 at(눈길 간 낱말 자리)을 품고 전에 한 내 말에서
         한 군데만 바뀐 것 중 가장 긴 것 — 같으면 덜 바뀐 것(아이 말은 대개 전에 통째로 한 말), 그다음 끝쪽. limit: 그보다 긴 것은
         안 냄. contiguous: 바로 따라 할 때(163·165) — 들은 차례에서 이어진 마디만, 아직 내 말로 안 해 본 것이 든 가장 짧은 마디(새
@@ -3154,7 +3154,8 @@ class Baby:
                     ch = self._changes_from_own(list(heads[i:j + 1]))
                     if ch is not None:
                         consider(list(range(i, j + 1)), ch)
-            return best[1] if best else ([at] if at is not None else ([n - 1] if n else []))
+            ps_ = best[1] if best else ([at] if at is not None else ([n - 1] if n else []))
+            return (best[0] if best else None, ps_) if keyed else ps_
         pos = {h: i for i, h in enumerate(heads)}
         idx = self._own_index()
         units = set()
@@ -3187,15 +3188,14 @@ class Baby:
                     fill = [p_ for p_ in range(lo + 1, hi) if heads[p_] != u[i]][-1:]
                 for p_ in fill:
                     consider(sorted(rest + [p_]), 1)
-        if best:
-            return best[1]
-        return [at] if at is not None else ([n - 1] if n else [])
+        ps_ = best[1] if best else ([at] if at is not None else ([n - 1] if n else []))
+        return (best[0] if best else None, ps_) if keyed else ps_
 
     def _reproduce(self, text, word=None, limit=None, own=False, echo=False):
         """기억한 말(들은 말·읽은 글)을 입으로 낼 때 나오는 말: 지금 배우는 낱말(word)과 전에 말해 본 조각만 차례대로(위).
         limit: 낼 낱말 수(바로 따라 할 때 — 위 _own_reach). own: 내 말을 내는 길로 — 전에 한 내 말에서 한 군데만 바꾼
-        것까지(위 _own_fit — 기억에서 꺼내 하는 말 162, 바로 따라 하는 말 163). echo: 방금 들은 말을 바로 따라 함 — 들은 차례에서
-        이어진 마디만(163). 낼 게 없으면 None."""
+        것까지(위 _own_fit — 기억에서 꺼내 하는 말 162, 바로 따라 하는 말 163) — 아직 낼 수 없는 낱말이 끼면 거기서 끊긴 토막
+        안에서만(171). echo: 방금 들은 말을 바로 따라 함 — 그 낱말이 든 이어진 토막만(163·169). 낼 게 없으면 None."""
         if not text or not str(text).strip():
             return None
         import language_learning as ll
@@ -3210,13 +3210,13 @@ class Baby:
             else:
                 kept = seg == word or said.get(seg, 0) > 0
                 bound = kept and self._bound_piece(seg)
-                if not kept and echo:
-                    out.append(None)                        # 낼 수 없는 낱말 — 바로 따라 하는 마디는 여기서 끊김(169)
+                if not kept and (echo or own):
+                    out.append(None)                        # 낼 수 없는 낱말 — 따라 하는·꺼내 하는 토막은 여기서 끊김(169·171)
             if kept:
                 out.append(seg)
         if word and not str(word).startswith("~") and word not in segs:
-            out = [word] + ([None] if echo else []) + out   # 그 낱말에 대해 읽은·들은 말에 낱말이 없으면 낱말부터
-        words, runs = [], [[]]                              # 낱말 = 조각 하나 + 붙은 끝부분들, 이어진 낱말 토막(169)
+            out = [word] + ([None] if (echo or own) else []) + out   # 그 낱말에 대해 읽은·들은 말에 낱말이 없으면 낱말부터
+        runs = [[]]                                         # 낱말 = 조각 하나 + 붙은 끝부분들, 이어진 낱말 토막(169)
         for seg in out:
             if seg is None:
                 runs.append([])
@@ -3224,27 +3224,43 @@ class Baby:
                 runs[-1][-1].append(seg)
             else:
                 runs[-1].append([seg])
+        runs = [r_ for r_ in runs if r_]
+        withw = [r_ for r_ in runs if any(w_[0] == word for w_ in r_)]
         if echo:
             # 바로 따라 할 땐 그 낱말이 든 이어진 토막에서만(169): 사이의 낱말을 건너뛰어 잇지 않음(없으면 끝쪽 토막)
-            runs = [r_ for r_ in runs if r_]
-            withw = [r_ for r_ in runs if any(w_[0] == word for w_ in r_)]
-            runs = [(withw or runs or [[]])[-1]]
-        words = [w_ for r_ in runs for w_ in r_]
-        # 같은 낱말을 또 내지 않음(진행기록 159): 이미 낸 낱말을 다시 내는 건 새것이 없다 — 뒤의 것(끝쪽)을 남김
-        seen_, keep_ = set(), []
-        for w_ in reversed(words):
-            if w_[0] not in seen_:
-                seen_.add(w_[0])
-                keep_.append(w_)
-        words = list(reversed(keep_))
-        if own:
-            heads = [w_[0] for w_ in words]
-            at = next((i for i, h in enumerate(heads) if h == word), None)
-            words = [words[i] for i in self._own_fit(heads, at, limit, contiguous=echo)]
-        elif limit and len(words) > limit:
-            at = next((i for i, w_ in enumerate(words) if w_ and w_[0] == word), None)
-            start = len(words) - limit if at is None else min(at, len(words) - limit)
-            words = words[start:start + limit]              # 눈길 간 낱말을 품은 끝쪽 마디
+            cands = [(withw or runs or [[]])[-1]]
+        elif own:
+            # 기억에서 꺼내 할 때도 이어진 토막에서(171): 그 낱말이 든 토막, 그 낱말이 없는 글(읽은 설명)이면 그 낱말 + 토막 하나
+            if word in segs and withw:
+                cands = [withw[-1]]
+            elif runs and runs[0] and runs[0][0][0] == word:
+                cands = [runs[0]] + [runs[0] + r_ for r_ in runs[1:]]
+            else:
+                cands = runs[-1:] or [[]]
+        else:
+            cands = [[w_ for r_ in runs for w_ in r_]]
+        best = None
+        for words in cands:
+            # 같은 낱말을 또 내지 않음(진행기록 159): 이미 낸 낱말을 다시 내는 건 새것이 없다 — 뒤의 것(끝쪽)을 남김
+            seen_, keep_ = set(), []
+            for w_ in reversed(words):
+                if w_[0] not in seen_:
+                    seen_.add(w_[0])
+                    keep_.append(w_)
+            words = list(reversed(keep_))
+            key = None
+            if own:
+                heads = [w_[0] for w_ in words]
+                at = next((i for i, h in enumerate(heads) if h == word), None)
+                key, ps = self._own_fit(heads, at, limit, contiguous=echo, keyed=True)
+                words = [words[i] for i in ps]
+            elif limit and len(words) > limit:
+                at = next((i for i, w_ in enumerate(words) if w_ and w_[0] == word), None)
+                start = len(words) - limit if at is None else min(at, len(words) - limit)
+                words = words[start:start + limit]          # 눈길 간 낱말을 품은 끝쪽 마디
+            if best is None or (key is not None and (best[0] is None or key > best[0])):
+                best = (key, words)
+        words = best[1] if best else []
         out = [seg for w_ in words for seg in w_]
         return ll.SpeechLearner.render(out) or None
 
@@ -3262,9 +3278,24 @@ class Baby:
         """한 차례 말·글을 마디로(끝 문장부호 뒤에서 나눔)."""
         return [s_ for s_ in re.split(r"(?<=[.!?？。])\s+", str(text or "")) if s_.strip()]
 
+    # 기억에서 꺼내 하는 말도 쉼으로 갈리는 한 토막에서, 사이의 낱말을 건너뛰지 않고(진행기록 171): 169로 바로 따라 하는 말을
+    # 들은 말의 이어진 한 토막으로 하자, 기억한 말(들은 말·읽은 글)을 꺼내 하는 내 말에도 같은 일이 보였다 — 3000걸음 기억에서
+    # '사전'에 대해 들은 말 12개로 낼 말 중 10개가 사이 낱말을 건너뛴 것("사전 거" ← "사전은 많은 단어들을 알려줄 거야",
+    # "내파일은 곳 사전" ← "…관리하는 곳 같아 보이고, 사전 앱은…", "시계 눈 거" ← "시계가 알려주네, 지금 네 눈은 160걸음을
+    # 건너뛴 거야"). 아이가 들은 말을 다시 낼 때 빠뜨리는 건 문법 조각이고 뜻을 실은 낱말은 드물게 빠뜨린다(Gerken 외 1990 — 169),
+    # 들은 말은 쉼으로 갈리는 덩어리로 듣는다(Hirsh-Pasek 외 1987 — 169). 그래서 기억에서 꺼내 말할 때도: 쉼표 따위로 갈리는 토막
+    # 하나에서(그 낱말이 든 토막, 없으면 토막마다 — 가장 길게 나오는 것), 아직 낼 수 없는 낱말이 끼면 거기서 끊긴 토막 안에서만.
+    # 읽은 설명처럼 그 낱말이 글에 없으면 그 낱말 + 토막 하나. 한 군데만 바꾸는 것(162)은 그대로.
+    def _phrases(self, text):
+        """한 차례 말·글을 쉼으로 갈리는 토막으로(마디를 나눈 뒤 쉼표·쌍반점·말줄임에서)."""
+        out = []
+        for s_ in self._sentences(text):
+            out += [p_.strip() for p_ in re.split(r"[,，;；…]+", s_) if p_.strip()]
+        return out
+
     def _reproduce_one(self, text, word=None, **kw):
-        """기억한 말에서 한 마디만 골라 입으로 낼 때 나오는 말(위): 그 낱말이 든 마디(없으면 마디마다) 중 가장 긴 것(같으면 앞)."""
-        parts = self._sentences(text)
+        """기억한 말에서 한 토막만 골라 입으로 낼 때 나오는 말(위): 그 낱말이 든 토막(없으면 토막마다) 중 가장 긴 것(같으면 앞)."""
+        parts = self._phrases(text)
         if len(parts) <= 1:
             return self._reproduce(text, word, **kw)
         m = self._language()[0]
