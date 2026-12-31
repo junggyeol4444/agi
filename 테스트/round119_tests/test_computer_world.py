@@ -124,7 +124,8 @@ with tempfile.TemporaryDirectory() as td:
     b._recall().reread(title, b.lived)            # 다시 읽음(기억 세기만 붙음)
     full = b.read_pages[title]["text"]
     text, _how = b._say_content("말:읽은 것", title)      # 읽은 건 그대로 기억하고, 입으로는 낼 수 있는 것만(진행기록 148)
-    assert full and text == (b._reproduce(full, title) or "…") and title in text
+    # 내 말을 내는 길로 — 전에 한 내 말에서 한 군데만, 한 마디에서(진행기록 162·167; 169에서 맞춤)
+    assert full and text == (b._reproduce_one(full, title, own=True) or "…") and title in text
 
     # 9) save / restore
     b.computer_request("나무")

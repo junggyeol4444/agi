@@ -3024,13 +3024,13 @@ class Baby:
         if not text:
             return word if self._sayable(word) else None
         tgt = self._echo_target(word, text, given) or word
-        return self._reproduce(self._utterance_with(text, tgt), tgt, limit=self._own_reach(), own=True, echo=True)
+        return self._reproduce(self._phrase_with(text, tgt), tgt, limit=self._own_reach(), own=True, echo=True)
 
     def _echo_target(self, word, text, given=()):
         """따라 할 때 가운데 둘 낱말(위): 눈길 간 낱말을 가운데 둔 말이 아직 배우는 중(낱말이든 낱말 잇기든 — 154)이고 새것이
         있으면(155) 그 낱말, 아니면 그 말 속에서 아직 배우는 낱말, 그런 것도 없으면 None."""
         given = set(given or ())
-        mine = (self._reproduce(self._utterance_with(text, word), word, limit=self._own_reach(), own=True, echo=True)
+        mine = (self._reproduce(self._phrase_with(text, word), word, limit=self._own_reach(), own=True, echo=True)
                 if text else word)
         if mine and self._in_progress(mine) and self._informative(mine, given):
             return word
@@ -3210,16 +3210,26 @@ class Baby:
             else:
                 kept = seg == word or said.get(seg, 0) > 0
                 bound = kept and self._bound_piece(seg)
+                if not kept and echo:
+                    out.append(None)                        # 낼 수 없는 낱말 — 바로 따라 하는 마디는 여기서 끊김(169)
             if kept:
                 out.append(seg)
         if word and not str(word).startswith("~") and word not in segs:
-            out = [word] + out                              # 그 낱말에 대해 읽은·들은 말에 낱말이 없으면 낱말부터
-        words = []                                          # 낱말 = 조각 하나 + 붙은 끝부분들
+            out = [word] + ([None] if echo else []) + out   # 그 낱말에 대해 읽은·들은 말에 낱말이 없으면 낱말부터
+        words, runs = [], [[]]                              # 낱말 = 조각 하나 + 붙은 끝부분들, 이어진 낱말 토막(169)
         for seg in out:
-            if seg.startswith("~") and words:
-                words[-1].append(seg)
+            if seg is None:
+                runs.append([])
+            elif seg.startswith("~") and runs[-1]:
+                runs[-1][-1].append(seg)
             else:
-                words.append([seg])
+                runs[-1].append([seg])
+        if echo:
+            # 바로 따라 할 땐 그 낱말이 든 이어진 토막에서만(169): 사이의 낱말을 건너뛰어 잇지 않음(없으면 끝쪽 토막)
+            runs = [r_ for r_ in runs if r_]
+            withw = [r_ for r_ in runs if any(w_[0] == word for w_ in r_)]
+            runs = [(withw or runs or [[]])[-1]]
+        words = [w_ for r_ in runs for w_ in r_]
         # 같은 낱말을 또 내지 않음(진행기록 159): 이미 낸 낱말을 다시 내는 건 새것이 없다 — 뒤의 것(끝쪽)을 남김
         seen_, keep_ = set(), []
         for w_ in reversed(words):
@@ -3276,6 +3286,27 @@ class Baby:
             if word in m.segments(s_):
                 return s_
         return text
+
+    # 바로 따라 하는 말은 들은 말의 이어진 한 토막에서(진행기록 169): 165까지는 말해 본 조각만 남긴 뒤 그 차례에서 이어진 것을
+    # 따라 해서, 들은 말에선 떨어져 있던 낱말이 붙어 나왔다 — "물건 거"(← "돈과 물건, 일하는 거 다 중요해!"), "그림 눈"(← "그림이나
+    # 영상들이 너의 눈을"), "것 과정"(← "모든 것이 새로운 지식과 경험을 쌓아가는 과정이야"), "시계 모두"(← "시계까지, 모두 다양한")
+    # (168 이어 살기 씨앗 13, 2500→3000걸음: 따라 한 말 22개 중 11개). 두 살 아이(23~30개월)가 들은 말을 따라 할 때 빠뜨린 것은
+    # 거의 다 가볍게 소리 나는 문법 조각이었고 뜻을 실은 낱말을 빠뜨리는 일은 드물었다 — "힘준 내용어는 남고 약한 기능 형태소는
+    # 빠졌다"(Gerken·Landau·Remez 1990, Developmental Psychology 26:204–216 — 요약으로 읽음). 아이는 들은 말에서 쉼으로 갈리는
+    # 마디(절)를 한 덩어리로 듣는다(7~10개월 — Hirsh-Pasek 외 1987, Cognition 26:269, doi:10.1016/s0010-0277(87)80002-1 — 초록만).
+    # 그래서 바로 따라 할 땐: 그 낱말이 든 쉼(쉼표 따위) 사이 한 토막에서, 끝부분(문법 조각)은 말해 본 것만 남기되 사이의 낱말은
+    # 건너뛰지 않음 — 아직 낼 수 없는 낱말이 끼면 거기서 끊김.
+    def _phrase_with(self, text, word):
+        """그 낱말이 든 마지막 마디에서 그 낱말이 든 마지막 토막(쉼표·쌍반점·말줄임 사이 — 없으면 그 마디)."""
+        s_ = self._utterance_with(text, word)
+        if not s_ or not word:
+            return s_
+        m = self._language()[0]
+        parts = [p_ for p_ in re.split(r"[,，;；…]+", str(s_)) if p_.strip()]
+        for p_ in reversed(parts):
+            if word in m.segments(p_):
+                return p_.strip()
+        return s_
 
     def _usable_question_frames(self):
         """물을 때 쓸 수 있는 틀: 물음꼴로 되풀이해 들은 틀(조각처럼 UNIT_AFTER번 — 한 번 들은 꼴을 바로 쓰지 않음) 중
