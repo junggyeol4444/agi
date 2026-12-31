@@ -2919,19 +2919,31 @@ class Baby:
     # 혼자 서지 못하는 줄기는 붙은 끝부분과 함께(진행기록 166): 위처럼 끝부분은 말해 본 것만 남기니, 말해 본 줄기 '있'이 끝부분
     # 없이 나왔다 — 2000걸음 산 아기(164 이어 살기 씨앗 13)가 한 말 166개(물음 칸 포함) 중 9개가 "시계 있"·"바닥 있"처럼 끝남. 우리말
     # 문장은 늘 문장 끝 어미로 끝나고, 우리말 아이 셋(1;8~2;11)은 두 살 전에 이미 문장 끝 어미로 부탁과 말함을 갈라 썼다(Choi
-    # 1991, First Language 11:93 — 초록만). 그래서 사전(타고난 앎)에 낱말로 없는 조각 — 들은 말을 나눠서만 아는 줄기('있'·'보이'·
-    # '재미있') — 은 입으로 낼 때 들은 그대로 붙은 끝부분까지 낸다("시계 있어"). 사전 낱말·겪어서 아는 이름(이름말 대부분)은
-    # 혼자 설 수 있으니 전처럼 말해 본 끝부분만. (처음엔 '사람 말에서 끝부분 없이 혼자 나온 적이 없는 조각'으로 가렸는데(Brent &
-    # Siskind 2001 — 혼자 들은 낱말을 일찍 배움), LLM 부모 말에선 이름말도 거의 늘 끝부분이 붙어 나왔고('나무' 14번·'시간' 18번
-    # 모두), 부모가 아기의 '있'을 그대로 받아 "있 이라는 글자를 찾았구나"라고 하자 '있'이 혼자 선 것이 되었다 — 166 보탬.)
+    # 1991, First Language 11:93 — 초록만). 그래서 줄기 — 사전(타고난 앎)의 낱말도 겪어서 아는 이름(그 토막)도 아니고, 들은·읽은
+    # 말에서 거의 늘 다른 글자와 붙어서만 나온 조각('있'·'보이'·'재미있') — 은 입으로 낼 때 들은 그대로 붙은 끝부분까지 낸다
+    # ("시계 있어"). 사전 낱말·아는 이름(이름말 대부분)과 통째로 들은 덩어리('기계는' — 아직 나눠 듣지 못한 것)는 그대로.
+    # 가려 온 길(166 보탬): '사람 말에서 끝부분 없이 혼자 나온 적이 없는 조각'은 LLM 부모가 아기의 '있'을 받아 "있 이라는 글자를
+    # 찾았구나"라고 하자 혼자 선 것이 됐고 이름말도 거의 늘 조사가 붙어 안 갈렸다('나무' 14번·'시간' 18번 모두). '사전 낱말이
+    # 아닌 조각'은 아직 나눠 듣지 못한 덩어리('기계는'·'이런'·'거야')까지 줄기로 쳐서, 그것만 든 말엔 눈길이 안 갔다(round133).
+    # 그래서 '붙어서 나온 횟수가 통째로 나온 횟수보다 많음'으로 — 몇 번 혼자 받아 말해도 수백 번 붙어 나온 '있'은 줄기다.
     def _bound_piece(self, seg):
-        """혼자 서지 못하는 조각인가(위): 사전 낱말도 아는 이름도 아니고, 사람 말 UNIT_AFTER개 넘게에서 들은 조각."""
+        """혼자 서지 못하는 조각(줄기)인가(위): 사전 낱말도 아는 이름(이름의 한 토막 — '메모장.exe'의 'exe' — 도)도 아니고, 사람
+        말 UNIT_AFTER개 넘게에서 들었고, 들은·읽은 말에서 다른 글자와 붙어 나온 횟수가 통째로 나온 횟수보다 많은 조각."""
         if not isinstance(seg, str) or not seg or seg.startswith("~"):
             return False
         m, f = self._language()
         if seg in m.prior or seg in m.names:
             return False
-        return f.heard_units.get(seg, 0) >= self.UNIT_AFTER
+        import language_learning as ll
+        c = getattr(self, "_name_parts_cache", None)
+        if c is None or c[0] != len(m.names):
+            c = self._name_parts_cache = (len(m.names), {tk for n in m.names for tk in ll.tokens_of(str(n))})
+        if seg in c[1]:
+            return False
+        if f.heard_units.get(seg, 0) < self.UNIT_AFTER:
+            return False
+        attached = sum(m.suffix_stems.get(s_, {}).get(seg, 0) for s_ in m.stem_suffixes.get(seg, ()))
+        return attached > m.freq.get(seg, 0)
 
     def _said_units(self):
         """내가 말해 본 조각(말한 횟수)."""
@@ -3231,12 +3243,35 @@ class Baby:
     # 뜻을 실은 낱말만 차례대로 남기고(Brown & Bellugi 1964), 이미 아는 것·되풀이는 빼고 새것을 말했다(Baker & Greenfield 1988 —
     # 155). LLM 부모는 한 차례에 두세 마디를 말해서, 마디를 넘나들며 따라 하거나 같은 낱말을 두 번 냈다(157 보탬 씨앗 13: "물 물",
     # "물 다른 물", "계절 계절"). 그래서 바로 따라 할 땐 그 낱말이 든 마지막 마디에서 따라 하고, 같은 낱말은 한 번만 낸다(위).
+    # 기억에서 꺼내 하는 내 말도 한 마디에서(진행기록 167): 162로 내 말을 전에 한 말에서 한 군데만 바꾸게 하자, 기억한 말(부모의
+    # 한 차례·읽은 글)의 여러 마디에서 낱말을 건너 모아 "있구나 감각 감정"·"행사 있구나 것"·"있네 부분"처럼 한 마디의 끝(문장 끝
+    # 어미)과 다음 마디의 낱말을 이은 말이 나왔다(166 이어 살기 씨앗 13, 2000→2500걸음: 내 말 17개 중 4개). 아이의 새 말은 전에 한
+    # 말 하나에서 바뀐 것이고(Lieven 외 2003 — 162), 따라 하기도 남의 한 마디에서 한다(159). 그래서 기억에서 꺼내 말할 때도 한 마디만:
+    # 그 낱말이 든 마디(없으면 마디마다) 중 가장 길게 나오는 것.
+    def _sentences(self, text):
+        """한 차례 말·글을 마디로(끝 문장부호 뒤에서 나눔)."""
+        return [s_ for s_ in re.split(r"(?<=[.!?？。])\s+", str(text or "")) if s_.strip()]
+
+    def _reproduce_one(self, text, word=None, **kw):
+        """기억한 말에서 한 마디만 골라 입으로 낼 때 나오는 말(위): 그 낱말이 든 마디(없으면 마디마다) 중 가장 긴 것(같으면 앞)."""
+        parts = self._sentences(text)
+        if len(parts) <= 1:
+            return self._reproduce(text, word, **kw)
+        m = self._language()[0]
+        withw = [s_ for s_ in parts if word and word in m.segments(s_)]
+        best = None
+        for s_ in (withw or parts):
+            r = self._reproduce(s_, word, **kw)
+            if r and (best is None or len(r.split()) > len(best.split())):
+                best = r
+        return best
+
     def _utterance_with(self, text, word):
         """그 사람의 한 차례 말에서 그 낱말이 든 마지막 마디(없으면 그대로)."""
         if not text or not word:
             return text
         m = self._language()[0]
-        parts = [s_ for s_ in re.split(r"(?<=[.!?？。])\s+", str(text)) if s_.strip()]
+        parts = self._sentences(text)
         for s_ in reversed(parts):
             if word in m.segments(s_):
                 return s_
@@ -3256,7 +3291,7 @@ class Baby:
         낱말 — 주면 새것이 있는 말만(진행기록 155)."""
         out = []
         for r in self._heard_about(word):
-            said = self._reproduce(r.get("text"), word, own=True)
+            said = self._reproduce_one(r.get("text"), word, own=True)
             if said and (given is None or self._informative(said, given)):
                 out.append(dict(r, said=said))
         return out
@@ -3305,7 +3340,8 @@ class Baby:
         # 보는 것을 주고받는 중에만 보고, 아니면 말 속에서 가장 드문 낱말로 눈길이 갔다('…사전이 보이네. 마치 마법 같은
         # 곳 같아!' → '마치'를 붙잡고 되풀이해 물음 — LLM 부모로 재 봄). 좋다·아니다로 겪어 온 반응 말은 가리키는 말이 아니다.
         cands = [s_ for s_ in segs if not f.reaction_word(s_)]
-        content = [s_ for s_ in cands if not s_.startswith("~")]
+        # 혼자 서지 못하는 조각(줄기 '있'·'보이' — 166)은 낱말이 아니라 눈길이 가지 않는다(진행기록 168)
+        content = [s_ for s_ in cands if not s_.startswith("~") and not self._bound_piece(s_)]
         if not content:
             return {"say": "…", "source": "반응 말만 들음", "mind": "무엇에 대한 말인지 없음"}
         waiting = bool(pend_.get("word") and pend_.get("source") == source and source in self.PERSON_SOURCES)
@@ -3410,7 +3446,7 @@ class Baby:
             # 나중에 그것을 보거나 읽어 알게 됐을 때 그때 들은 말을 꺼낼 수 있다(나중에 맞춰 봄).
             # 익숙해진 이야기라 눈길이 안 간 것도 같다: 들은 것은 남기고 반응은 하지 않는다.
             self._xsit_note(content, stems)
-            heard_w = f.content_word(cands, self._known_words(), things)
+            heard_w = f.content_word([s_ for s_ in cands if not self._bound_piece(s_)], self._known_words(), things)
             if heard_w:
                 frame_h = f.frame_of(segs, heard_w)
                 if question:
@@ -3513,7 +3549,7 @@ class Baby:
         out = [ll.JUST] + list(self.BODY_ACTIONS)
         if f.evidence(frame, ll.SEEK)[0] >= 1:
             out.append(ll.SEEK)
-        read = self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word, own=True)
+        read = self._reproduce_one(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word, own=True)
         if read and self._informative(read, given):
             out.append(ll.SAY_READ)
         if self._heard_sayable(word, given):
@@ -3573,7 +3609,7 @@ class Baby:
         import language_learning as ll
         f = self._language()[1]
         if option == ll.SAY_READ:
-            return self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word, own=True) or "…", None
+            return self._reproduce_one(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word, own=True) or "…", None
         if option == ll.SAY_HEARD:
             r = f.pick_heard(self._heard_sayable(word, given))
             return (r.get("said"), r.get("how") or "들음") if r else ("…", None)
@@ -3797,7 +3833,7 @@ class Baby:
             allowed.append(ll.SAY_ASK)
         if self._sayable(word) and fresh:
             allowed.append(ll.SAY_ECHO)
-        read = self._reproduce(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word, own=True)
+        read = self._reproduce_one(((getattr(self, "read_pages", {}) or {}).get(word) or {}).get("text"), word, own=True)
         if read and self._informative(read, given):
             allowed.append(ll.SAY_READ)
         return allowed
@@ -5604,6 +5640,11 @@ class Baby:
         if not hasattr(self, "curiosity"):
             self.curiosity = {}            # 모르는 것 -> 만난 횟수(궁금한 정도)
         if not thing or not thing.strip():
+            return
+        if self._bound_piece(thing):
+            # 혼자 서지 못하는 조각(줄기 — 166)은 모르는 낱말이 아니다(진행기록 168): 2500걸음 산 아기(166 이어 살기 씨앗 13)의
+            # 궁금함 맨 위가 '있'(28)이었고 스스로 '있'을 찾으러 가서 150걸음 못 찾고 그만둠 — 들을 때마다 눈길이 가서. 우리말
+            # 아이는 '있어'·'있네'를 한 낱말처럼 쓰지(Choi 1991 — 166) 끝부분 없는 '있'을 낱말로 묻거나 찾지 않는다.
             return
         if self._explored(thing):
             return
