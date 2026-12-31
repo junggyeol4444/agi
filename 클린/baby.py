@@ -2916,6 +2916,21 @@ class Baby:
     # Lightbown 1974), 따라 할 때 기능어·끝부분을 빼고 차례대로 남긴다(Brown·Fraser 1964 등 — Gerken 외 1990이 정리). 135에선
     # 들은 말을 통째로 따라 했는데, 늘 대답해 주는 LLM 부모와 지내자 LLM 말을 걸음마다 그대로 되풀이하는 고리가 생겼다(147).
     # 사용자 12-29: "알아서 해 인간처럼 / 나는 한단어만 말해 / 인간처럼 만들어".
+    # 혼자 서지 못하는 줄기는 붙은 끝부분과 함께(진행기록 166): 위처럼 끝부분은 말해 본 것만 남기니, 말해 본 줄기 '있'이 끝부분
+    # 없이 나왔다 — 2000걸음 산 아기(164 이어 살기 씨앗 13)가 한 말 166개(물음 칸 포함) 중 9개가 "시계 있"·"바닥 있"처럼 끝남. 우리말
+    # 문장은 늘 문장 끝 어미로 끝나고, 우리말 아이 셋(1;8~2;11)은 두 살 전에 이미 문장 끝 어미로 부탁과 말함을 갈라 썼다(Choi
+    # 1991, First Language 11:93 — 초록만). 아이가 일찍 배우는 낱말은 혼자 들은 낱말이고, 혼자 들은 횟수가 들은 횟수 전체보다
+    # 배울지를 더 잘 맞췄다(Brent & Siskind 2001, Cognition 81:B33 — 초록만). 그래서 사람 말에서 되풀이해 들었는데 끝부분 없이
+    # 혼자 나온 적이 없는 조각(줄기)은 입으로 낼 때 들은 그대로 끝부분까지 붙여 낸다("시계 있어"). 혼자도 나오는 낱말(이름말
+    # 대부분)은 그대로 끝부분 없이 — 말해 본 끝부분만 붙는다.
+    def _bound_piece(self, seg):
+        """혼자 서지 못하는 조각인가(위): 사람 말 UNIT_AFTER개 넘게에서 들었는데 끝부분 없이 혼자 나온 적이 없음."""
+        if not isinstance(seg, str) or not seg or seg.startswith("~"):
+            return False
+        f = self._language()[1]
+        heard = f.heard_units.get(seg, 0) - getattr(f, "bare_base", {}).get(seg, 0)
+        return heard >= self.UNIT_AFTER and not getattr(f, "heard_bare", {}).get(seg, 0)
+
     def _said_units(self):
         """내가 말해 본 조각(말한 횟수)."""
         c = getattr(self, "said_units", None)
@@ -3173,12 +3188,14 @@ class Baby:
         m = self._language()[0]
         said = self._said_units()
         segs = m.segments(str(text))
-        out, kept = [], False
+        out, kept, bound = [], False, False
         for seg in segs:
             if seg.startswith("~"):
-                kept = kept and said.get(seg, 0) > 0        # 끝부분은 붙을 앞 조각이 남아 있고 말해 본 것일 때만
+                # 끝부분은 붙을 앞 조각이 남아 있고 말해 본 것일 때만 — 앞 조각이 혼자 서지 못하는 줄기면 들은 그대로(166)
+                kept = kept and (bound or said.get(seg, 0) > 0)
             else:
                 kept = seg == word or said.get(seg, 0) > 0
+                bound = kept and self._bound_piece(seg)
             if kept:
                 out.append(seg)
         if word and not str(word).startswith("~") and word not in segs:
