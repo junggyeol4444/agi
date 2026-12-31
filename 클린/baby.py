@@ -2134,19 +2134,24 @@ class Baby:
     SLEEP_BY_AGE = (250, 350, 500, 700, 900, 1100, 1300, 1500)
     AWAKE_AGE_STEP = 200
 
-    def _awake_span(self):
-        """지금 나이(살아온 걸음)에 한 번에 깨어 있는 걸음. SLEEP_AFTER보다 길지는 않음."""
+    def _awake_span(self, age=None):
+        """그 나이(살아온 걸음 — 주지 않으면 지금)에 한 번에 깨어 있는 걸음. SLEEP_AFTER보다 길지는 않음."""
         spans = self.SLEEP_BY_AGE
-        i = int((self.lived or 0) // self.AWAKE_AGE_STEP)
+        i = int(((self.lived if age is None else age) or 0) // self.AWAKE_AGE_STEP)
         return min(self.SLEEP_AFTER, spans[max(0, min(i, len(spans) - 1))])
 
+    # 한 번 깨어 있는 길이는 깬 때의 나이로(진행기록 172): 지금 나이로 재면, 깨어 있는 동안 나이가 같이 늘어 깨어 있어야 할 걸음이
+    # 앞서 달아났다 — 350걸음에 처음 자고 나서 1850걸음까지 1500걸음을 한 번도 안 잠(나이 350에 맞는 깨어 있는 걸음은 350인데
+    # 700걸음엔 700, 1100걸음엔 1100… 으로 늘어남; 168·171 이어 살기 씨앗 13: 3500걸음에 잠 세 번 — 350·1850·3350). 사람 아이의
+    # 한 번 깨어 있는 동안은 나이가 거의 안 바뀐다. 그래서 깨어 있을 걸음은 깬 때의 나이로 정한다(어릴수록 자주 — 2026-12-08 사용자).
     def _maybe_sleep(self, tick):
         st = getattr(self, "sleep_state", None)
         if not isinstance(st, dict) or not st:
             st = self.sleep_state = {"last": tick, "count": 0, "log": []}
         if (self.current_goal or {}).get("from") in self.PERSON_SOURCES:
             return None
-        if tick - st.get("last", tick) >= self._awake_span():
+        woke = st.get("last", tick)
+        if tick - woke >= self._awake_span(woke):
             return self._sleep(tick)
         return None
 
