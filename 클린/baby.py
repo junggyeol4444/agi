@@ -2919,17 +2919,19 @@ class Baby:
     # 혼자 서지 못하는 줄기는 붙은 끝부분과 함께(진행기록 166): 위처럼 끝부분은 말해 본 것만 남기니, 말해 본 줄기 '있'이 끝부분
     # 없이 나왔다 — 2000걸음 산 아기(164 이어 살기 씨앗 13)가 한 말 166개(물음 칸 포함) 중 9개가 "시계 있"·"바닥 있"처럼 끝남. 우리말
     # 문장은 늘 문장 끝 어미로 끝나고, 우리말 아이 셋(1;8~2;11)은 두 살 전에 이미 문장 끝 어미로 부탁과 말함을 갈라 썼다(Choi
-    # 1991, First Language 11:93 — 초록만). 아이가 일찍 배우는 낱말은 혼자 들은 낱말이고, 혼자 들은 횟수가 들은 횟수 전체보다
-    # 배울지를 더 잘 맞췄다(Brent & Siskind 2001, Cognition 81:B33 — 초록만). 그래서 사람 말에서 되풀이해 들었는데 끝부분 없이
-    # 혼자 나온 적이 없는 조각(줄기)은 입으로 낼 때 들은 그대로 끝부분까지 붙여 낸다("시계 있어"). 혼자도 나오는 낱말(이름말
-    # 대부분)은 그대로 끝부분 없이 — 말해 본 끝부분만 붙는다.
+    # 1991, First Language 11:93 — 초록만). 그래서 사전(타고난 앎)에 낱말로 없는 조각 — 들은 말을 나눠서만 아는 줄기('있'·'보이'·
+    # '재미있') — 은 입으로 낼 때 들은 그대로 붙은 끝부분까지 낸다("시계 있어"). 사전 낱말·겪어서 아는 이름(이름말 대부분)은
+    # 혼자 설 수 있으니 전처럼 말해 본 끝부분만. (처음엔 '사람 말에서 끝부분 없이 혼자 나온 적이 없는 조각'으로 가렸는데(Brent &
+    # Siskind 2001 — 혼자 들은 낱말을 일찍 배움), LLM 부모 말에선 이름말도 거의 늘 끝부분이 붙어 나왔고('나무' 14번·'시간' 18번
+    # 모두), 부모가 아기의 '있'을 그대로 받아 "있 이라는 글자를 찾았구나"라고 하자 '있'이 혼자 선 것이 되었다 — 166 보탬.)
     def _bound_piece(self, seg):
-        """혼자 서지 못하는 조각인가(위): 사람 말 UNIT_AFTER개 넘게에서 들었는데 끝부분 없이 혼자 나온 적이 없음."""
+        """혼자 서지 못하는 조각인가(위): 사전 낱말도 아는 이름도 아니고, 사람 말 UNIT_AFTER개 넘게에서 들은 조각."""
         if not isinstance(seg, str) or not seg or seg.startswith("~"):
             return False
-        f = self._language()[1]
-        heard = f.heard_units.get(seg, 0) - getattr(f, "bare_base", {}).get(seg, 0)
-        return heard >= self.UNIT_AFTER and not getattr(f, "heard_bare", {}).get(seg, 0)
+        m, f = self._language()
+        if seg in m.prior or seg in m.names:
+            return False
+        return f.heard_units.get(seg, 0) >= self.UNIT_AFTER
 
     def _said_units(self):
         """내가 말해 본 조각(말한 횟수)."""

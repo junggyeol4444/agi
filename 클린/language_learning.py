@@ -142,10 +142,6 @@ class FrameLearner:
         # 말투 -> 반응 -> [좋음+1, 아님+1](반응은 OPTIONS — 몸 동작·말·찾아보기·그냥)
         self.values = defaultdict(lambda: {o: list(v) for o, v in _PRIOR.items()})
         self.heard = Counter()            # 말 조각이 사람 말에 나온 횟수(내용어/기능어 구분용)
-        # 말 조각이 사람 말에서 끝부분 없이 혼자 나온 횟수(진행기록 166) — 늘 끝부분이 붙어 나오는 줄기('있'·'보이')를 가림.
-        # bare_base: 이걸 세기 전 기억에서 이미 들은 횟수(그 전엔 혼자 나왔는지 안 셌으니 그만큼은 빼고 봄)
-        self.heard_bare = Counter()
-        self.bare_base = Counter()
         self.tone_words = defaultdict(lambda: [0, 0])   # 단어 -> [좋음과 같이, 아님과 같이]
         self.history = []                 # (tick, 틀, 선택, 성공) — 얼마나 늘었는지 보기용
         self.tries = Counter()            # 반응 -> 들은 말에 해 보고 결과를 겪은 횟수(모든 말투 합) — 같으면 덜 해 본 반응부터
@@ -437,13 +433,10 @@ class FrameLearner:
         return max(records, key=rank)
 
     def hear_units(self, segs):
-        """사람 말 하나를 들음: 그 말에 나온 조각을 한 번씩 센다(위 heard_units). 끝부분 없이 혼자 나온 조각도(heard_bare)."""
-        segs = [s for s in (segs or ()) if isinstance(s, str) and s]
-        for s in set(segs):
-            self.heard_units[s] += 1
-        for s in {s for i, s in enumerate(segs)
-                  if not s.startswith("~") and not (i + 1 < len(segs) and segs[i + 1].startswith("~"))}:
-            self.heard_bare[s] += 1
+        """사람 말 하나를 들음: 그 말에 나온 조각을 한 번씩 센다(위 heard_units)."""
+        for s in set(segs or ()):
+            if isinstance(s, str) and s:
+                self.heard_units[s] += 1
 
     def note_question(self, frame):
         """물음꼴(끝이 올라가는 말)로 들은 틀을 센다(위 asked_heard)."""
@@ -584,7 +577,6 @@ class FrameLearner:
                 "history": self.history, "tries_heard": dict(self.tries),
                 "ask_values": dict(self.ask_values),
                 "asked_heard": dict(self.asked_heard), "heard_units": dict(self.heard_units),
-                "heard_bare": dict(self.heard_bare), "bare_base": dict(self.bare_base),
                 "targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.targets.items()},
                 "forms": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.forms.items()},
                 "not_targets": {(k if isinstance(k, str) else "\x00".join(k)): dict(v) for k, v in self.not_targets.items()},
@@ -617,12 +609,6 @@ class FrameLearner:
         # 물음꼴로 들은 틀(진행기록 130). 그 전 기억엔 없어서, 물음을 다시 들을 때까지는 묻지 못한다(진행기록 135).
         self.asked_heard = Counter(d.get("asked_heard", {}))
         self.heard_units = Counter(d.get("heard_units", {}))
-        if "heard_bare" in d:
-            self.heard_bare = Counter(d.get("heard_bare") or {})
-            self.bare_base = Counter(d.get("bare_base") or {})
-        else:                                # 166 전 기억: 혼자 나왔는지 안 셌음 — 지금까지 들은 건 빼고 다시 셈
-            self.heard_bare = Counter()
-            self.bare_base = Counter(self.heard_units)
         for k, v in d.get("targets", {}).items():
             key = tuple(k.split("\x00")) if "\x00" in k else k
             self.targets[key] = Counter(v)
