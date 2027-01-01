@@ -3344,6 +3344,32 @@ class Baby:
                 return p_.strip()
         return s_
 
+    # 물음 틀은 끝이 올라간 그 마디에서, 그 낱말 자리부터 마디 끝까지(진행기록 173): 전엔 물음꼴로 들은 사람 말 한 차례를
+    # 통째로 틀로 삼아서(두세 마디가 한 틀), LLM 부모처럼 길게 말하는 사람에게선 같은 틀을 두 번 듣는 일이 없었다 — 3000걸음
+    # 동안 들은 물음 틀 28개가 모두 한 번씩이라 물음 틀로 물은 적이 한 번도 없음(잰 것 171 이어 살기). 아이의 첫 물음은 입력에
+    # 자주 나오는 짧은 덩어리(물음말 + 풀이말)에서 나오는 작은 틀이고, 어떤 물음을 먼저 익히는지는 그 덩어리를 얼마나 자주
+    # 들었는지가 복잡함보다 잘 맞혔다(Rowland·Pine·Lieven·Theakston 2003, J Child Lang 30:609–635,
+    # doi:10.1017/S0305000903005695 — 웹 도구의 요약으로 읽음: 일찍 익힌 덩어리는 입력에 평균 103번, 늦게 익힌 것은 23번).
+    # 물음의 억양은 그 마디에 얹히고(5~9개월에 가림 — Frota 외 2014), 아기는 마디를 한 덩어리로 듣는다(Hirsh-Pasek 외 1987 —
+    # 169). 한국어 물음은 마디 끝(풀이말 끝)에서 물음이 된다. 그래서: 물음꼴로 들은 마디(끝이 '?') 안에서, 그 낱말 자리부터
+    # 마디 끝까지를 틀로 익히고, 그 앞말을 하나씩 더 붙인 것들도 함께 센다(같이 되풀이되는 것만 쓰임 — UNIT_AFTER 그대로).
+    def _question_frames_in(self, text, word):
+        """물음꼴로 들은 마디에서 익히는 물음 틀들: 끝이 '?'인 마디 중 그 낱말이 든 마지막 것에서, 그 낱말(마지막 자리)부터
+        마디 끝까지 — 그리고 그 앞말을 하나씩 더 붙여 마디 처음까지. 그런 마디가 없으면 []."""
+        if not text or not word:
+            return []
+        m, f = self._language()
+        for s_ in reversed(self._sentences(text)):
+            if not str(s_).rstrip().endswith(("?", "？")):
+                continue
+            segs_ = m.segments(s_)
+            at = [k for k, x in enumerate(segs_) if x == word]
+            if not at:
+                continue
+            i = at[-1]
+            return [f.frame_of(segs_[j:], word) for j in range(i, -1, -1)]
+        return []
+
     def _usable_question_frames(self):
         """물을 때 쓸 수 있는 틀: 물음꼴로 되풀이해 들은 틀(조각처럼 UNIT_AFTER번 — 한 번 들은 꼴을 바로 쓰지 않음) 중
         빈자리 밖 조각을 다 말할 수 있는 것."""
@@ -3516,8 +3542,8 @@ class Baby:
             heard_w = f.content_word([s_ for s_ in cands if not self._bound_piece(s_)], self._known_words(), things)
             if heard_w:
                 frame_h = f.frame_of(segs, heard_w)
-                if question:
-                    f.note_question(frame_h)          # 물음꼴로 들은 말투는 무엇에 대한 물음인지 몰라도 그 꼴을 익힌다(진행기록 130)
+                for fr_ in self._question_frames_in(text, heard_w):
+                    f.note_question(fr_)              # 물음꼴로 들은 말투는 무엇에 대한 물음인지 몰라도 그 꼴을 익힌다(130·173)
                 self._note_heard(heard_w, text, source, frame_h)
             # 사람이 곁에서 말했다(무엇에 대한 말인지 몰라도 사람이 있음 — 들은 낱말은 그 사람이 꺼낸 것)
             self._person_here(self.lived, [heard_w] if heard_w else [])
@@ -3544,9 +3570,10 @@ class Baby:
             self._note_answer_shape(pend_.get("frame"), word, text)
         carried = f.carried
         frame = f.frame_of(segs, word)
-        if str(text).rstrip().endswith(("?", "？")):
-            # 물음꼴로 들음(끝이 올라가는 말 — 아기도 억양으로 가린다): 물음 틀은 이렇게 들은 틀에서만(진행기록 130)
-            f.note_question(frame)
+        for fr_ in self._question_frames_in(text, word):
+            # 물음꼴로 들음(끝이 올라가는 말 — 아기도 억양으로 가린다): 물음 틀은 이렇게 들은 틀에서만(진행기록 130),
+            # 끝이 올라간 그 마디에서(173)
+            f.note_question(fr_)
         g = self.current_goal or {}
         for d_ in (pend_, g):
             # 같은 말을 새로 나눠 들었다(끝부분을 알게 됨): 기다리던 말·하던 일도 지금 말투로 알아본다
