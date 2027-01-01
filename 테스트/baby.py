@@ -2432,6 +2432,10 @@ class Baby:
             if rec["text"]:
                 m_, f_ = self._language()
                 f_.hear_units(m_.segments(str(rec["text"])))   # 대답도 사람 말 — '몰라'도 여기서 들음(진행기록 135)
+                # 대답 속 물음꼴도 들은 물음이다("빨래.txt?", "셋째라고?" — 되묻는 대답): 물음 틀을 익힘(173 보탬 2).
+                # 전엔 그냥 한 말에서만 세어, 500걸음 동안 들은 물음 마디 10개 중 대답에 든 7개를 안 셈(잰 것 173).
+                for fr_ in self._question_frames_in(rec["text"], word):
+                    f_.note_question(fr_)
             # 내가 물은 말투를 사람이 알아들었나(못 알아들으면 갸웃하는 반응 — 타고난 신호처럼 본다).
             # 알아듣고 '몰라'라고 한 건 말투는 통한 것이다.
             answered = bool(ans.get("understood"))
@@ -4829,6 +4833,8 @@ class Baby:
                 return {"applied": True, "word": word, "understood": False}
             text = (text or "").strip() or "몰라"         # 화면에서 대답 없이 낸 것 = 사람이 '몰라'라고 한 것(화면 쪽)
             m.observe(text)
+            for fr_ in self._question_frames_in(text, word):
+                f.note_question(fr_)                       # 대답 속 물음꼴도 들은 물음(173 보탬 2)
             if not self._empty_reply(text):
                 for sent in re.split(r"[.!?]\s*", text):
                     if sent.strip():

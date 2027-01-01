@@ -6,12 +6,13 @@
   4. 앞말이 다른 두 차례('화면에 사과가 보이네. 사과가 뭐야?', '와 시계다! 시계가 뭐야?')를 들으면 '_ ~가 뭐 ~야'를 두 번 들어
      물을 때 쓸 수 있고, '사과가 뭐야?'로 물음(172까지는 두 차례의 틀이 달라 쓸 틀이 없음).
   5. 받침 있는 낱말('물')엔 물음꼴로 들은 틀의 '~이'를 골라 '물이 뭐야?'(반응을 배운 말투에만 찾던 것 — 173 보탬).
+  6. 물어서 들은 대답 속 물음꼴도 셈: 되묻는 대답 '사과라고?'(세상 속 대답·부모 자리 대답) → '_ ~라고' 두 번(173 보탬 2).
 """
 import pathlib
 import random
 import tempfile
 
-SPLIT = {"화면에": ["화면", "~에"], "사과가": ["사과", "~가"], "보이네": ["보이", "~네"], "뭐야": ["뭐", "~야"],
+SPLIT = {"사과라고": ["사과", "~라고"], "화면에": ["화면", "~에"], "사과가": ["사과", "~가"], "보이네": ["보이", "~네"], "뭐야": ["뭐", "~야"],
          "시계다": ["시계", "~다"], "시계가": ["시계", "~가"], "궁금하구나": ["궁금하", "~구나"], "사과야": ["사과", "~야"]}
 PLAIN = {"혹시", "와", "이건"}
 
@@ -72,6 +73,14 @@ def main():
         bb._speech.after_sound[False]["~가"] += 3
         q2 = bb._compose_question("물", frame="_ ~가 뭐 ~야")[0]
         results.append(check(f"받침 있는 낱말엔 '~이': '{q2}'", q2 == "물이 뭐야?"))
+        # 대답 속 물음꼴도 들은 물음: 물어서 들은 대답 "사과라고?"(되묻는 대답)에서 '_ ~라고'를 셈(173 보탬 2)
+        f.asked_heard.clear()
+        env.last_answer = {"word": "사과", "text": "사과라고?", "understood": True, "asked": "사과"}
+        env.last_read = {"kind": "answer", "title": "사과", "first_chunk": True}
+        bb._after_computer_step(env, "ask")
+        bb.open_questions = {"사과": {"asked": "사과", "frame": None, "tick": bb.lived}}
+        bb.answer_question("사과", "사과라고?", understood=True, who="ollama", save=False)
+        results.append(check(f"대답 속 물음꼴도 셈: {dict(f.asked_heard)}", f.asked_heard.get("_ ~라고") == 2))
         m.segments = real_segments
     print(f"{sum(results)}/{len(results)} 통과")
     return 0 if all(results) else 1
