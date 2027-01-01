@@ -5,6 +5,7 @@
   3. 물음 마디가 가운데 있어도: '사과가 뭐야? 궁금하구나!' → '_ ~가 뭐 ~야'(172까지는 끝이 '!'라 안 셈). 물음이 아니면 없음.
   4. 앞말이 다른 두 차례('화면에 사과가 보이네. 사과가 뭐야?', '와 시계다! 시계가 뭐야?')를 들으면 '_ ~가 뭐 ~야'를 두 번 들어
      물을 때 쓸 수 있고, '사과가 뭐야?'로 물음(172까지는 두 차례의 틀이 달라 쓸 틀이 없음).
+  5. 받침 있는 낱말('물')엔 물음꼴로 들은 틀의 '~이'를 골라 '물이 뭐야?'(반응을 배운 말투에만 찾던 것 — 173 보탬).
 """
 import pathlib
 import random
@@ -65,6 +66,12 @@ def main():
         usable = bb._usable_question_frames()
         q, fr = bb._compose_question("사과")
         results.append(check(f"두 차례에 되풀이된 물음 틀을 씀: {usable} → '{q}'", "_ ~가 뭐 ~야" in usable and q == "사과가 뭐야?"))
+        # 받침 있는 낱말엔 물음꼴로 들은 다른 끝부분('~이')을 — 반응 말투(values)에 없어도 물음 틀에서 고름
+        f.note_question("_ ~이 뭐 ~야")
+        bb._speech.after_sound[True]["~이"] += 3
+        bb._speech.after_sound[False]["~가"] += 3
+        q2 = bb._compose_question("물", frame="_ ~가 뭐 ~야")[0]
+        results.append(check(f"받침 있는 낱말엔 '~이': '{q2}'", q2 == "물이 뭐야?"))
         m.segments = real_segments
     print(f"{sum(results)}/{len(results)} 통과")
     return 0 if all(results) else 1

@@ -2869,8 +2869,8 @@ class Baby:
             if part == "_":
                 out.append(word)
             elif part.startswith("~") and i > 0 and parts[i - 1] == "_":
-                # 같은 자리에 들어가 본 끝부분들 중 이 단어 소리에 맞는 것
-                same_slot = {p2.split()[i] for p2 in f.values if isinstance(p2, str)
+                # 같은 자리에 들어가 본 끝부분들 중 이 단어 소리에 맞는 것 — 반응을 배운 말투와 물음꼴로 들은 틀 모두에서(173)
+                same_slot = {p2.split()[i] for p2 in set(f.values) | set(f.asked_heard) if isinstance(p2, str)
                              and len(p2.split()) == len(parts) and p2.split()[i].startswith("~")
                              and p2.split()[:i] == parts[:i] and p2.split()[i + 1:] == parts[i + 1:]}
                 snd = self._speech.after_sound.get(ll._has_batchim(word), {})
