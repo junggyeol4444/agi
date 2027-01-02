@@ -1465,7 +1465,9 @@ class Baby:
         heard = getattr(self, "heard_answers", {})
         morph = self._language()[0]
         idx = self._reply_words()
-        # 지금 화면에서 바탕으로 들리는 낱말(174·176)은 전에 쌓인 궁금함도 치지 않는다 — 궁금한 것이 아니라 바탕(177, 위)
+        # 지금 화면에서 바탕으로 들리는 낱말(174·176)엔 눈길이 가지 않는다(178): 전에 쌓인 궁금함도(177), 누를 수 있음·새로움도
+        # 치지 않음 — 들을 때 바탕인 것에 눈길이 안 가듯(174). 177은 궁금함만 뺐더니, 새 화면처럼 모두 궁금함이 없을 땐 바탕인
+        # 낱말도 다른 것과 같아 스스로 '네'·'더'를 물음 칸에 쳤다(잰 것 177 이어 살기, 씨앗 13).
         vis = [env.screen.resolve(t_) or morph.split(t_)[0] for t_ in env.screen.visible()]
         plain = self._background_pieces(vis, vis) if vis else set()
         def interest(word):
@@ -1481,8 +1483,9 @@ class Baby:
             opened = read.get(word, {}).get("times", 0) + seen.get(word, {}).get("열어봄", 0)
             # 요즘 배움이 느는 곳(무리)의 말이면 더 끌린다
             grow = 1.0 + self.LP_WEIGHT * lpm.pull(self._region_of(word)) if self._region_of(word) else 1.0
-            wonder = 0 if word in plain else cur.get(word, 0)
-            return grow * (wonder + link + novelty) / ((1.0 + opened) * (1.0 + dead_ends))
+            if word in plain:
+                return 0.0
+            return grow * (cur.get(word, 0) + link + novelty) / ((1.0 + opened) * (1.0 + dead_ends))
         lpm = self._lp()
         return interest
 
