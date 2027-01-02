@@ -2432,6 +2432,7 @@ class Baby:
             if rec["text"]:
                 m_, f_ = self._language()
                 f_.hear_units(m_.segments(str(rec["text"])))   # 대답도 사람 말 — '몰라'도 여기서 들음(진행기록 135)
+                f_.hear_in(m_.segments(str(rec["text"])), word)   # 물은 그것에 대한 이야기에서 들음(174)
                 # 대답 속 물음꼴도 들은 물음이다("빨래.txt?", "셋째라고?" — 되묻는 대답): 물음 틀을 익힘(173 보탬 2).
                 # 전엔 그냥 한 말에서만 세어, 500걸음 동안 들은 물음 마디 10개 중 대답에 든 7개를 안 셈(잰 것 173).
                 for fr_ in self._question_frames_in(rec["text"], word):
@@ -2935,6 +2936,34 @@ class Baby:
     # 찾았구나"라고 하자 혼자 선 것이 됐고 이름말도 거의 늘 조사가 붙어 안 갈렸다('나무' 14번·'시간' 18번 모두). '사전 낱말이
     # 아닌 조각'은 아직 나눠 듣지 못한 덩어리('기계는'·'이런'·'거야')까지 줄기로 쳐서, 그것만 든 말엔 눈길이 안 갔다(round133).
     # 그래서 '붙어서 나온 횟수가 통째로 나온 횟수보다 많음'으로 — 몇 번 혼자 받아 말해도 수백 번 붙어 나온 '있'은 줄기다.
+    # 문법 낱말처럼 들리는 것엔 눈길이 덜 간다(진행기록 174): 씨앗 7(172 코드, 1500걸음)의 따라 한 말 39개 중 열여덟쯤이
+    # '거'(셋)·'것'(둘)·'네'(둘)·'그'·'수' 같은 것이었다 — 그중 '네'·'것'·'거'는 들은 사람 말에 가장 자주 나온 낱말들(들은 말 수로
+    # 51·38·28, '화면' 20·'시계' 11). 갓난아기도 소리 꼴(짧고 약함)로 내용어와 문법 낱말을 가르고(Shi·Werker·Morgan 1999,
+    # Cognition 72:B11), 6개월이면 문법 낱말보다 내용어를 더 오래 듣는다(Shi & Werker 2001, Psychological Science 12:70–75 —
+    # 초록만). 가르는 단서는 자주 나옴(분포)과 꼴(짧음·약함)이 함께다(Shi 2014 개관; Shi·Cutler·Werker·Cruickshank 2006 —
+    # 빈도와 꼴 — 초록·요약만). 글로 듣는 아기에게 꼴의 단서는 길이다. 그래서: 한 글자이고, 그 말에 든 조각들이 들린 평균보다
+    # 더 자주 들은 것은 그 말의 바탕(문법 낱말 같은 것)으로 듣고 눈길이 가지 않는다 — 가리킨 것·내가 하던 일의 그것은 빼지 않음.
+    # 정해 둔 낱말 목록은 없다: 같은 '눈'도 그 말의 다른 조각보다 덜 들었으면 눈길이 간다(한 글자 내용어 — 눈·물·배·귀).
+    def _background_pieces(self, content, segs):
+        """그 말에서 바탕으로 들리는 낱말들: 한 글자이고, 그 말의 다른 조각들(끝부분 포함) 가운데 전에 들은 것들이 나온 이야기
+        수의 평균보다 더 여러 이야기에서 들은 것. 처음 듣는 조각은 견줄 거리가 못 된다(아직 어느 이야기에서도 안 들음).
+        되풀이 횟수가 아니라 이야기 수로 본다: 한 이야기 속에서 그것에 대해 거듭 말한 내용어('곧 이라는 글자가 보이네'·'곧
+        이라는 글자 옆에…'·'곧 이라는 글자가 또…')는 바탕이 아니다(174 처음 것은 되풀이 횟수로 봐서 그것까지 바탕으로
+        들었다 — 시험 155). 문법 낱말은 어느 이야기에나 나온다(Roy 외 2015의 'with')."""
+        m, f = self._language()
+        ctx = getattr(f, "contexts", None)
+        if ctx is None:
+            return set()
+        pieces = {s_ for s_ in (segs or ()) if isinstance(s_, str) and s_}
+        out = set()
+        for s_ in content:
+            if not (isinstance(s_, str) and len(s_) == 1 and "가" <= s_ <= "힣"):
+                continue
+            others = [n_ for n_ in (ctx(t_) for t_ in pieces if t_ != s_) if n_ > 0]
+            if others and ctx(s_) > sum(others) / len(others):
+                out.add(s_)
+        return out
+
     def _bound_piece(self, seg):
         """혼자 서지 못하는 조각(줄기)인가(위): 사전 낱말도 아는 이름(이름의 한 토막 — '메모장.exe'의 'exe' — 도)도 아니고, 사람
         말 UNIT_AFTER개 넘게에서 들었고, 들은·읽은 말에서 다른 글자와 붙어 나온 횟수가 통째로 나온 횟수보다 많은 조각."""
@@ -3054,8 +3083,10 @@ class Baby:
         grounded = (set(getattr(self, "read_pages", {}) or {}) | set(self._seen_names()) | view
                     | {str(n).rsplit(".", 1)[0] for n in view if n})
         names = self._sayable_names()
-        cands = [s_ for s_ in m.segments(str(text)) if isinstance(s_, str) and not s_.startswith("~") and s_ != word
+        segs_ = m.segments(str(text))
+        cands = [s_ for s_ in segs_ if isinstance(s_, str) and not s_.startswith("~") and s_ != word
                  and s_ in grounded and s_ not in own and s_ not in given and self._sayable(s_, f, names)]
+        cands = [s_ for s_ in cands if s_ not in self._background_pieces(cands, segs_)]   # 문법 낱말처럼 들리는 것은 아님(174)
         return f.content_word(cands, self._known_words(), grounded) if cands else None
 
     # 바로 따라 하는 말의 길이(진행기록 153): 아이가 바로 따라 한 말은 어른 말보다 훨씬 짧았고 제 말보다도 길지 않았다 —
@@ -3492,6 +3523,8 @@ class Baby:
         bored = source in self.PERSON_SOURCES and self._talk_bored()
         tired = self._tired_words(content, source) - goal_at
         fam = (self._familiar() - goal_at if bored else set()) | tired
+        # 문법 낱말처럼 들리는 것엔 눈길이 덜 감(174): 짧고 그 말의 다른 조각보다 더 여러 이야기에서 들은 것 — 아래 _background_pieces
+        fam |= self._background_pieces(content, segs) - goal_at - {topic}   # 하던 이야기의 그것은 바탕이 아님
         att, topic_att = content, topic
         if fam:
             att = [s_ for s_ in content if s_ not in fam]
@@ -3572,6 +3605,7 @@ class Baby:
             # 내가 모른다고 하거나 물었더니 그 사람이 곧바로 이어 준 말: 그 사람이 물어 온 말투에 오가는 답의 모양(설명의
             # 얼마만큼)을 적는다 — 전엔 세상이 붙인 '알려 줌' 표시로 했다(진행기록 142)
             self._note_answer_shape(pend_.get("frame"), word, text)
+        f.hear_in(segs, word)                       # 이 말은 그것에 대한 이야기에서 들음(조각마다 — 바탕 듣기, 174)
         carried = f.carried
         frame = f.frame_of(segs, word)
         for fr_ in self._question_frames_in(text, word):
