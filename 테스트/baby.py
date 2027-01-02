@@ -2944,9 +2944,11 @@ class Baby:
     # 빈도와 꼴 — 초록·요약만). 글로 듣는 아기에게 꼴의 단서는 길이다. 그래서: 한 글자이고, 그 말에 든 조각들이 들린 평균보다
     # 더 자주 들은 것은 그 말의 바탕(문법 낱말 같은 것)으로 듣고 눈길이 가지 않는다 — 가리킨 것·내가 하던 일의 그것은 빼지 않음.
     # 정해 둔 낱말 목록은 없다: 같은 '눈'도 그 말의 다른 조각보다 덜 들었으면 눈길이 간다(한 글자 내용어 — 눈·물·배·귀).
-    def _background_pieces(self, content, segs):
-        """그 말에서 바탕으로 들리는 낱말들: 한 글자이고, 그 말의 다른 조각들(끝부분 포함) 가운데 전에 들은 것들이 나온 이야기
-        수의 평균보다 더 여러 이야기에서 들은 것. 처음 듣는 조각은 견줄 거리가 못 된다(아직 어느 이야기에서도 안 들음).
+    def _background_pieces(self, cands, segs):
+        """그 말에서 바탕으로 들리는 낱말들(cands 가운데): 한 글자이고, 그 말의 다른 낱말들(끝부분·혼자 못 서는 조각·반응 말은
+        빼고 — 그것들은 애초에 낱말이 아님) 가운데 전에 들은 것들이 나온 이야기 수의 평균보다 더 여러 이야기에서 들은 것. 처음
+        듣는 낱말은 견줄 거리가 못 된다(아직 어느 이야기에서도 안 들음). 끝부분까지 견주면 끝부분이 가장 여러 이야기에 나와서
+        '네'(이야기 30)도 그 말의 평균보다 적게 들렸다(잰 것 174, 1462걸음 "공간이야! 맞아, 네가 보는 모든 것들이…" — 176).
         되풀이 횟수가 아니라 이야기 수로 본다: 한 이야기 속에서 그것에 대해 거듭 말한 내용어('곧 이라는 글자가 보이네'·'곧
         이라는 글자 옆에…'·'곧 이라는 글자가 또…')는 바탕이 아니다(174 처음 것은 되풀이 횟수로 봐서 그것까지 바탕으로
         들었다 — 시험 155). 문법 낱말은 어느 이야기에나 나온다(Roy 외 2015의 'with')."""
@@ -2954,12 +2956,13 @@ class Baby:
         ctx = getattr(f, "contexts", None)
         if ctx is None:
             return set()
-        pieces = {s_ for s_ in (segs or ()) if isinstance(s_, str) and s_}
+        words = {s_ for s_ in (segs or ()) if isinstance(s_, str) and s_ and not s_.startswith("~")
+                 and not f.reaction_word(s_) and not self._bound_piece(s_)}
         out = set()
-        for s_ in content:
+        for s_ in cands:
             if not (isinstance(s_, str) and len(s_) == 1 and "가" <= s_ <= "힣"):
                 continue
-            others = [n_ for n_ in (ctx(t_) for t_ in pieces if t_ != s_) if n_ > 0]
+            others = [n_ for n_ in (ctx(t_) for t_ in words if t_ != s_) if n_ > 0]
             if others and ctx(s_) > sum(others) / len(others):
                 out.add(s_)
         return out
