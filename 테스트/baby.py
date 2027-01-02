@@ -3691,7 +3691,10 @@ class Baby:
         echo = self._echo_text(word, text, given)
         if echo and self._in_progress(echo) and self._informative(echo, given):
             out.append(ll.SAY_ECHO)
-        if self._usable_question_frames():
+        # 물음: 그 사람이 이 주고받음에서 그것을 받아 말해 주었으면(둘이 아는 것 — 155) 같은 것을 또 묻지 않음(진행기록 175).
+        # 아이는 설명을 들으면 수긍하거나 새로 물었고, 설명이 아닌 말을 들으면 처음 물음을 다시 했다(Frazier·Gelman·Wellman 2009,
+        # Child Dev 80:1592–1611 — 초록만; Chouinard 2007). 스스로 거는 말(156)은 이미 그렇게 함. 못 알아들었으면 다시 말하기(말:다시).
+        if self._usable_question_frames() and not ({word, str(word).rsplit(".", 1)[0]} & set(given)):
             out.append(ll.SAY_ASK)
         # '몰라'는 물음에 하는 대답(진행기록 161): 사람이 '몰라' 하는 걸 되풀이해 들은 뒤에야(135), 그리고 들은 말이 물음일 때만.
         # 아이의 첫 낱말은 대개 엄마가 그 낱말을 가장 자주 쓰던 자리에서 쓰였다 — 처음 쓰임은 자리에 묶여 있음(Harris·Barrett·Jones·
@@ -3776,6 +3779,7 @@ class Baby:
                 pend["heard_how"] = how
             if say and say != "…":
                 pend["said"] = say                    # 이 주고받음에서 내가 마지막으로 한 말(다시 해 볼 수 있게 — 진행기록 143)
+                pend["asked"] = word if option == ll.SAY_ASK else None   # 물은 그것(받아 주면 둘이 아는 것 — 175)
             if option == ll.SAY_DUNNO:
                 self._note_gap(word, source)
             if env is not None:
@@ -4110,8 +4114,11 @@ class Baby:
                 f.update(fr_, opt, True, self.lived)
             spoke = spoke or str(opt).startswith("말:")
         if spoke and pend.get("said"):
-            # 내가 한 말을 받아 주었다: 이 주고받음에선 그 말의 낱말은 이미 둘이 아는 것(155 — 아래 _informative)
-            pend["given"] = sorted(set(pend.get("given") or ()) | set(self._word_seq(pend["said"])))
+            # 내가 한 말을 받아 주었다: 이 주고받음에선 그 말의 낱말은 이미 둘이 아는 것(155 — 아래 _informative). 물었으면 물은
+            # 그것도(175 — 물음 틀에 넣은 낱말은 끝부분과 붙어 한 조각으로 들릴 수 있음: '머리야?')
+            asked = pend.get("asked")
+            more = {asked, str(asked).rsplit(".", 1)[0]} if asked else set()
+            pend["given"] = sorted(set(pend.get("given") or ()) | set(self._word_seq(pend["said"])) | more)
         pend["credited"] = len(did)
         pend["uptakes"] = int(pend.get("uptakes", 0) or 0) + 1
         c = self._growth()["counts"]
