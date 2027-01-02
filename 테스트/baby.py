@@ -2876,7 +2876,7 @@ class Baby:
         if not word:
             return None, None
         m, f = self._language()
-        frame = frame or f.choose_question(self._usable_question_frames())
+        frame = frame or f.choose_question(self._question_frames_for(word))
         if not frame:
             return None, None
         import language_learning as ll
@@ -3437,6 +3437,15 @@ class Baby:
                 if f.asked_heard.get(fr, 0) >= self.UNIT_AFTER
                 and all(self._sayable(p, f, names) for p in fr.split() if p != "_")]
 
+    # 물음 틀의 빈자리엔 그 틀의 낱말 자신을 넣지 않는다(진행기록 180): 'X이 뭐야?'에서 '뭐'는 묻는 말이지 빈자리에 들어오는
+    # 것이 아니다 — 그 틀을 익힌 물음들의 빈자리엔 늘 다른 낱말이 들어 있었다(틀은 들은 물음에서 그 낱말 자리를 비워 만든 것 —
+    # 173). 아이가 전에 한 말의 틀에 바꿔 넣은 것도 주로 이름말이었다(Lieven 외 2003 — 162, 초록만). 전엔 눈길이 '뭐'에 가면
+    # "뭐이 뭐야?"라고 물었다(잰 것 178 이어 살기, 씨앗 13, 2000→3000걸음).
+    def _question_frames_for(self, word):
+        """그 낱말로 물을 때 쓸 수 있는 물음 틀(위): 쓸 수 있는 틀 중 그 낱말이 틀의 낱말로 들어 있지 않은 것."""
+        w_ = {word, str(word).rsplit(".", 1)[0]} - {None, ""}
+        return [fr for fr in self._usable_question_frames() if not (w_ & set(fr.split()))]
+
     def _heard_sayable(self, word, given=None):
         """그 낱말에 대해 들은 말 중 따라 할 수 있는 것(따라 하면 나오는 말을 'said'로). given: 이 주고받음에서 이미 받아들여진
         낱말 — 주면 새것이 있는 말만(진행기록 155)."""
@@ -3717,7 +3726,7 @@ class Baby:
         # 물음: 그 사람이 이 주고받음에서 그것을 받아 말해 주었으면(둘이 아는 것 — 155) 같은 것을 또 묻지 않음(진행기록 175).
         # 아이는 설명을 들으면 수긍하거나 새로 물었고, 설명이 아닌 말을 들으면 처음 물음을 다시 했다(Frazier·Gelman·Wellman 2009,
         # Child Dev 80:1592–1611 — 초록만; Chouinard 2007). 스스로 거는 말(156)은 이미 그렇게 함. 못 알아들었으면 다시 말하기(말:다시).
-        if self._usable_question_frames() and not ({word, str(word).rsplit(".", 1)[0]} & set(given)):
+        if self._question_frames_for(word) and not ({word, str(word).rsplit(".", 1)[0]} & set(given)):
             out.append(ll.SAY_ASK)
         # '몰라'는 물음에 하는 대답(진행기록 161): 사람이 '몰라' 하는 걸 되풀이해 들은 뒤에야(135), 그리고 들은 말이 물음일 때만.
         # 아이의 첫 낱말은 대개 엄마가 그 낱말을 가장 자주 쓰던 자리에서 쓰였다 — 처음 쓰임은 자리에 묶여 있음(Harris·Barrett·Jones·
@@ -3988,7 +3997,7 @@ class Baby:
         import language_learning as ll
         fresh = not ({word, str(word).rsplit(".", 1)[0]} & set(given))
         allowed = []
-        if self._usable_question_frames() and fresh:
+        if self._question_frames_for(word) and fresh:
             allowed.append(ll.SAY_ASK)
         if self._sayable(word) and fresh:
             allowed.append(ll.SAY_ECHO)
