@@ -3257,11 +3257,19 @@ class Baby:
         m = self._language()[0]
         said = self._said_units()
         segs = m.segments(str(text))
+        # 문법 낱말처럼 들리는 것(바탕 — 174·176)은 입으로 낼 때 빠진다(진행기록 179): 아이가 들은 말을 다시 낼 때 빠뜨리는 건
+        # 거의 다 가볍게 소리 나는 문법 조각이다(Gerken 외 1990 — 169). 끝부분처럼 그 조각만 빠지고 거기서 끊기지는 않는다(앞뒤
+        # 낱말은 한 토막 그대로). 지금 배우는 그 낱말(word)은 그대로. 전엔 말해 본 적이 있으면 '수'·'데'도 남아 "사람 생각 수"·
+        # "바로 데"처럼 나왔다(잰 것 176·177 이어 살기).
+        plain = self._background_pieces([s_ for s_ in segs if s_ != word], segs) if segs else set()
         out, kept, bound = [], False, False
         for seg in segs:
             if seg.startswith("~"):
                 # 끝부분은 붙을 앞 조각이 남아 있고 말해 본 것일 때만 — 앞 조각이 혼자 서지 못하는 줄기면 들은 그대로(166)
                 kept = kept and (bound or said.get(seg, 0) > 0)
+            elif seg in plain:
+                kept = False                                 # 빠짐(붙은 끝부분도) — 끊기지는 않음
+                continue
             else:
                 kept = seg == word or said.get(seg, 0) > 0
                 bound = kept and self._bound_piece(seg)
