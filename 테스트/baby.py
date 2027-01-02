@@ -1465,6 +1465,9 @@ class Baby:
         heard = getattr(self, "heard_answers", {})
         morph = self._language()[0]
         idx = self._reply_words()
+        # 지금 화면에서 바탕으로 들리는 낱말(174·176)은 전에 쌓인 궁금함도 치지 않는다 — 궁금한 것이 아니라 바탕(177, 위)
+        vis = [env.screen.resolve(t_) or morph.split(t_)[0] for t_ in env.screen.visible()]
+        plain = self._background_pieces(vis, vis) if vis else set()
         def interest(word):
             # 궁금함 + 누를 수 있음 + 새로움. 많이 읽었거나, 물어도 알맹이 없는 대답만 들었거나('몰라' 같은 것 — 겪어서 가림,
             # 진행기록 137) 못 알아들었다는 반응만 받은 건 덜 궁금하다.
@@ -1478,7 +1481,8 @@ class Baby:
             opened = read.get(word, {}).get("times", 0) + seen.get(word, {}).get("열어봄", 0)
             # 요즘 배움이 느는 곳(무리)의 말이면 더 끌린다
             grow = 1.0 + self.LP_WEIGHT * lpm.pull(self._region_of(word)) if self._region_of(word) else 1.0
-            return grow * (cur.get(word, 0) + link + novelty) / ((1.0 + opened) * (1.0 + dead_ends))
+            wonder = 0 if word in plain else cur.get(word, 0)
+            return grow * (wonder + link + novelty) / ((1.0 + opened) * (1.0 + dead_ends))
         lpm = self._lp()
         return interest
 
@@ -2353,12 +2357,17 @@ class Baby:
         vocab = getattr(env.source, "vocab", set())
         visible = env.screen.visible() if env.last_effect in ("new", "more") else []
         morph, _frames = self._language()
+        # 화면의 낱말 가운데 들을 때 바탕으로 들리는 것(174·176)은 보여도 궁금해지지 않는다(진행기록 177): 17개월 아기는 훨씬
+        # 자주 나온 낱말이 아니라 드문 낱말을 물건 이름으로 삼았다(Hochmann·Endress·Mehler 2010 — 초록·요약). 전엔 뜻풀이마다
+        # 나오는 '것'이 보일 때마다 궁금함이 늘어 스스로 '것'을 물었다(잰 것 173 보탬 2·176, 씨앗 13의 462걸음).
+        seen_words = [env.screen.resolve(t_) or morph.split(t_)[0] for t_ in visible]
+        plain = self._background_pieces(seen_words, seen_words) if seen_words else set()
         for token in visible:
             # 누를 수 있는 글자면 링크 이름, 아니면 스스로 배운 단어 나누기로 앞부분
             word = env.screen.resolve(token) or morph.split(token)[0]
             g = self.grounding.setdefault(word, {"본적": 0, "들은적": 0, "글자로만": 0, "기분합": 0.0, "기분n": 0})
             g["글자로만"] = g.get("글자로만", 0) + 1
-            if (env.screen.resolve(token) or word in vocab) and word not in self.read_pages:
+            if (env.screen.resolve(token) or word in vocab) and word not in self.read_pages and word not in plain:
                 self._wonder(word)
         if env.screen.kind == "folder" and env.last_effect == "new" and env.screen.title:
             # 폴더를 열어 봤다: 안에 뭐가 있는지 봤으니 그만큼 덜 궁금하다(읽은 것처럼)
